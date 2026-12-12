@@ -657,10 +657,22 @@ would without dtective. When a command fails on an error that names a devicetree
 or `DT_N_ALIAS_led0_P_gpios`, dtective prints its explanation under the error, checked against that build: the node,
 the file that sets its status, the driver and the Kconfig option it waits for, and the line to change.
 
-Compiler errors are covered, such as `__device_dts_ord_N` undeclared for a disabled node, or a label, alias, chosen
-entry or property that does not exist. So are linker errors, such as an undefined reference to `__device_dts_ord_N`
-for a node whose driver is not built. An error that edtlib prints while CMake configures stops the build before
-anything is compiled, so `west dtective --build` explains that one.
+It explains these mistakes, in C and C++, with gcc's wording and with clang's and LLVM's:
+
+| Mistake | What dtective names |
+|---------|---------------------|
+| A node that is disabled, in the SoC, the board or an overlay, reached by label, path, alias, chosen entry or instance | The file and line that disable it, and the overlay line that enables it |
+| A node whose driver is not built (a linker error) | The driver and the Kconfig line to add, or the line of a config file that turns it off |
+| A compatible that no driver handles | The line that sets the compatible |
+| A label, alias, chosen entry, path or child that does not exist | Similar names in the build, or the overlay line that deleted it |
+| A label in the wrong case, or one that is also a C macro, such as `USART2` in ST's HAL | The label to use, and where the C macro is defined |
+| A devicetree name written as in DTS: `serial@40004400` or `current-speed` in C | The C form, `serial_40004400` or `current_speed` |
+| A property the node does not have, an entry past the end of a property, a pinctrl state the node lacks, a node without `reg` or interrupts | What the node has |
+| `DT_INST` without `DT_DRV_COMPAT`, an instance past the last okay node, `DEVICE_DT_GET_ONE` of a compatible no okay node has | The okay nodes of the compatible, or the compatible the build has |
+| A devicetree macro used without its header, such as `<zephyr/devicetree.h>` or `<zephyr/device.h>` | The `#include` to add |
+
+An error that edtlib prints while CMake configures stops the build before anything is compiled, so
+`west dtective --build` explains that one.
 
 The module runs the `dtective` on the `PATH`, else the one `west dtective` keeps for the module's version. It leaves
 the build alone when there is neither, or when that binary is older than this feature, and it downloads nothing. The

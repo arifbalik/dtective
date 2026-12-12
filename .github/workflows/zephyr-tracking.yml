@@ -1,0 +1,89 @@
+name: zephyr-tracking
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+# Builds the boards of tests/wide/tracking-boards.txt on Zephyr main in Zephyr's CI image, checks the pin map
+# headers and compares the wide summary with tests/wide/tracking-summary.txt. When either check fails, it opens
+# or updates one issue. docs/maintaining.md says what to do with it.
+jobs:
+  track:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      ZEPHYR_BASE: ${{ github.workspace }}/ws/zephyr
+      DTECTIVE_WORKSPACE: ${{ github.workspace }}/ws
+      DTECTIVE_WIDE_OUT: ${{ github.workspace }}/out
+      DTECTIVE_WIDE_JOBS: 4
+      DTECTIVE_WIDE_BOARDS: tests/wide/tracking-boards.txt
+      DTECTIVE_WIDE_EXPECTED: tests/wide/tracking-summary.txt
+      TITLE: Zephyr main changed the pin maps or the wide summary
+    steps:
+      # The image unpacks to about 20 GB, more than the runner has free.
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7
+        with: { repository: zephyrproject-rtos/zephyr, path: ws/zephyr, persist-credentials: false }
+      - uses: actions/cache@v6
+        with: { path: ws/modules, key: 'west-${{ github.run_id }}', restore-keys: west- }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      # The image is the one Zephyr's own twister workflow uses. West fetches only the HALs of the boards and
+      # those whose headers src/pin.rs cites.
+      - name: Build and scan in Zephyr's CI image
+        run: |
+          image=$(sed -nE 's|.*/ci-repo-cache:(v[0-9]+\.[0-9]+\.[0-9]+).*|ghcr.io/zephyrproject-rtos/ci:\1|p' \
+            ws/zephyr/.github/workflows/twister.yaml | head -1)
+          FILTER="-.*$(printf ',+%s' cmsis_6 hal_stm32 hal_nordic hal_nxp hal_atmel hal_espressif)"
+          FILTER+=$(grep -oh 'modules/hal/[a-z0-9_]*' src/pin.rs | sort -u | sed 's|modules/hal/|,+hal_|' | tr -d '\n')
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" -e ZEPHYR_BASE -e DTECTIVE_WIDE_OUT -e DTECTIVE_WIDE_JOBS \
+            -e DTECTIVE_WIDE_BOARDS -e FILTER="$FILTER" "$image" bash -ec '
+              apt-get update -qq && apt-get install -qqy jq >/dev/null
+              git config --global --add safe.directory "*"
+              west init -l ws/zephyr
+              (cd ws && west config manifest.project-filter -- "$FILTER" && west update --narrow -o=--depth=1)
+              tests/wide/run.sh build hello shell && tests/wide/run.sh scan'
+          sudo chown -R "$(id -u):$(id -g)" ws out
+      - id: pinmaps
+        continue-on-error: true
+        run: cargo test --release --locked pinmaps -- --nocapture 2>&1 | tee pinmaps.txt
+      - id: summary
+        continue-on-error: true
+        run: tests/wide/run.sh summary | tee summary.diff
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tracking
+          path: |
+            out/summary.txt
+            out/revisions.txt
+            out/logs
+      - if: steps.pinmaps.outcome == 'failure' || steps.summary.outcome == 'failure'
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+        run: |
+          run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          cat >body.md <<EOF
+          Zephyr main at $(git -C ws/zephyr rev-parse --short=12 HEAD), [run]($run).
+
+          ## cargo test pinmaps
+
+          \`\`\`
+          $(tail -n 40 pinmaps.txt)
+          \`\`\`
+
+          ## Summary against $DTECTIVE_WIDE_EXPECTED
+
+          \`\`\`diff
+          $(head -c 50000 summary.diff)
+          \`\`\`
+          EOF
+          n=$(gh issue list --state open --json number,title --jq ".[] | select(.title == \"$TITLE\") | .number")
+          if [ -n "$n" ]; then gh issue edit "$n" --body-file body.md; else gh issue create --title "$TITLE" --body-file body.md; fi

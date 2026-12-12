@@ -2,15 +2,13 @@ name: release-plz
 on:
   push:
     branches: [main]
-  workflow_dispatch:
 
-# Running this workflow by hand (Actions, release-plz, Run workflow) opens or updates the release PR; pushes to main
-# never do. Merging that PR is a push to main, and it tags the version, drafts its GitHub release and
-# publishes the crate, and then release.yml builds the binaries: a tag made with GITHUB_TOKEN starts no workflow
-# of its own, so this workflow calls it.
+# A push to main releases only when the version in Cargo.toml is not on crates.io yet, so a release starts with a
+# commit that bumps it. release-plz then tags the version, drafts its GitHub release and publishes the crate, and
+# release.yml builds the binaries: a tag made with GITHUB_TOKEN starts no workflow of its own, so this workflow
+# calls it.
 jobs:
   release:
-    if: github.event_name == 'push'
     runs-on: [self-hosted, linux]
     permissions:
       contents: write
@@ -36,18 +34,3 @@ jobs:
     permissions:
       contents: write
       packages: write
-
-  pr:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, linux]
-    permissions:
-      contents: write
-      pull-requests: write
-    concurrency: { group: release-plz-pr, cancel-in-progress: false }
-    steps:
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 0, persist-credentials: false }
-      - uses: release-plz/action@v0.5
-        with: { command: release-pr }
-        env:
-          GITHUB_TOKEN: ${{ github.token }}

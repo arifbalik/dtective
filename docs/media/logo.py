@@ -5,8 +5,9 @@ outwards and fades with the distance from the nearest line. Only the orange dot 
 
     python3 docs/media/logo.py
 
-writes docs/media/logo-dark.png and logo-light.png (stills), logo-dark.gif and logo-light.gif (the halo alive in an
-endless loop), docs/media/social.png (GitHub's social preview), editors/vscode/icon.png, and
+writes docs/media/logo-dark.png and logo-light.png (stills), logo-dark.gif and logo-light.gif (the README banner: the
+halo alive in an endless loop, the dot turning into the parts a devicetree describes and back, the name and tagline
+beside it), docs/media/social.png (GitHub's social preview), editors/vscode/icon.png, and
 writes the logo in half blocks for terminals, the dot in brackets, into install.sh and install.ps1. Needs numpy, and
 ffmpeg for the GIFs. The same LOGO always gives the same bytes.
 """
@@ -35,10 +36,15 @@ LOGO = dict(
     density=(0.90, 0.98),  # band density of a line near the centre and at the outside
     edge=1.6,           # width of a band's soft edge, in grid pixels at 192
     shrink=0.72,        # the drawing fills this much of the square, leaving room for the halo
-    # The GIFs: each halo pixel is drawn again now and then, lit with the density the still has there, so the
-    # halo shimmers like film grain; lines, pads and the dot keep still.
-    period=6.0,         # the larger, the slower the grain; one loop is this many seconds
+    # The GIFs: each pixel is drawn again now and then, lit with the density the still has there, so the
+    # logo shimmers like film grain. The dot morphs through the shapes below in turn,
+    # holding each, and one loop is one round of them.
+    period=6.0,         # the larger, the slower the grain
     fps=20,
+    shapes=("dot", "cpu", "memory", "sensor", "led", "clock", "regulator"),
+    hold=0.85,          # seconds each shape stays
+    morph=0.35,         # seconds from one shape to the next
+    spark=0.92,         # density of the grain the shapes are drawn in
     # The text for terminals: half blocks, two square pixels a character, lines only.
     text_width=24,      # pixels (characters) across
     text_aspect=2.2,    # how much taller than wide a terminal cell is
@@ -46,7 +52,10 @@ LOGO = dict(
     help_width=20,      # the braces alone, zoomed in, at the foot of the explorer's ? help
     help_zoom=1.6,
     help_aspect=2.9,
-    banner_letter=4,    # grid pixels a pixel of the name has in the README banner, beside the moving logo    # taller cells than the text logo's, so the braces come out squarer
+    banner_letter=4,    # grid pixels a pixel of the name has in the README banner, beside the moving logo
+    tagline="a suite of tools for devicetrees",   # under the name in the banner, centred on it
+    tagline_letter=1,   # grid pixels a pixel of the tagline has
+    tagline_dim=0.5,    # the tagline's colour, from the background (0) to the ink (1)
 )
 # The settings page (local/logo/proc/logo.html) also chose a forming animation that nothing here makes yet:
 # take "b" (signal), speed 3, lag -0.25, stretch 1.15, scatter 0, reverse 0; and for its "swarm" motion
@@ -100,6 +109,82 @@ def to_polyline(x, y, pts, width):
 def to_square(x, y, cx, cy, size):
     dx, dy = np.abs(x - cx) - size / 2, np.abs(y - cy) - size / 2
     return np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0)
+
+
+# ---------------------------------------------------------------- the shapes the dot morphs into
+# Signed distances in drawing units (negative inside) from the centre (u, v), y down. A morph blends two of them.
+
+def box(u, v, hw, hh, r=0.0):
+    dx, dy = np.abs(u) - hw + r, np.abs(v) - hh + r
+    return np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0) - r
+
+
+def stick(u, v, a, b, width):
+    """A line from a to b with round ends."""
+    (ax, ay), (bx, by) = a, b
+    t = np.clip(((u - ax) * (bx - ax) + (v - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2), 0, 1)
+    return np.hypot(u - ax - t * (bx - ax), v - ay - t * (by - ay)) - width / 2
+
+
+def polygon(u, v, pts):
+    d = np.full(u.shape, np.inf)
+    inside = np.zeros(u.shape, bool)
+    for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+        d = np.minimum(d, stick(u, v, (ax, ay), (bx, by), 0))
+        inside ^= ((ay > v) != (by > v)) & (u < ax + (v - ay) * (bx - ax) / (by - ay + 1e-12))
+    return np.where(inside, -d, d)
+
+
+def shape(name, u, v):
+    if name == "dot":
+        return np.hypot(u, v) - LOGO["dot"] * UNIT
+    if name == "cpu":                                           # a package with a die and three pins a side
+        body = np.maximum(box(u, v, 6, 6, 1), -np.maximum(box(u, v, 3.8, 3.8), -box(u, v, 2.2, 2.2)))
+        pins = np.minimum.reduce([box(a - s, b, 0.8, 9.6) for s in (-3.6, 0, 3.6) for a, b in ((u, v), (v, u))])
+        return np.minimum(body, pins)
+    if name == "memory":                                        # a module: three chips on a board, teeth below
+        board = np.maximum(box(u, v + 1.5, 9.5, 4.5, 0.6),
+                           -np.minimum.reduce([box(u - x, v + 1.5, 1.8, 2.2) for x in (-5.5, 0, 5.5)]))
+        teeth = np.minimum.reduce([box(u - x, v - 4.5, 0.6, 2) for x in np.arange(-8.1, 8.2, 2.7) if abs(x - 2.7) > 1])
+        return np.minimum(board, teeth)
+    if name == "sensor":                                        # a thermometer with its scale
+        glass = np.minimum(np.hypot(u + 1.5, v - 5.5) - 3.8, stick(u + 1.5, v, (0, 5.5), (0, -8), 4.4))
+        tube = np.maximum(glass, -stick(u + 1.5, v, (0, 1.5), (0, -8), 1.6))
+        return np.minimum.reduce([tube] + [box(u - 3.8, v - y, 1.1, 0.6) for y in (-6, -3, 0)])
+    if name == "led":                                           # a dome on a rim, two legs
+        dome = np.minimum(np.hypot(u, v + 3.5) - 4.6, box(u, v - 0.5, 4.6, 4))
+        return np.minimum.reduce([dome, box(u, v - 4.8, 6, 1), box(u + 2.2, v - 7.6, 0.7, 2.4),
+                                  box(u - 2.2, v - 6.6, 0.7, 1.4)])
+    if name == "clock":                                         # a face with two hands
+        face = np.abs(np.hypot(u, v) - 8.2) - 0.8
+        return np.minimum.reduce([face, stick(u, v, (0, 0), (0, -5.2), 1.6), stick(u, v, (0, 0), (3.8, 0), 1.6)])
+    if name == "regulator":                                     # a bolt
+        return polygon(u, v, [(2.5, -9.5), (-6, 1.5), (-0.5, 1.5), (-2.5, 9.5), (6, -1.5), (0.5, -1.5)])
+    raise ValueError(name)
+
+
+def morphs(p, count):
+    """The middle of each frame of one loop: each shape held, then blended into the next. The shape is grain,
+    each pixel lit or not and drawn again now and then as the lines' halo is, so it sparkles and keeps its edges."""
+    n = p.grid
+    k = n / 128 * p.shrink
+    u = (np.mgrid[0:n, 0:n][::-1] + 0.5 - n / 2) / k
+    fields = [shape(name, u[0], u[1]) for name in p.shapes]
+    step = p.hold + p.morph
+    rng = np.random.default_rng(p.seed + 202)
+    drawn = rng.random((count, n, n)) < 1 - np.exp(-15 / (p.period * p.fps))
+    last = np.maximum.accumulate(np.where(drawn, np.arange(count)[:, None, None], -1))
+    last = np.maximum(np.where(last < 0, last[-1], last), 0)
+    held = np.take_along_axis(rng.random((count, n, n)), last, axis=0)
+    out = []
+    for f in range(count):
+        at = f / p.fps
+        i, into = int(at // step) % len(fields), at % step - p.hold
+        t = np.clip(into / p.morph, 0, 1)
+        t = t * t * (3 - 2 * t)
+        d = (1 - t) * fields[i] + t * fields[(i + 1) % len(fields)]
+        out.append((d <= 0) & (held[f] < p.spark))
+    return out
 
 
 # ---------------------------------------------------------------- dither
@@ -217,19 +302,19 @@ def logo(**changes):
 # ---------------------------------------------------------------- the alive loop
 
 def alive(mark):
-    """The frames of one loop: the still's lines, pads and their soft edge, and a halo of grain. Each frame draws
-    some halo pixels again; a pixel keeps its value until its next draw, round the loop, so the step from the
+    """The frames of one loop: lines, pads, their soft edge and the halo round them all in grain. Each frame draws
+    some pixels again; a pixel keeps its value until its next draw, round the loop, so the step from the
     last frame to the first is like any other."""
     p, n = mark.p, mark.p.grid
-    count = round(p.period * p.fps)
-    fixed = mark.line | (mark.to_line <= p.edge * n / 192 + 0.5)   # these pixels never change
-    # Aim for the density the still really shows (Atkinson prints lighter than it is asked to), so the logo
-    # does not brighten or dim as it starts to move.
+    count = round(len(p.shapes) * (p.hold + p.morph) * p.fps)
+    fixed = mark.line | (mark.to_line <= p.edge * n / 192 + 0.5)   # lines, pads and their soft edge
+    # Aim the halo at the density the still really shows (Atkinson prints lighter than it is asked to), so the
+    # logo does not brighten or dim as it starts to move. Lines keep the density they are asked for.
     halo = ~fixed & ~mark.dot
     asked = np.clip(mark.tone, 0, 1)
     bins = np.minimum((asked[halo] * 40).astype(int), 39)
     shown = np.bincount(bins, weights=mark.on[halo], minlength=40) / np.maximum(np.bincount(bins, minlength=40), 1)
-    tone = np.interp(asked, (np.arange(40) + 0.5) / 40, np.maximum.accumulate(shown))
+    tone = np.where(fixed, asked, np.interp(asked, (np.arange(40) + 0.5) / 40, np.maximum.accumulate(shown)))
     rng = np.random.default_rng(p.seed + 101)
     # The page drew 0.25 of the pixels at random 60 / period times a second, so this share at each frame.
     drawn = rng.random((count, n, n)) < 1 - np.exp(-15 / (p.period * p.fps))
@@ -237,18 +322,21 @@ def alive(mark):
     last = np.maximum.accumulate(np.where(drawn, np.arange(count)[:, None, None], -1))
     last = np.where(last < 0, last[-1], last)                   # before the first draw: the loop's last draw
     grain = np.where(last < 0, mark.on, np.take_along_axis(lit, np.maximum(last, 0), axis=0))
-    return list(np.where(halo & (tone > 0.002), grain, mark.on) & ~mark.dot)
+    return list(np.where(~mark.dot & (tone > 0.002), grain, mark.on))
 
 
 # ---------------------------------------------------------------- files
 
-def picture(on, dot, theme, scale, clear=False):
+def picture(on, dot, theme, scale, clear=False, dim=None):
     """An RGB image with hard pixels, scale screen pixels per grid pixel; RGBA with a see-through background when
-    clear."""
+    clear. Pixels in dim take the tagline's colour."""
     background, ink = THEMES[theme]
     rgb = np.empty(on.shape + (4 if clear else 3,), np.uint8)
     rgb[:] = background + ((0,) if clear else ())
     rgb[on] = ink + ((255,) if clear else ())
+    if dim is not None:
+        grey = tuple(round(b + LOGO["tagline_dim"] * (i - b)) for b, i in zip(background, ink))
+        rgb[dim] = grey + ((255,) if clear else ())
     rgb[dot] = ORANGE + ((255,) if clear else ())
     return rgb.repeat(scale, axis=0).repeat(scale, axis=1)
 
@@ -263,12 +351,13 @@ def save_png(path, rgb):
                      + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
-def save_gif(path, frames, dot, theme, scale, fps):
+def save_gif(path, frames, dots, dim, theme, scale, fps):
     h, w = frames[0].shape
     # The background is see-through, so the README shows the page's own colour behind the logo.
-    palette = ("split[a][b];[a]palettegen=max_colors=4:reserve_transparent=1[p];"
+    palette = ("split[a][b];[a]palettegen=max_colors=8:reserve_transparent=1[p];"
                "[b][p]paletteuse=dither=none:alpha_threshold=128")
-    data = b"".join(picture(on, dot, theme, scale, clear=True).tobytes() for on in frames)
+    data = b"".join(picture(on & ~dot, dot, theme, scale, clear=True, dim=dim).tobytes()
+                    for on, dot in zip(frames, dots))
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba",
                     "-s", f"{w * scale}x{h * scale}", "-r", str(fps), "-i", "-", "-vf", palette, "-loop", "0",
                     str(path)], input=data, check=True)
@@ -313,7 +402,21 @@ LETTERS = {  # 5 x 8 pixel letters for the name beside the help's logo
     "c": [".....", ".....", ".###.", "#...#", "#....", "#....", "#...#", ".###."],
     "i": ["..#..", ".....", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
     "v": [".....", ".....", "#...#", "#...#", "#...#", ".#.#.", ".#.#.", "..#.."],
+    "a": [".....", ".....", ".###.", "....#", ".####", "#...#", "#..##", ".##.#"],
+    "s": [".....", ".....", ".####", "#....", ".###.", "....#", "....#", "####."],
+    "u": [".....", ".....", "#...#", "#...#", "#...#", "#...#", "#..##", ".##.#"],
+    "o": [".....", ".....", ".###.", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "f": ["..##.", ".#..#", ".#...", "####.", ".#...", ".#...", ".#...", ".#..."],
+    "l": [".##..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "r": [".....", ".....", "#.##.", "##..#", "#....", "#....", "#....", "#...."],
+    " ": ["..."] * 8,
 }
+
+
+def lettering(words, k):
+    """Words in the letters above, a pixel column between letters, each pixel k grid pixels square."""
+    rows = [".".join(LETTERS[ch][r] for ch in words) for r in range(8)]
+    return np.array([[ch == "#" for ch in row] for row in rows]).repeat(k, axis=0).repeat(k, axis=1)
 
 
 DIGITS = {  # 3 x 5 pixel digits for the version under the help's logo, which the explorer sets at run time
@@ -360,22 +463,27 @@ def main():
     # The banner keeps 8 grid pixels round what any frame lights.
     rows, cols = (np.flatnonzero((np.any(frames, axis=0) | mark.dot).any(axis=a)) for a in (1, 0))
     crop = np.s_[max(rows[0] - 8, 0):rows[-1] + 9, max(cols[0] - 8, 0):cols[-1] + 9]
-    # The name stands still right of the moving logo, in the middle of its height.
-    k = mark.p.banner_letter
-    name = np.array([[ch == "#" for ch in "".join(LETTERS[c][r] + "." for c in "dtective")[:-1]] for r in range(8)])
-    name = name.repeat(k, axis=0).repeat(k, axis=1)
+    # The name stands still right of the moving logo with the tagline under it, both centred on one column, the
+    # pair in the middle of the logo's height.
+    name = lettering("dtective", mark.p.banner_letter)
+    tagline = lettering(mark.p.tagline, mark.p.tagline_letter)
+    gap = 3 * mark.p.banner_letter
     h, w = mark.dot[crop].shape
-    wide = np.zeros((h, w + 24 + name.shape[1] + 8), bool)      # 8 pixels each side, as the crop keeps
-    top = (h - name.shape[0]) // 2
-    wide[top:top + name.shape[0], w + 24:w + 24 + name.shape[1]] = name
+    width = max(name.shape[1], tagline.shape[1])
+    wide = np.zeros((2, h, w + 24 + width + 8), bool)           # 8 pixels each side, as the crop keeps
+    top = (h - name.shape[0] - gap - tagline.shape[0]) // 2
+    for i, (words, y) in enumerate(((name, top), (tagline, top + name.shape[0] + gap))):
+        x = w + 24 + (width - words.shape[1]) // 2
+        wide[i, y:y + words.shape[0], x:x + words.shape[1]] = words
 
-    def banner(a):
-        out = wide.copy() if a is not mark.dot else np.zeros_like(wide)
+    def banner(a, letters=True):
+        out = wide[0].copy() if letters else np.zeros_like(wide[0])
         out[:, :w] |= a[crop]
         return out
+    dots = [banner(d, False) for d in morphs(mark.p, len(frames))]
     for theme in THEMES:
         save_png(media / f"logo-{theme}.png", picture(mark.on, mark.dot, theme, scale, clear=True))
-        save_gif(media / f"logo-{theme}.gif", [banner(f) for f in frames], banner(mark.dot), theme, scale, mark.p.fps)
+        save_gif(media / f"logo-{theme}.gif", [banner(f) for f in frames], dots, wide[1], theme, scale, mark.p.fps)
     social = np.empty((640, 1280, 3), np.uint8)
     social[:] = THEMES["dark"][0]
     still = picture(mark.on, mark.dot, "dark", max(1, 576 // mark.p.grid))

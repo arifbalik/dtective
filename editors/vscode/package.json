@@ -1,0 +1,92 @@
+{
+  "name": "dtective",
+  "displayName": "dtective",
+  "description": "Zephyr devicetree problems, hovers and inlay hints from the last build",
+  "version": "0.1.0",
+  "publisher": "arifbalik",
+  "license": "Apache-2.0",
+  "repository": "https://github.com/arifbalik/dtective",
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "main": "extension.js",
+  "activationEvents": [
+    "workspaceContains:build/zephyr/zephyr.dts",
+    "workspaceContains:build*/**/zephyr/zephyr.dts"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "devicetree",
+        "aliases": [
+          "DeviceTree"
+        ],
+        "extensions": [
+          ".dts",
+          ".dtsi",
+          ".dtso",
+          ".overlay"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "dtective.open",
+        "title": "Open in dtective",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "dtective.pickBuild",
+        "title": "dtective: Pick the build"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "dtective.open",
+          "when": "resourceExtname =~ /^\\.(dts|dtsi|dtso|overlay)$/",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "dtective.open",
+          "when": "resourceExtname =~ /^\\.(dts|dtsi|dtso|overlay)$/"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "dtective",
+      "properties": {
+        "dtective.path": {
+          "type": "string",
+          "default": "dtective",
+          "description": "The dtective program, a path or a name on PATH."
+        },
+        "dtective.builds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": null,
+          "description": "Build directories to read, relative to the first workspace folder. Unset: build/ and build-*/ in each folder."
+        },
+        "dtective.inlayHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inlay hints in workspace files."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
+  }
+}

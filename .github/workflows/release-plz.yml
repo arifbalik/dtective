@@ -2,12 +2,15 @@ name: release-plz
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
-# A push to main opens or updates the release PR. Merging it tags the version, drafts its GitHub release and
+# Running this workflow by hand (Actions, release-plz, Run workflow) opens or updates the release PR; pushes to main
+# never do. Merging that PR is a push to main, and it tags the version, drafts its GitHub release and
 # publishes the crate, and then release.yml builds the binaries: a tag made with GITHUB_TOKEN starts no workflow
 # of its own, so this workflow calls it.
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: [self-hosted, linux]
     permissions:
       contents: write
@@ -35,6 +38,7 @@ jobs:
       packages: write
 
   pr:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, linux]
     permissions:
       contents: write

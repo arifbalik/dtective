@@ -1,0 +1,45 @@
+builds by set and twister status
+      1 hello error
+      4 hello not run
+      1 shell error
+      4 shell not run
+
+command runs over 10 build images
+     10 board ok
+     10 node ok
+     10 pins ok
+     10 problems ok
+2210 nodes
+
+facts, as count and key, by category
+
+no binding
+      4  espressif,crosscore-interrupt
+      2  nxp,imx-snvs
+      2  nxp,imx-src
+
+problem binding warning
+      8  no binding for "…"
+
+problem conflict error
+      2  GPIO_AD_B0_10 is also …'s pin (GPIO)
+      2  GPIO_SD_B0_00 is also …'s pin (CMD)
+      2  GPIO_SD_B0_01 is also …'s pin (CLK)
+      2  GPIO_SD_B0_02 is also …'s pin (DATA0)
+      2  GPIO_SD_B0_03 is also …'s pin (DATA1)
+      2  PA5 is also …'s pin (CH1)
+      2  PB6 is also …'s pin (TX)
+      2  PD27 is also …'s pin (pinctrl-N)
+
+problem dtc warning
+      6  unique_unit_address_if_enabled: duplicate unit-address (also used in node …)
+
+problem reference note
+      2  … die-temp0 points to disabled …
+
+problem reference warning
+      2  … zephyr,canbus points to disabled …
+
+unknown binding folder
+      8  misc
+      2  pulse-io

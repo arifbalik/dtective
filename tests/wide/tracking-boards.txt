@@ -1,0 +1,8 @@
+# Board targets of the weekly Zephyr tracking run (.github/workflows/zephyr-tracking.yml), one each for the
+# STM32, Nordic, NXP, Atmel and Espressif HALs. Its expected summary is tracking-summary.txt.
+
+nucleo_f401re
+nrf52840dk/nrf52840
+mimxrt1060_evk/mimxrt1062/qspi
+sam_e70_xplained/same70q21b
+esp32_devkitc/esp32/procpu

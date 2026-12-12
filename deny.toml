@@ -1,0 +1,8 @@
+# cargo-deny settings, checked in CI with `cargo deny check`.
+
+[licenses]
+# dtective is Apache-2.0. The rest are the licences its dependency tree needs.
+allow = ["Apache-2.0", "MIT", "BSD-3-Clause", "Unicode-3.0", "Zlib"]
+
+[bans]
+multiple-versions = "warn"

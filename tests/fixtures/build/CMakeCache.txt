@@ -1,0 +1,7 @@
+# This is the CMakeCache file.
+//Zephyr base
+ZEPHYR_BASE:PATH=/ws/zephyr
+APPLICATION_SOURCE_DIR:PATH=/ws/app
+CACHED_BOARD:STRING=demo
+DTC_OVERLAY_FILE:STRING=
+CACHED_DTS_ROOT_BINDINGS:INTERNAL=/ws/zephyr/dts/bindings;/ws/mod/dts/bindings

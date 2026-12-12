@@ -1,0 +1,30 @@
+[1/7] Building C object CMakeFiles/app.dir/src/main.c.obj
+FAILED: [code=1] CMakeFiles/app.dir/src/main.c.obj 
+In file included from /ws/zephyr/include/zephyr/toolchain/gcc.h:98,
+                 from /ws/zephyr/include/zephyr/toolchain.h:66,
+                 from /ws/zephyr/include/zephyr/sys/zassert.h:24,
+                 from /ws/zephyr/include/zephyr/sys/__assert.h:10,
+                 from /ws/zephyr/include/zephyr/irq_multilevel.h:15,
+                 from /ws/zephyr/include/zephyr/devicetree.h:21,
+                 from /ws/zephyr/include/zephyr/device.h:18,
+                 from /ws/apps/a-console-off/src/main.c:8:
+/ws/zephyr/include/zephyr/device.h:102:41: error: '__device_dts_ord_59' undeclared here (not in a function); did you mean '__device_dts_ord_5'?
+  102 | #define DEVICE_NAME_GET(dev_id) _CONCAT(__device_, dev_id)
+      |                                         ^~~~~~~~~
+/ws/zephyr/include/zephyr/toolchain/common.h:194:26: note: in definition of macro '_DO_CONCAT'
+  194 | #define _DO_CONCAT(x, y) x ## y
+      |                          ^
+/ws/zephyr/include/zephyr/device.h:102:33: note: in expansion of macro '_CONCAT'
+  102 | #define DEVICE_NAME_GET(dev_id) _CONCAT(__device_, dev_id)
+      |                                 ^~~~~~~
+/ws/zephyr/include/zephyr/device.h:306:37: note: in expansion of macro 'DEVICE_NAME_GET'
+  306 | #define DEVICE_DT_NAME_GET(node_id) DEVICE_NAME_GET(Z_DEVICE_DT_DEV_ID(node_id))
+      |                                     ^~~~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/device.h:323:34: note: in expansion of macro 'DEVICE_DT_NAME_GET'
+  323 | #define DEVICE_DT_GET(node_id) (&DEVICE_DT_NAME_GET(node_id))
+      |                                  ^~~~~~~~~~~~~~~~~~
+/ws/apps/a-console-off/src/main.c:11:45: note: in expansion of macro 'DEVICE_DT_GET'
+   11 | static const struct device *const console = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+      |                                             ^~~~~~~~~~~~~
+ninja: build stopped: subcommand failed.
+FATAL ERROR: command exited with status 1: /usr/bin/cmake --build /ws/apps/build-a-console-off

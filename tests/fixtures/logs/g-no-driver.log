@@ -1,0 +1,42 @@
+-- west build: generating a build system
+Loading Zephyr default modules (Zephyr base).
+-- Application: /ws/apps/g-no-driver
+-- CMake version: 4.5.1
+-- Found Python3: /ws/zephyr-venv/bin/python (found suitable version "3.14.10", minimum required is "3.12") found components: Interpreter
+-- Cache files will be written to: /home/user/.cache/zephyr
+-- Zephyr version: 4.5.99 (/ws/zephyr)
+-- Found west (found suitable version "1.5.0", minimum required is "0.14.0")
+-- Board: stm32mp135f_dk, qualifiers: stm32mp135fxx
+-- Found host-tools: zephyr 1.0.0 (/opt/zephyr-sdk)
+-- Found toolchain: zephyr 1.0.0 (/opt/zephyr-sdk)
+-- Found Dtc: /opt/zephyr-sdk/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/dtc (found suitable version "1.7.0", minimum required is "1.4.6")
+-- Found BOARD.dts: /ws/zephyr/boards/st/stm32mp135f_dk/stm32mp135f_dk.dts
+-- Generated zephyr.dts: /ws/apps/build-g-no-driver/zephyr/zephyr.dts
+-- Generated pickled edt: /ws/apps/build-g-no-driver/zephyr/edt.pickle
+-- Generated devicetree_generated.h: /ws/apps/build-g-no-driver/zephyr/include/generated/zephyr/devicetree_generated.h
+Parsing /ws/zephyr/Kconfig
+Loaded configuration '/ws/zephyr/boards/st/stm32mp135f_dk/stm32mp135f_dk_defconfig'
+Merged configuration '/ws/apps/g-no-driver/prj.conf'
+Configuration saved to '/ws/apps/build-g-no-driver/zephyr/.config'
+Kconfig header saved to '/ws/apps/build-g-no-driver/zephyr/include/generated/zephyr/autoconf.h'
+-- Found Ccache: /usr/bin/ccache (found suitable version "4.14.1", minimum required is "4.12")
+-- Found GnuLd: /opt/zephyr-sdk/gnu/arm-zephyr-eabi/arm-zephyr-eabi/bin/ld.bfd (found version "2.43.1")
+-- The C compiler identification is GNU 14.3.0
+-- The CXX compiler identification is GNU 14.3.0
+-- The ASM compiler identification is GNU
+-- Found assembler: /opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc
+-- Using ccache: /usr/bin/ccache
+-- Found gen_kobject_list: /ws/zephyr/scripts/build/gen_kobject_list.py
+-- Configuring done (3.1s)
+-- Generating done (0.1s)
+-- Build files have been written to: /ws/apps/build-g-no-driver
+-- west build: building application
+
+-- Zephyr version: 4.5.99 (/ws/zephyr), build: v4.5.0-7402-g41dcb539e918
+[166/171] Linking C executable zephyr/zephyr_pre0.elf; Logical command for additional byproducts on target: zephyr_pre0
+FAILED: [code=1] zephyr/zephyr_pre0.elf zephyr/zephyr_pre0.map /ws/apps/build-g-no-driver/zephyr/zephyr_pre0.map 
+/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/../lib/gcc/arm-zephyr-eabi/14.3.0/../../../../arm-zephyr-eabi/bin/ld.bfd: app/libapp.a(main.c.obj): in function `main':
+/ws/apps/g-no-driver/src/main.c:12:(.text.main+0x20): undefined reference to `__device_dts_ord_55'
+collect2: error: ld returned 1 exit status
+ninja: build stopped: subcommand failed.
+FATAL ERROR: command exited with status 1: /usr/bin/cmake --build /ws/apps/build-g-no-driver

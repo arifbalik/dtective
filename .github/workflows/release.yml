@@ -1,0 +1,80 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+  # release-plz.yml calls it after it tags a version.
+  workflow_call:
+    inputs:
+      tag: { type: string, required: true }
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # Each binary stands alone: musl on Linux, the C runtime linked in on Windows. Both macOS
+        # binaries build on the Apple silicon runner.
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04, asset: dtective-x86_64-linux }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm, asset: dtective-aarch64-linux }
+          - { target: aarch64-apple-darwin, runner: macos-15, asset: dtective-aarch64-macos }
+          - { target: x86_64-apple-darwin, runner: macos-15, asset: dtective-x86_64-macos }
+          - { target: x86_64-pc-windows-msvc, runner: windows-2025, asset: dtective-x86_64-windows.exe,
+              rustflags: -C target-feature=+crt-static }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run: { shell: bash }
+    env:
+      TARGET: ${{ matrix.target }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: '${{ env.TAG }}' }
+      # The west command fetches the release named after the version in Cargo.toml.
+      - run: grep -q "^version = \"${TAG#v}\"" Cargo.toml
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy musl-tools && echo TARGET_CC=musl-gcc >> $GITHUB_ENV
+      - run: rustup target add $TARGET
+      - run: cargo build --release --locked --target $TARGET
+      - run: cp target/$TARGET/release/dtective${{ runner.os == 'Windows' && '.exe' || '' }} ${{ matrix.asset }}
+      - uses: actions/upload-artifact@v7
+        with: { name: '${{ matrix.asset }}', path: '${{ matrix.asset }}' }
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # The install scripts, which the README fetches from the latest release.
+      - uses: actions/checkout@v7
+        with: { ref: '${{ env.TAG }}' }
+      - uses: actions/download-artifact@v8
+        with: { merge-multiple: true }
+      - run: sha256sum dtective-* > SHA256SUMS
+      # release-plz drafts the release with the changelog; a tag pushed by hand gets one here.
+      - run: |
+          gh release upload "$TAG" dtective-* SHA256SUMS install.sh install.ps1 ||
+            gh release create "$TAG" --generate-notes dtective-* SHA256SUMS install.sh install.ps1
+          gh release edit "$TAG" --draft=false
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+
+  # The VS Code extension, versioned as the crate. It needs `release` only so that the release exists.
+  vsix:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: '${{ env.TAG }}' }
+      - working-directory: editors/vscode
+        run: |
+          npm ci
+          npm version --no-git-tag-version --allow-same-version "${TAG#v}"
+          npx @vscode/vsce@4 package --skip-license -o "../../dtective-${TAG#v}.vsix"
+      - run: gh release upload "$TAG" dtective-*.vsix
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }

@@ -12,8 +12,10 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 board=${1:-stm32u083c_dk}
 [ $# -gt 0 ] && shift
-cases=${*:-ok disabled overlay_disabled no_driver kconfig_off bad_label no_alias no_chosen no_prop no_gpios
-  deleted_node not_devicetree configure_bad_label}
+cases=${*:-ok disabled overlay_disabled alias_disabled no_driver kconfig_off no_binding bad_label label_case label_macro
+  bad_path path_at no_child no_alias no_chosen no_prop prop_dashes no_gpios idx_range no_reg no_irq no_pinctrl_state
+  deleted_node inst_no_compat inst_disabled inst_range get_one_none no_devicetree_h no_device_h cpp_disabled cpp_no_devicetree_h not_devicetree
+  configure_bad_label}
 out=${TMPDIR:-/tmp}/dtective-wrap
 mkdir -p "$out"
 for c in $cases; do

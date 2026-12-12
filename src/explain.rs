@@ -188,7 +188,7 @@ fn explain_with(
     });
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"^(?:(\S+?):(\d+):)?.*?undefined reference to [`'‘]((?:__device_dts_ord_|DT_)\w+)['’]",
+            r"^(?:(\S+?):(\d+):)?.*?(?:undefined reference to [`'‘]|undefined symbol: )((?:__device_dts_ord_|DT_)\w+)",
         )
         .unwrap()
     });
@@ -197,6 +197,16 @@ fn explain_with(
     });
     static OVERLAY: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^-- Found devicetree overlay: (.+)$").unwrap());
+    // C mistakes that keep a devicetree macro from expanding.
+    static CAUSE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            // gcc and clang in C, then gcc in C++.
+            r#"^\S.*?:\d+:(?:\d+:)? error: ((?:implicit declaration of function|call to undeclared function) [`'‘](\w+)['’]"#,
+            r#"|[`'‘]((?:DEVICE_|GPIO_|SPI_|I2C_|PWM_|ADC_|PINCTRL_)?DT_\w+)['’] was not declared in this scope"#,
+            r#"|stray '@' in program|pasting "DT_N_\w*" and "\("|size of unnamed array is negative)"#
+        ))
+        .unwrap()
+    });
 
     let lines: Vec<String> = strip_ansi_escapes::strip_str(log)
         .lines()
@@ -220,13 +230,40 @@ fn explain_with(
     };
 
     let mut out = Vec::new();
+    // The source lines a C mistake was found at: the errors that follow from it there are left out.
+    let mut caused: Vec<(PathBuf, usize)> = Vec::new();
+    let key = |l: &Option<Loc>| l.as_ref().map(|l| (l.file.clone(), l.line));
     for (i, line) in lines.iter().enumerate() {
-        if let Some(c) = ERROR.captures(line) {
+        let block = || {
             let end = (i + 1..lines.len())
                 .find(|&j| !note_or_excerpt(&lines[j]))
                 .unwrap_or(lines.len());
-            let raw = lines[i..end].to_vec();
+            lines[i..end].to_vec()
+        };
+        if let Some(c) = CAUSE.captures(line) {
+            let raw = block();
             let used_at = used_at(&raw);
+            if key(&used_at).is_some_and(|k| caused.contains(&k)) {
+                continue;
+            }
+            if let Some(e) = at.cause(&c, i + 1, raw, used_at, &lines[i..]) {
+                caused.extend(key(&e.used_at));
+                out.push(e);
+                continue;
+            }
+            // An undeclared function made of a broken macro name follows from another error.
+            if c.get(2)
+                .is_some_and(|m| m.as_str().starts_with("__device_dts_ord_"))
+            {
+                continue;
+            }
+        }
+        if let Some(c) = ERROR.captures(line) {
+            let raw = block();
+            let used_at = used_at(&raw);
+            if key(&used_at).is_some_and(|k| caused.contains(&k)) {
+                continue;
+            }
             out.push(at.symbol(&c[3], i + 1, raw, used_at));
         } else if let Some(c) = LINK.captures(line) {
             let used_at = c.get(1).zip(c.get(2)).map(|(f, l)| Loc {
@@ -279,7 +316,8 @@ enum Name {
     Label(String),
     Alias(String),
     Chosen(String),
-    Inst(String),
+    /// Instance number and compatible, in identifier form, or `DT_DRV_COMPAT` left undefined.
+    Inst(u32, String),
 }
 
 /// A `DT_...` macro name taken apart.
@@ -366,8 +404,18 @@ impl Macro {
             let (found, id, rest) = split(r, &prop_names("/chosen"), NODE_ENDS);
             (Name::Chosen(found.unwrap_or(id)), rest)
         } else if let Some(r) = name.strip_prefix("N_INST_") {
-            let (_, id, rest) = split(r, &[], NODE_ENDS);
-            (Name::Inst(id), rest)
+            let (n, r) = r.split_once('_')?;
+            let n = n.parse().ok()?;
+            if let Some(rest) = r.strip_prefix("DT_DRV_COMPAT") {
+                (Name::Inst(n, "DT_DRV_COMPAT".into()), rest)
+            } else {
+                let compats: Vec<(String, String)> = (doc.walk())
+                    .flat_map(|n| n.compatibles())
+                    .map(|c| (ident(c), ident(c)))
+                    .collect();
+                let (found, id, rest) = split(r, &compats, NODE_ENDS);
+                (Name::Inst(n, found.unwrap_or(id)), rest)
+            }
         } else if name == "N" || name.starts_with("N_") {
             (Name::Path, name)
         } else {
@@ -392,7 +440,7 @@ impl Macro {
             Name::Label(l) => (doc.find_label(l).map(|n| n.path.clone()), rest),
             Name::Alias(a) => (target(doc, "/aliases", a).map(|n| n.path.clone()), rest),
             Name::Chosen(c) => (target(doc, "/chosen", c).map(|n| n.path.clone()), rest),
-            Name::Ord(_) | Name::Inst(_) => (None, rest),
+            Name::Ord(_) | Name::Inst(..) => (None, rest),
         };
         let (prop, tail) = match rest.strip_prefix("_P_") {
             Some(r) => {
@@ -537,7 +585,8 @@ impl Sources<'_> {
             Name::Label(l) => format!("node label {l}"),
             Name::Alias(a) => format!("alias {}", a.replace('_', "-")),
             Name::Chosen(c) => format!("chosen {}", chosen_name(c)),
-            Name::Inst(i) => format!("instance {i}"),
+            Name::Inst(n, c) if c == "DT_DRV_COMPAT" => format!("instance {n} of DT_DRV_COMPAT"),
+            Name::Inst(n, c) => format!("instance {n} of compatible {}", self.compat(c)),
         };
         let tail = tail_words(&m.tail);
         let mut words = vec![head.clone()];
@@ -581,15 +630,51 @@ impl Sources<'_> {
             self.name_check(kind, &name, &mut e);
         }
         if let (Name::Path, None, true) = (&m.name, node, known) {
+            let path = m.path.as_deref().unwrap_or("/");
             e.checks.push(Check {
                 ok: false,
-                what: format!("no node {} in this build", m.path.as_deref().unwrap_or("/")),
+                what: format!("no node {path} in this build"),
                 at: None,
             });
+            // Its siblings with a like name, as C names them.
+            let (parent, last) = path.rsplit_once('/').unwrap_or(("", path));
+            let siblings = self
+                .doc
+                .find_path(if parent.is_empty() { "/" } else { parent });
+            let names: Vec<String> = siblings.map_or(Vec::new(), |p| {
+                p.children.iter().map(|c| ident(&c.name)).collect()
+            });
+            let like = similar(last, names.iter().map(String::as_str));
+            if !like.is_empty() {
+                e.fix = e.used_at.clone().map(|at| Fix {
+                    what: format!("use an existing node ({})", like.join(", ")),
+                    at,
+                });
+            }
+        }
+        if let (Name::Inst(n, id), true) = (&m.name, known) {
+            match id.as_str() {
+                "DT_DRV_COMPAT" => {
+                    e.checks.push(Check {
+                        ok: false,
+                        what: "DT_DRV_COMPAT is not defined before this DT_INST macro".into(),
+                        at: None,
+                    });
+                    e.fix = e.used_at.clone().map(|at| Fix {
+                        what:
+                            "add `#define DT_DRV_COMPAT <compatible>` above it, the compatible in \
+                               lower case with _ for , and -"
+                                .into(),
+                        at,
+                    });
+                }
+                _ => self.compat_check(id, *n, &mut e),
+            }
         }
         let Some(node) = node else { return e };
         e.labels = node.labels.clone();
         self.status_check(node, &mut e);
+        self.shape_check(node, &m, &mut e);
         if let Some(p) = &m.prop {
             self.prop_check(node, p, &mut e);
         }
@@ -668,8 +753,11 @@ impl Sources<'_> {
         });
         let fix = if kind == "label" {
             let like = similar(name, self.ctx.labels.iter().map(String::as_str));
+            let case = (self.ctx.labels.iter()).find(|l| l.eq_ignore_ascii_case(name));
             e.used_at.clone().map(|at| Fix {
-                what: if like.is_empty() {
+                what: if let Some(l) = case {
+                    format!("use {l}: labels are case sensitive")
+                } else if like.is_empty() {
                     format!("name an existing node label, or add `{name}:` to a node in an overlay")
                 } else {
                     format!(
@@ -757,14 +845,321 @@ impl Sources<'_> {
             ),
             at: None,
         });
-        let fix = e.used_at.clone().map(|at| Fix {
-            what: format!(
+        // `current-speed` in C reads as `current - speed`.
+        let text = e.used_at.as_ref().and_then(|u| u.text.clone());
+        let dashed = (node.props.iter().map(|p| &p.name)).find(|n| {
+            n.starts_with(&format!("{prop}-"))
+                && text.as_ref().is_some_and(|t| t.contains(n.as_str()))
+        });
+        let what = match dashed {
+            Some(n) => format!("write {}: in C, the - of a property name is _", ident(n)),
+            None => format!(
                 "name a property the node has, or set `{prop}` in `{} {{ }}` in an overlay",
                 node.reference()
             ),
+        };
+        let fix = e.used_at.clone().map(|at| Fix { what, at });
+        e.fix = e.fix.take().or(fix);
+    }
+
+    /// What a macro's tail reads that `node` lacks: reg, interrupts, a pinctrl state, or an entry
+    /// past the end of a property.
+    fn shape_check(&self, node: &Node, m: &Macro, e: &mut Explained) {
+        static IDX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^_IDX_(\d+)").unwrap());
+        static PINCTRL: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^_PINCTRL_NAME_(\w+?)_IDX_").unwrap());
+        let r = node.reference();
+        let (what, fix) = if let Some(p) = &m.prop {
+            let count = node.prop(p).map_or(0, |p| p.refs().len());
+            let n: Option<usize> = IDX.captures(&m.tail).and_then(|c| c[1].parse().ok());
+            match n {
+                Some(n) if count > 0 && n >= count => (
+                    format!(
+                        "{p} has {count} entr{}, so entry {n} does not exist",
+                        if count == 1 { "y" } else { "ies" }
+                    ),
+                    format!("use an entry below {count}"),
+                ),
+                _ => return,
+            }
+        } else if m.tail.starts_with("_REG_") && node.prop("reg").is_none() {
+            (format!("{r} has no reg"), "name a node that has reg".into())
+        } else if m.tail.starts_with("_IRQ_")
+            && node.prop("interrupts").is_none()
+            && node.prop("interrupts-extended").is_none()
+        {
+            (
+                format!("{r} has no interrupts"),
+                format!(
+                    "name a node that has interrupts, or set them in `{r} {{ }}` in an overlay"
+                ),
+            )
+        } else if let Some(c) = PINCTRL.captures(&m.tail) {
+            let names: Vec<&str> = node
+                .prop("pinctrl-names")
+                .map_or(Vec::new(), |p| p.strs().collect());
+            if names.iter().any(|n| ident(n) == c[1]) {
+                return;
+            }
+            (
+                format!(
+                    "{r} has no pinctrl state {} (it has {})",
+                    &c[1],
+                    names.join(", ")
+                ),
+                format!(
+                    "use a state {r} has, or add `{}` to its pinctrl-names",
+                    &c[1]
+                ),
+            )
+        } else {
+            return;
+        };
+        e.checks.push(Check {
+            ok: false,
+            what,
+            at: None,
+        });
+        let fix = e.used_at.clone().map(|at| Fix { what: fix, at });
+        e.fix = e.fix.take().or(fix);
+    }
+
+    /// A compatible from its identifier form, as the build writes it.
+    fn compat(&self, id: &str) -> String {
+        (self.doc.walk().flat_map(|n| n.compatibles()))
+            .find(|c| ident(c) == id)
+            .map_or(id.to_string(), str::to_string)
+    }
+
+    /// Whether instance `inst` of compatible `id` (identifier form) has an okay node, and when it
+    /// has none, why.
+    fn compat_check(&self, id: &str, inst: u32, e: &mut Explained) {
+        let compat = self.compat(id);
+        let nodes: Vec<&Node> = (self.doc.walk())
+            .filter(|n| n.compatibles().any(|c| ident(c) == id))
+            .collect();
+        let okay: Vec<&Node> = (nodes.iter().copied())
+            .filter(|n| {
+                n.prop("status")
+                    .and_then(|p| p.strs().next())
+                    .is_none_or(|s| matches!(s, "okay" | "ok"))
+            })
+            .collect();
+        let refs: Vec<String> = okay.iter().map(|n| n.reference()).collect();
+        if okay.len() > inst as usize {
+            e.checks.push(Check {
+                ok: true,
+                what: format!("okay nodes with compatible {compat}: {}", refs.join(", ")),
+                at: None,
+            });
+            return;
+        }
+        if nodes.is_empty() {
+            let mut all: Vec<String> = (self.doc.walk().flat_map(|n| n.compatibles()))
+                .map(ident)
+                .collect();
+            all.sort();
+            all.dedup();
+            // Compatibles share vendor and family words, so the longest shared start decides.
+            let common = |c: &str| {
+                c.chars()
+                    .zip(id.chars())
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            };
+            let best = all.iter().map(|c| common(c)).max().unwrap_or(0);
+            let like: Vec<&str> = (all.iter())
+                .filter(|c| best > id.len() / 2 && common(c) == best)
+                .map(String::as_str)
+                .take(6)
+                .collect();
+            e.checks.push(Check {
+                ok: false,
+                what: format!("no node has compatible {compat}"),
+                at: None,
+            });
+            e.fix = e.used_at.clone().map(|at| Fix {
+                what: match like.is_empty() {
+                    true => "name a compatible a node of this board has".into(),
+                    false => format!("use an existing compatible ({})", like.join(", ")),
+                },
+                at,
+            });
+            return;
+        }
+        if okay.is_empty() {
+            e.checks.push(Check {
+                ok: false,
+                what: format!("no okay node has compatible {compat}"),
+                at: None,
+            });
+            e.node = Some(nodes[0].path.clone());
+            e.labels = nodes[0].labels.clone();
+            self.status_check(nodes[0], e);
+            return;
+        }
+        let n = okay.len();
+        e.checks.push(Check {
+            ok: false,
+            what: format!(
+                "{n} okay node{} {} compatible {compat} ({}), so instance {inst} does not exist",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "has" } else { "have" },
+                refs.join(", ")
+            ),
+            at: None,
+        });
+        e.fix = e.used_at.clone().map(|at| Fix {
+            what: format!("use an instance below {n}"),
             at,
         });
-        e.fix = e.fix.take().or(fix);
+    }
+
+    /// Explains a C mistake that keeps a devicetree macro from expanding: its header not included,
+    /// a devicetree name with `@` in C, a C macro passed as a devicetree name, or
+    /// `DEVICE_DT_GET_ONE` of a compatible no okay node has. `after` is the log from the error on.
+    fn cause(
+        &self,
+        c: &regex::Captures,
+        line: usize,
+        raw: Vec<String>,
+        used_at: Option<Loc>,
+        after: &[String],
+    ) -> Option<Explained> {
+        let text = used_at
+            .as_ref()
+            .and_then(|u| u.text.clone())
+            .unwrap_or_default();
+        let mut e = Explained {
+            line,
+            raw,
+            symbol: String::new(),
+            meaning: String::new(),
+            node: None,
+            labels: Vec::new(),
+            prop: None,
+            used_at: used_at.clone(),
+            checks: Vec::new(),
+            fix: None,
+        };
+        let fail = |what: String, at: Option<Loc>| Check {
+            ok: false,
+            what,
+            at,
+        };
+        // A name the build generates, not one of the API's macros, is undeclared for another reason.
+        let api = |n: &&str| {
+            *n != "DT_N"
+                && !["DT_N_", "DT_CHOSEN_", "DT_COMPAT_", "__"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
+        };
+        if let Some(name) = c.get(2).or(c.get(3)).map(|m| m.as_str()) {
+            let name = Some(name).filter(api)?;
+            const HEADERS: [(&str, &str); 8] = [
+                ("DEVICE_DT_", "zephyr/device.h"),
+                ("GPIO_DT_", "zephyr/drivers/gpio.h"),
+                ("SPI_DT_", "zephyr/drivers/spi.h"),
+                ("I2C_DT_", "zephyr/drivers/i2c.h"),
+                ("PWM_DT_", "zephyr/drivers/pwm.h"),
+                ("ADC_DT_", "zephyr/drivers/adc.h"),
+                ("PINCTRL_DT_", "zephyr/drivers/pinctrl.h"),
+                ("DT_", "zephyr/devicetree.h"),
+            ];
+            let (_, header) = HEADERS.iter().find(|(p, _)| name.starts_with(p))?;
+            let file = used_at?.file;
+            let shown = file.file_name().unwrap_or_default().to_string_lossy();
+            e.symbol = name.into();
+            e.meaning = format!("{name} is not defined here: its header is not included");
+            e.checks
+                .push(fail(format!("{shown} does not include <{header}>"), None));
+            e.fix = Some(Fix {
+                what: format!("add #include <{header}>"),
+                at: Loc::read(&file, 1),
+            });
+            return Some(e);
+        }
+        let msg = &c[1];
+        if msg.starts_with("stray") {
+            static AT: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"([A-Za-z_][\w,.+-]*)@(\w+)").unwrap());
+            static PATH: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"DT_PATH\(([^)]*)\)").unwrap());
+            let m = AT.captures(&text)?;
+            let c_name = format!("{}_{}", ident(&m[1]), ident(&m[2]));
+            e.symbol = m[0].to_string();
+            e.meaning = format!("a node name written as in devicetree source: in C it is {c_name}");
+            if let Some(p) = PATH.captures(&text) {
+                let parts: Vec<&str> = p[1].split(',').map(str::trim).collect();
+                if let Some(n) = self.doc.find_path(&format!("/{}", parts.join("/"))) {
+                    e.node = Some(n.path.clone());
+                    e.labels = n.labels.clone();
+                }
+            }
+            e.checks.push(fail(
+                format!(
+                    "@ cannot be part of a C name: devicetree macros write {} as {c_name}",
+                    &m[0]
+                ),
+                None,
+            ));
+            e.fix = used_at.map(|at| Fix {
+                what: format!("write {c_name}"),
+                at,
+            });
+            return Some(e);
+        }
+        if msg.starts_with("pasting") {
+            static ARG: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(r"DT_(NODELABEL|ALIAS|CHOSEN|INST)\(\s*(?:\d+\s*,\s*)?([A-Za-z_]\w*)")
+                    .unwrap()
+            });
+            static DEFINE: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^\s*\d+ \| #define (\w+)\b").unwrap());
+            static LOC: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^(\S.*?):(\d+):\d+: ").unwrap());
+            let m = ARG.captures(&text)?;
+            let arg = m[2].to_string();
+            // Where the C macro is defined: gcc quotes its #define in a later error.
+            let def = after.windows(2).find_map(|w| {
+                (DEFINE.captures(&w[1])?[1] == arg).then_some(())?;
+                let l = LOC.captures(&w[0])?;
+                Some(Loc::read(Path::new(&l[1]), l[2].parse().ok()?))
+            });
+            e.symbol = arg.clone();
+            e.meaning = format!(
+                "{arg} is a C macro, so it expanded before DT_{} could read it",
+                &m[1]
+            );
+            e.checks.push(fail(format!("{arg} is a C macro"), def));
+            let lower = arg.to_lowercase();
+            let label = (&m[1] == "NODELABEL")
+                .then(|| self.doc.find_label(&lower))
+                .flatten();
+            if let Some(n) = label {
+                e.node = Some(n.path.clone());
+                e.labels = n.labels.clone();
+            }
+            e.fix = used_at.map(|at| Fix {
+                what: match label {
+                    Some(_) => format!("use the label {lower}"),
+                    None => "use a devicetree name that no C macro has".into(),
+                },
+                at,
+            });
+            return Some(e);
+        }
+        // A failed BUILD_ASSERT: only the one in DEVICE_DT_GET_ONE is a devicetree one.
+        static ONE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"DEVICE_DT_GET_ONE\(\s*(\w+)\s*\)").unwrap());
+        let id = e
+            .raw
+            .iter()
+            .find_map(|l| Some(ONE.captures(l)?[1].to_string()))?;
+        e.symbol = format!("DEVICE_DT_GET_ONE({id})");
+        e.meaning = format!("no okay node has compatible {}", self.compat(&id));
+        self.compat_check(&id, 0, &mut e);
+        Some(e)
     }
 
     fn driver_check(&self, node: &Node, e: &mut Explained) {
@@ -803,7 +1198,13 @@ impl Sources<'_> {
                 true => "no compatible, so no driver".into(),
                 false => format!("no driver defines DT_DRV_COMPAT for {}", compat.join(", ")),
             };
-            return (check(false, what), None);
+            let at = (node.prop("compatible").and_then(|p| p.origin.as_ref()))
+                .map(|o| self.ctx.origin(o));
+            let fix = at.map(|at| Fix {
+                what: "check this compatible: no driver in this build handles it".into(),
+                at,
+            });
+            return (check(false, what), fix);
         }
         let needs = (self.kconfig).map_or(Vec::new(), |k| driver_settings(k, self.doc, node));
         let what = format!(
@@ -1218,10 +1619,41 @@ mod tests {
         assert_eq!(d("N").path.as_deref(), Some("/"));
         assert_eq!(
             d("N_INST_0_st_stm32_uart_P_reg").name,
-            Name::Inst("0_st_stm32_uart".into())
+            Name::Inst(0, "st_stm32_uart".into())
         );
         assert_eq!(tail_words("_IDX_0_VAL_pin"), "entry 0 cell pin");
         assert!(Macro::decode("FOO", &ctx.doc, &ctx.ords).is_none());
+    }
+
+    /// The wording of clang, LLVM's linker and gcc in C++ for the same mistakes.
+    #[test]
+    fn other_toolchains() {
+        let ctx = ctx(&[]);
+        let found = explain(
+            "ld.lld: error: undefined symbol: __device_dts_ord_59\n",
+            &ctx,
+        );
+        assert_eq!(found[0].node.as_deref(), Some("/soc/serial@40010000"));
+        for log in [
+            "src/main.c:9:16: error: call to undeclared function 'DT_PROP'; ISO C99 and later do not support implicit function declarations",
+            "src/main.cpp:9:16: error: 'DT_PROP' was not declared in this scope",
+            "src/main.cpp:9:24: error: 'DT_NODELABEL' was not declared in this scope",
+        ] {
+            let e = &explain(log, &ctx)[0];
+            assert!(e.symbol.starts_with("DT_"), "{log}");
+            assert_eq!(
+                e.fix.as_ref().unwrap().what,
+                "add #include <zephyr/devicetree.h>"
+            );
+        }
+        let generated =
+            "src/main.cpp:9:16: error: 'DT_N_S_soc_S_gone_P_reg' was not declared in this scope";
+        assert!(
+            explain(generated, &ctx)[0]
+                .checks
+                .iter()
+                .any(|c| c.what.contains("no node /soc/gone"))
+        );
     }
 
     #[test]

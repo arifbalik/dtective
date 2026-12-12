@@ -1,0 +1,415 @@
+builds by set and twister status
+     24 drivers error
+    419 drivers not run
+      1 drivers skipped
+      7 hello error
+    104 hello not run
+     20 shell error
+     74 shell not run
+      1 shell skipped
+
+command runs over 664 build images
+    657 board ok
+      7 explain ok
+    657 node ok
+    657 pins ok
+    657 problems ok
+100794 nodes
+
+facts, as count and key, by category
+
+build without a devicetree
+      5  1 devicetree error explained
+      2  no devicetree errors
+
+no binding
+     31  cfi-flash
+     24  atmel,sam0-tcc
+     19  infineon,hsiom
+     18  nxp,imx-snvs
+     16  silabs,series2-hwinfo
+     14  gpio-nexus
+     10  espressif,crosscore-interrupt
+     10  infineon,i3c
+      9  nxp,imx-src
+      7  st,stm32-dcmipp-pipes
+      6  i2c-device
+      6  nxp,imx-sys-bus
+      6  nxp,k64f-osc
+      5  nxp,imx-code-bus
+      5  nxp,k64f-mpu
+      5  serial-flash
+      4  intel,adsp-hsbpm
+      4  intel,adsp-lsbpm
+      4  intel,adsp-shim
+      4  ite,it8xxx2-ecpm
+      4  ite,it8xxx2-gctrl
+      4  ite,it8xxx2-gpiogcr
+      4  renesas,ra-sci-i2c
+      4  snps,archs
+      3  arm,armv8_timer
+      3  intel,adsp-hsbcap
+      3  intel,adsp-imria1
+      3  intel,adsp-l1ccap
+      3  intel,adsp-l1ccfg
+      3  intel,adsp-l1pcfg
+      3  intel,adsp-tts
+      3  litex,vexriscv
+      3  nxp,k22f-osc
+      3  nxp,k22f-rtc
+      3  nxp,rt6xx-sysctl
+      3  telink,telink_b91-soc
+      3  wch,pwr
+      2  altr,socfpga-agilex-bridge
+      2  arm,armv8m.1-mpu
+      2  ene,kb1200-flash-controller
+      2  microchip,mpfs-mailbox
+      2  mmio-dram
+      2  mti,mips24Kc
+      2  nxp,imx-ana
+      2  nxp,kw41z-osc
+      2  nxp,tsi
+      2  sifive,aon0
+      2  sifive,debug-013
+      2  sifive,error0
+      2  sifive,freedome300prci0
+      2  sifive,itim0
+      2  sifive,maskrom0
+      2  sifive,modeselect0
+      2  sifive,otp0
+      2  sifive,test0
+      2  ti,bq25187
+      2  wch,ch5xx-flash-controller
+      1  efinix,sapphire
+      1  infineon,uid
+      1  intel,adsp-hda-uaol-cap
+      1  intel,cavs-l2lm
+      1  intel,cavs-sspbase
+      1  nordic,bt-hci-sdc
+      1  nxp,cmc-reset-cause
+      1  nxp,k64f-rtc
+      1  opencores,or1200-rtlsvn481
+      1  silabs,gecko-timers
+      1  ti,cc2520-crypto
+
+pinctrl not decoded
+     59  ite,it8xxx2-pinctrl
+     54  nxp,rt-iocon-pinctrl
+     45  nuvoton,npcx-pinctrl
+     45  nxp,mci-io-mux
+     18  ti,mspm0-pinctrl
+     17  bflb,pinctrl
+     16  arm,mps2-pinctrl
+     16  sifli,sf32lb52x-pinmux
+     15  nxp,imx-iomuxc
+     15  nxp,s32ze-siul2-pinctrl
+     15  renesas,rcar-pfc-x5h
+     15  telink,b91-pinctrl
+     13  ti,cc13xx-cc26xx-pinctrl
+     12  arm,mps3-pinctrl
+     12  nxp,s32k3-siul2-pinctrl
+     12  ti,cc23x0-pinctrl
+     11  sifive,pinctrl
+      9  renesas,rzg-pinctrl
+      8  renesas,rx-pinmux
+      8  silabs,dbus-pinctrl
+      6  renesas,rcar-pfc
+      4  nxp,imx943-pinctrl
+      4  nxp,lpc-iocon
+      4  wch,ch570-pinctrl
+      3  realtek,bee-pinctrl
+      3  syna,sr100-pinctrl
+      2  quicklogic,eos-s3-pinctrl
+      2  renesas,smartbond-pinctrl
+      2  silabs,gecko-pinctrl
+      2  ti,k3-pinctrl
+      2  wch,20x_30x-afio
+      2  wch,afio
+
+problem binding warning
+    229  no binding for "…"
+      2  no binding for "…", "…"
+
+problem build error
+      1  __device_dts_ord_DT_N_S_soc_S_timer_88000_S_spi_88380_P_dtc_IDX_0_PH_ORD: device object of the node that …'s … entry N points to
+
+problem conflict error
+   3420  … N is also …'s pin (power-gpios)
+    423  … N is also …'s pin (reset-gpios)
+    400  … N is also …'s pin (mdm-reset-gpios)
+    176  … N is also …'s pin (gpios)
+    137  … N is also …'s pin (int-gpios)
+     90  … N is also …'s pin (irq-gpios)
+     82  … N is also …'s pin (bl-gpios)
+     78  … N is also …'s pin (row-gpios)
+     72  … N is also …'s pin (busy-gpios)
+     63  … N is also …'s pin (dc-gpios)
+     57  … N is also …'s pin (powerdown-gpios)
+     54  … N is also …'s pin (alert-rdy-gpios)
+     54  … N is also …'s pin (col-gpios)
+     36  … N is also …'s pin (echo-gpios)
+     22  PA5 is also …'s pin (SCK)
+     21  … N is also …'s pin (mdc-gpios)
+     19  … N is also …'s pin (te-gpios)
+     18  … N is also …'s pin (clk-gpios)
+     18  … N is also …'s pin (data-gpios)
+     15  P2_2 is also …'s pin (pinctrl-N)
+     14  GPIO_DISP_B2_12 is also …'s pin (CTS_B)
+     14  GPIO_DISP_B2_13 is also …'s pin (RTS_B)
+     14  … N is also …'s pin (ce-gpios)
+     12  P2_6 is also …'s pin (pinctrl-N)
+     12  P2_7 is also …'s pin (pinctrl-N)
+     12  PA12 is also …'s pin (TX)
+     11  … N is also …'s pin (am1805-gpios)
+     10  PA11 is also …'s pin (RX)
+      8  GPIO_AD_B0_10 is also …'s pin (GPIO)
+      8  GPIO_SD_B0_00 is also …'s pin (CMD)
+      8  GPIO_SD_B0_01 is also …'s pin (CLK)
+      8  GPIO_SD_B0_02 is also …'s pin (DATA0)
+      8  GPIO_SD_B0_03 is also …'s pin (DATA1)
+      8  … N is also …'s pin (m0-gpios)
+      7  GPIO_AD_31 is also …'s pin (w-disable-gpios)
+      7  GPIO_AD_32 is also …'s pin (GPIO)
+      7  P1_11 is also …'s pin (pinctrl-N)
+      7  PA3 is also …'s pin (CH4)
+      7  PA5 is also …'s pin (CH1)
+      6  P0_27 is also …'s pin (pinctrl-N)
+      6  P401 is also …'s pin (pinctrl-N)
+      6  P4_2 is also …'s pin (pinctrl-N)
+      6  PD27 is also …'s pin (pinctrl-N)
+      5  GPIO_AD_B0_09 is also …'s pin (GPIO)
+      5  GPIO_AD_B1_03 is also …'s pin (pwr-gpios)
+      5  PA6 is also …'s pin (CH1)
+      5  PC0 is also …'s pin (SCL)
+      5  PIO1_9 is also …'s pin (pinctrl-N)
+      5  PTC16 is also …'s pin (pinctrl-N)
+      5  PTC17 is also …'s pin (pinctrl-N)
+      5  PTC6 is also …'s pin (int1-gpios)
+      4  GPIO_AD_14 is also …'s pin (CH1A)
+      4  GPIO_SD_B1_00 is also …'s pin (PCS0)
+      4  GPIO_SD_B1_01 is also …'s pin (SCK)
+      4  GPIO_SD_B1_02 is also …'s pin (SOUT)
+      4  GPIO_SD_B1_03 is also …'s pin (SIN)
+      4  PA13 is also …'s pin (gpios)
+      4  PB0 is also …'s pin (pinctrl-N)
+      4  PB1 is also …'s pin (gpios)
+      4  PB4 is also …'s pin (SCK)
+      4  PF6 is also …'s pin (NSS)
+      4  PI1 is also …'s pin (SCK)
+      4  PTD1 is also …'s pin (pinctrl-N)
+      3  GPIO6 is also …'s pin (pinctrl-N)
+      3  GPIO7 is also …'s pin (pinctrl-N)
+      3  … N is also …'s pin (cs-gpios)
+      3  … N is also …'s pin (intb-gpios)
+      3  … N is also …'s pin (wp-gpios)
+      3  P0_16 is also …'s pin (pinctrl-N)
+      3  P0_17 is also …'s pin (pinctrl-N)
+      3  PA7 is also …'s pin (MOSI)
+      3  PB10 is also …'s pin (TX)
+      3  PB11 is also …'s pin (RX)
+      3  PB5 is also …'s pin (CH2)
+      3  PIO0_15 is also …'s pin (pinctrl-N)
+      3  PIO0_5 is also …'s pin (pinctrl-N)
+      3  PIO0_6 is also …'s pin (pinctrl-N)
+      3  PIO1_5 is also …'s pin (int1-gpios)
+      2  GPIO161 is also …'s pin (pinctrl-N)
+      2  GPIO175 is also …'s pin (pinctrl-N)
+      2  GPIO30 is also …'s pin (pinctrl-N)
+      2  GPIO41 is also …'s pin (pinctrl-N)
+      2  GPIO_IO04 is also …'s pin (CH0)
+      2  … N is also …'s pin (cdone-gpios)
+      2  … N is also …'s pin (enable-gpios)
+      2  P0_12 is also …'s pin (pinctrl-N)
+      2  P0.N is also …'s pin (wifi-host-wake-gpios)
+      2  P1_0 is also …'s pin (pinctrl-N)
+      2  P1_1 is also …'s pin (pinctrl-N)
+      2  P1_2 is also …'s pin (pinctrl-N)
+      2  PA12 is also …'s pin (SCK)
+      2  PA15 is also …'s pin (MOSI)
+      2  PA6 is also …'s pin (CTS)
+      2  PB3 is also …'s pin (MISO)
+      2  PB6 is also …'s pin (TX)
+      2  PB8 is also …'s pin (pinctrl-N)
+      2  PB8 is also …'s pin (RX)
+      2  PB9 is also …'s pin (pinctrl-N)
+      2  PC1 is also …'s pin (SDA)
+      2  PTA0 is also …'s pin (pinctrl-N)
+      2  PTC1 is also …'s pin (pinctrl-N)
+      1  GPIO35 is also …'s pin (pinctrl-N)
+      1  GPIO6 is also …'s pin (sda-gpios)
+      1  GPIO7 is also …'s pin (scl-gpios)
+      1  GPIO_AD_B0_10 is also …'s pin (RX_DATA0)
+      1  GPIO_AD_B0_11 is also …'s pin (RX_EN)
+      1  GPIO_AD_B0_12 is also …'s pin (RX_ER)
+      1  GPIO_AD_B0_13 is also …'s pin (TX_EN)
+      1  GPIO_EMC_B1_00 is also …'s pin (DATA_00)
+      1  GPIO_EMC_B1_01 is also …'s pin (DATA_01)
+      1  GPIO_EMC_B1_02 is also …'s pin (DATA_02)
+      1  GPIO_EMC_B1_03 is also …'s pin (DATA_03)
+      1  GPIO_EMC_B1_04 is also …'s pin (DATA_04)
+      1  GPIO_EMC_B1_05 is also …'s pin (DATA_05)
+      1  GPIO_EMC_B1_06 is also …'s pin (DATA_06)
+      1  GPIO_EMC_B1_07 is also …'s pin (DATA_07)
+      1  GPIO_EMC_B1_26 is also …'s pin (WE)
+      1  GPIO_EMC_B1_27 is also …'s pin (OEB)
+      1  GPIO_EMC_B1_28 is also …'s pin (ADV)
+      1  GPIO_EMC_B1_29 is also …'s pin (CS0)
+      1  … N is also …'s pin (diag0-gpios)
+      1  P004 is also …'s pin (pinctrl-N)
+      1  P0_13 is also …'s pin (pinctrl-N)
+      1  P0.N is also …'s pin (SCL)
+      1  P100 is also …'s pin (pinctrl-N)
+      1  P101 is also …'s pin (pinctrl-N)
+      1  P102 is also …'s pin (pinctrl-N)
+      1  P103 is also …'s pin (pinctrl-N)
+      1  P104 is also …'s pin (pinctrl-N)
+      1  P105 is also …'s pin (pinctrl-N)
+      1  P1_10 is also …'s pin (pinctrl-N)
+      1  P1_16 is also …'s pin (pinctrl-N)
+      1  P1_17 is also …'s pin (pinctrl-N)
+      1  P1_4 is also …'s pin (pinctrl-N)
+      1  P1_5 is also …'s pin (pinctrl-N)
+      1  P1_6 is also …'s pin (pinctrl-N)
+      1  P1_7 is also …'s pin (pinctrl-N)
+      1  P402 is also …'s pin (pinctrl-N)
+      1  P4_15 is also …'s pin (pinctrl-N)
+      1  P4_19 is also …'s pin (pinctrl-N)
+      1  P801 is also …'s pin (pinctrl-N)
+      1  P802 is also …'s pin (pinctrl-N)
+      1  P803 is also …'s pin (pinctrl-N)
+      1  PA0 is also …'s pin (IN1)
+      1  PA4 is also …'s pin (OUT1)
+      1  PA5 is also …'s pin (SCK_MASTER)
+      1  PA7 is also …'s pin (VINP)
+      1  PB11 is also …'s pin (CH4)
+      1  PC11 is also …'s pin (D4)
+      1  PC9 is also …'s pin (D3)
+      1  PC9 is also …'s pin (disp-en-gpios)
+      1  PD28 is also …'s pin (pinctrl-N)
+      1  PD2 is also …'s pin (reset-gpios)
+      1  PD30 is also …'s pin (pinctrl-N)
+      1  PE11 is also …'s pin (CH2)
+      1  PIO1_18 is also …'s pin (int-gpios)
+
+problem conflict warning
+     28  … shares interrupt N of … with …
+      4  … overlaps … at N
+      2  … uses channel N of …, as … does
+
+problem dtc warning
+   1908  i2c_bus_reg: I2C address must be less than N-bits, got "…". Set I2C_TEN_BIT_ADDRESS for N bit addresses or fix the property
+    599  unique_unit_address_if_enabled: duplicate unit-address (also used in node …)
+     56  simple_bus_reg: missing or empty reg/ranges property
+     40  ranges_format: empty "…" property but its #address-cells (N) differs from … (N)
+     33  avoid_unnecessary_addr_size: unnecessary #address-cells/#size-cells without "…", "…" or child "…" or "…" property
+     32  avoid_default_addr_size: Relying on default #address-cells value
+     32  avoid_default_addr_size: Relying on default #size-cells value
+     22  spi_bus_reg: SPI bus unit address format error, expected "…"
+     14  spi_bus_bridge: node name for SPI buses should be 'spi'
+      3  simple_bus_reg: simple-bus unit address format error, expected "…"
+      1  i2c_bus_reg: I2C bus unit address format error, expected "…"
+
+problem override note
+      1  height = <N> is replaced by <N> in nv3031b-backlight.overlay:N
+      1  width = <N> is replaced by <N> in nv3031b-backlight.overlay:N
+
+problem override warning
+      2  app.overlay is not read: this build reads boards/mimxrt1170_evk_mimxrt1176_cm7.overlay
+      1  app.overlay is not read: this build reads boards/ai_wb2_12f_kit.overlay
+      1  app.overlay is not read: this build reads boards/frdm_mcxn947_mcxn947_cpu0.overlay
+      1  app.overlay is not read: this build reads boards/intel_socfpga_agilex5_socdk.overlay
+      1  app.overlay is not read: this build reads boards/qemu_cortex_a9.overlay
+      1  app.overlay is not read: this build reads boards/qemu_cortex_m3.overlay
+      1  app.overlay is not read: this build reads boards/samd21_xpro.overlay
+      1  app.overlay is not read: this build reads boards/sf32lb52_devkit_lcd.overlay
+      1  app.overlay is not read: this build reads nrf54l15dk_nrf54l15_cpuflpr.overlay
+      1  app.overlay is not read: this build reads socs/stm32h7s7xx_ext_flash_app.overlay
+      1  boards/kit_pse84_ai_common.overlay is not read: this build reads boards/kit_pse84_ai_pse846gps2dbzc4a_m33.overlay
+      1  boards/kit_pse84_ai_common.overlay is not read: this build reads boards/kit_pse84_ai_pse846gps2dbzc4a_m55.overlay
+      1  boards/kit_pse84_ai_pse846gps2dbzc4a_m33.overlay is not read: this build reads boards/kit_pse84_ai_pse846gps2dbzc4a_m55.overlay
+      1  boards/kit_pse84_ai_pse846gps2dbzc4a_m55.overlay is not read: this build reads boards/kit_pse84_ai_pse846gps2dbzc4a_m33.overlay
+      1  boards/kit_pse84_eval_common.overlay is not read: this build reads boards/kit_pse84_eval_pse846gps2dbzc4a_m33.overlay
+      1  boards/kit_pse84_eval_common.overlay is not read: this build reads boards/kit_pse84_eval_pse846gps2dbzc4a_m55.overlay
+      1  boards/kit_pse84_eval_pse846gps2dbzc4a_m33.overlay is not read: this build reads boards/kit_pse84_eval_pse846gps2dbzc4a_m55.overlay
+      1  boards/kit_pse84_eval_pse846gps2dbzc4a_m55.overlay is not read: this build reads boards/kit_pse84_eval_pse846gps2dbzc4a_m33.overlay
+      1  boards/nrf52840dk_nrf52840_big.overlay is not read: this build reads app.overlay
+      1  boards/nrf52840dk_nrf52840_qspi_nor.overlay is not read: this build reads app.overlay
+      1  boards/nrf52840dk_nrf52840_ram_load.overlay is not read: this build reads app.overlay
+      1  boards/nrf52840dk_nrf52840_ram_multi.overlay is not read: this build reads app.overlay
+      1  boards/nrf52840dk_nrf52840_ram.overlay is not read: this build reads app.overlay
+      1  boards/nrf52840dk_nrf52840_usb_cdc_acm.overlay is not read: this build reads app.overlay
+      1  boards/nrf5340dk_nrf5340_cpuapp_remote_shell.overlay is not read: this build reads no overlay
+
+problem reference note
+    472  okay … references disabled … (port-irqs)
+    111  … fuel-gauge0 points to disabled …
+     33  … zephyr,crc points to disabled …
+     32  … watchdog0 points to disabled …
+     31  … die-temp0 points to disabled …
+     30  okay … references disabled … (clocks)
+     24  … tcc-N points to disabled …
+     23  … sercom-N points to disabled …
+     21  … tc-N points to disabled …
+     14  … … points to disabled …
+     13  … zephyr,entropy points to disabled …
+     10  … led2 points to disabled …
+      8  okay … references disabled … (nxp,wkpu)
+      7  … adc-N points to disabled …
+      7  … sw1 points to disabled …
+      7  … zephyr,display points to disabled …
+      5  … zephyr,canbus points to disabled …
+      4  … i2c-smb-N points to disabled …
+      4  … zephyr,flash-controller points to disabled …
+      3  … mipi-dsi points to disabled …
+      3  okay … references disabled … (hibtimer-handle)
+      3  … pwm-N points to disabled …
+      3  … red-pwm-led points to disabled …
+      3  … sdhc0 points to disabled …
+      3  … uart-N points to disabled …
+      3  … zephyr,flash points to disabled …
+      2  … i2c-N points to disabled …
+      2  … volt-sensor1 points to disabled …
+      1  okay … references disabled … (generator)
+      1  okay … references disabled … (io-port-N)
+      1  okay … references disabled … (ptp-clock)
+      1  … sw0 points to disabled …
+
+problem reference warning
+     45  okay … references disabled … (clocks)
+     22  okay … references disabled … (port-irqs)
+     17  … zephyr,canbus points to disabled …
+      8  okay … references disabled … (phys-clock)
+      6  okay … references disabled … (miwus)
+      6  okay … references disabled … (ptp-clock)
+      5  okay … references disabled … (busy-wait-timer)
+      5  okay … references disabled … (dmas)
+      5  okay … references disabled … (handoff-power-states)
+      4  … i2c-N points to disabled …
+      4  okay … references disabled … (generator)
+      4  … watchdog0 points to disabled …
+
+serial without speed
+     24  ns16550
+      8  ite,it8xxx2-uart
+      5  espressif,esp32-usb-serial
+      4  realtek,rts5912-uart
+      3  nxp,s32-linflexd
+      3  wch,sdi-console
+      3  xlnx,xps-uartlite-1.00.a
+      3  zephyr,cdc-acm-uart
+      2  virtio,console
+      1  gaisler,apbuart
+
+unknown binding folder
+    561  test
+    145  misc
+     31  stepper
+     20  pulse-io
+      8  relay
+      5  fpga
+      4  mm
+      3  dfpmcch
+      3  dfpmccu
+      3  rx
+      2  ppc
+      2  sip_svc

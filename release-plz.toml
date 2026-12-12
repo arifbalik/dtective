@@ -1,0 +1,16 @@
+[workspace]
+# Release when the release PR is merged, not on every push to main.
+release_always = false
+# release.yml publishes the GitHub release once the binaries are attached.
+git_release_draft = true
+
+[changelog]
+protect_breaking_commits = true
+commit_parsers = [
+  { message = "^feat", group = "added" },
+  { message = "^fix", group = "fixed" },
+  { message = "^perf", group = "performance" },
+  { message = "^docs", group = "documentation" },
+  { message = "^(test|ci|chore|build|style|refactor)", skip = true },
+  { message = ".*", group = "other" },
+]

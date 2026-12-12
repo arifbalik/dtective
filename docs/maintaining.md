@@ -22,18 +22,25 @@ duplicate crate versions. When a new dependency brings a licence that is fine to
 
 ## Settings and secrets
 
-Each workflow asks for the permissions it needs, so the default read-only token is enough. Two repository settings and
+Each workflow asks for the permissions it needs, so the default read-only token is enough. Some repository settings and
 one secret are needed. Set them on GitHub:
 
 1. In Settings, Actions, General, turn on "Allow GitHub Actions to create and approve pull requests". release-plz
    needs it to open the release PR.
 2. On crates.io, create an API token with the `publish-new` and `publish-update` scopes. Once the crate exists, limit
    the token to `dtective`. Store it as the repository secret `CARGO_REGISTRY_TOKEN`.
-3. Protect `main` with a ruleset that requires signed commits and the `check` and `deny` jobs of `ci`.
+3. Add two rulesets in Settings, Rules. The ruleset `main` covers the default branch: no deletion and no force
+   push, signed commits, a linear history, changes through a pull request merged by squash or rebase, and the
+   `check (linux)` and `deny` jobs of `ci` passing. The ruleset `release tags` keeps `v*` tags from being moved or
+   deleted. Put the admin role on the bypass list of both.
+4. In Settings, General, turn off merge commits, keep squash and rebase, and set both to take the pull request's
+   title and description, so that what lands on `main` keeps the Conventional Commits title of the pull request.
+   Turn on deleting head branches after a merge.
 
 Commits that release-plz and Dependabot make through the GitHub API, and merges made on github.com, carry GitHub's
-signature, so the signing rule lets them through. The status check rule also stops direct pushes, so put yourself on
-the ruleset's bypass list to keep pushing to `main`.
+signature, so the signing rule lets them through. Pull requests opened with the default token start no workflow, so
+the release PR has no `ci` result: merge it with the admin bypass. The bypass also keeps direct pushes to `main`
+working for the maintainer.
 
 ## Releases
 

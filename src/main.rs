@@ -196,7 +196,12 @@ fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
 }
 
 fn main() -> ExitCode {
-    let args = match parse(std::env::args_os().skip(1).collect()) {
+    let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // Not in the help: the Zephyr module puts it in front of every compile and link.
+    if raw.first().is_some_and(|c| c == "wrap") {
+        std::process::exit(wrap(raw));
+    }
+    let args = match parse(raw) {
         Ok(Some(a)) => a,
         Ok(None) => {
             print!("{}", tui::text::help(Ink::stdout(None), &help()));
@@ -368,6 +373,67 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
         _ => explain(a)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `wrap [--build DIR] -- COMMAND...`: run a compiler or linker and pass its output on unchanged.
+/// When it fails on a devicetree error, explain the error below its output, checked against the
+/// build in DIR. Returns the command's exit code, so the build fails or passes as without dtective.
+fn wrap(raw: Vec<OsString>) -> i32 {
+    let mut raw = raw.into_iter().skip(1);
+    let mut dir = None;
+    loop {
+        match raw.next() {
+            Some(w) if w == "--" => break,
+            Some(w) if w == "--build" => dir = raw.next().map(PathBuf::from),
+            w => {
+                let w = w.map(|w| format!(", not {}", w.to_string_lossy()));
+                eprintln!(
+                    "{NAME} wrap takes [--build DIR] -- COMMAND{}",
+                    w.unwrap_or_default()
+                );
+                return ERROR.into();
+            }
+        }
+    }
+    let cmd: Vec<OsString> = raw.collect();
+    let Some((program, args)) = cmd.split_first() else {
+        eprintln!("{NAME} wrap needs a command after --");
+        return ERROR.into();
+    };
+    // Only stderr is held: diagnostics go there, and stdout is passed straight through.
+    let out = std::process::Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::piped())
+        .output();
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{NAME} wrap: cannot run {}: {e}", program.to_string_lossy());
+            return 127;
+        }
+    };
+    let mut stderr = std::io::stderr().lock();
+    let _ = stderr.write_all(&out.stderr);
+    let code = out.status.code().unwrap_or_else(|| {
+        #[cfg(unix)]
+        return std::os::unix::process::ExitStatusExt::signal(&out.status).map_or(1, |s| 128 + s);
+        #[cfg(not(unix))]
+        1
+    });
+    let log = String::from_utf8_lossy(&out.stderr);
+    if code == 0 || !(log.contains("__device_dts_ord_") || log.contains("DT_")) {
+        return code;
+    }
+    let dir = dir.unwrap_or(".".into());
+    let ctx = dtective::explain::Context::load(&dir);
+    let r = report::build_log(NAME.to_string(), &log, &dir, &ctx);
+    if !r.errors.is_empty() {
+        // Coloured as the compiler's own messages are.
+        let ink = Ink::stdout(Some(log.contains('\x1b')));
+        let _ = write!(stderr, "\n{}", tui::text::wrapped(ink, &r));
+    }
+    code
 }
 
 /// `explain [--build DIR] [FILE | -]`: decode the devicetree errors in a build log, checked against

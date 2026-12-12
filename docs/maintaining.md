@@ -133,8 +133,8 @@ skip without one. Tests against a real build skip when it is missing.
 ### The west build cases
 
 `tests/wrap/run.sh` builds `tests/wrap/app` for the STM32U083C-DK once per devicetree mistake, with dtective as a
-module, and prints each compiler or linker error with the explanation under it. Run it in a west workspace with the
-Zephyr SDK, with the dtective to test first on the `PATH`:
+module, and shows in colour what each failed build prints: the error and the explanation under it. Run it in a west
+workspace with the Zephyr SDK, with the dtective to test first on the `PATH`:
 
 ```sh
 cargo build --release

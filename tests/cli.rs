@@ -467,10 +467,17 @@ fn wrap_a_compiler() {
         err.starts_with(&std::fs::read_to_string(&log).unwrap()),
         "{err}"
     );
-    assert!(
-        err.contains(&format!("{{●}} {NAME} on the error above")),
-        "{err}"
-    );
+    // Coloured into a pipe too, as ninja takes the colour out itself; NO_COLOR turns it off.
+    assert!(err.contains("\x1b["), "{err}");
+    let o = Command::new(env!("CARGO_BIN_EXE_dtective"))
+        .args(["wrap", "--build", "/no/such/dir", "--", "sh", "-c", &failed])
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let err = text(o.stderr);
+    let head = format!("{{●}} {NAME} on the error above");
+    assert!(err.contains(&head), "{err}");
+    assert!(!err[err.find(&head).unwrap()..].contains('\x1b'), "{err}");
 
     let o = run(&["wrap", "sh"]);
     assert_eq!(o.status.code(), Some(2), "{}", text(o.stderr));

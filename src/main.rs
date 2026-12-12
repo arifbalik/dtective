@@ -429,8 +429,10 @@ fn wrap(raw: Vec<OsString>) -> i32 {
     let ctx = dtective::explain::Context::load(&dir);
     let r = report::build_log(NAME.to_string(), &log, &dir, &ctx);
     if !r.errors.is_empty() {
-        // Coloured as the compiler's own messages are.
-        let ink = Ink::stdout(Some(log.contains('\x1b')));
+        // Coloured always, as Zephyr has gcc colour its messages: ninja takes the colour out when its
+        // output is not a terminal.
+        let on = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+        let ink = Ink::stdout(Some(on));
         let _ = write!(stderr, "\n{}", tui::text::wrapped(ink, &r));
     }
     code

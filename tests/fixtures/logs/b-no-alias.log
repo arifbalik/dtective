@@ -1,0 +1,99 @@
+-- west build: generating a build system
+Loading Zephyr default modules (Zephyr base).
+-- Application: /ws/apps/b-no-alias
+-- CMake version: 4.5.1
+-- Found Python3: /ws/zephyr-venv/bin/python (found suitable version "3.14.10", minimum required is "3.12") found components: Interpreter
+-- Cache files will be written to: /home/user/.cache/zephyr
+-- Zephyr version: 4.5.99 (/ws/zephyr)
+-- Found west (found suitable version "1.5.0", minimum required is "0.14.0")
+-- Board: stm32mp135f_dk, qualifiers: stm32mp135fxx
+-- Found host-tools: zephyr 1.0.0 (/opt/zephyr-sdk)
+-- Found toolchain: zephyr 1.0.0 (/opt/zephyr-sdk)
+-- Found Dtc: /opt/zephyr-sdk/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/dtc (found suitable version "1.7.0", minimum required is "1.4.6")
+-- Found BOARD.dts: /ws/zephyr/boards/st/stm32mp135f_dk/stm32mp135f_dk.dts
+-- Found devicetree overlay: /ws/apps/b-no-alias/boards/stm32mp135f_dk.overlay
+-- Generated zephyr.dts: /ws/apps/build-b-no-alias/zephyr/zephyr.dts
+-- Generated pickled edt: /ws/apps/build-b-no-alias/zephyr/edt.pickle
+-- Generated devicetree_generated.h: /ws/apps/build-b-no-alias/zephyr/include/generated/zephyr/devicetree_generated.h
+Parsing /ws/zephyr/Kconfig
+Loaded configuration '/ws/zephyr/boards/st/stm32mp135f_dk/stm32mp135f_dk_defconfig'
+Merged configuration '/ws/apps/b-no-alias/prj.conf'
+Configuration saved to '/ws/apps/build-b-no-alias/zephyr/.config'
+Kconfig header saved to '/ws/apps/build-b-no-alias/zephyr/include/generated/zephyr/autoconf.h'
+-- Found Ccache: /usr/bin/ccache (found suitable version "4.14.1", minimum required is "4.12")
+-- Found GnuLd: /opt/zephyr-sdk/gnu/arm-zephyr-eabi/arm-zephyr-eabi/bin/ld.bfd (found version "2.43.1")
+-- The C compiler identification is GNU 14.3.0
+-- The CXX compiler identification is GNU 14.3.0
+-- The ASM compiler identification is GNU
+-- Found assembler: /opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc
+-- Using ccache: /usr/bin/ccache
+-- Found gen_kobject_list: /ws/zephyr/scripts/build/gen_kobject_list.py
+-- Configuring done (3.1s)
+-- Generating done (0.1s)
+-- Build files have been written to: /ws/apps/build-b-no-alias
+-- west build: building application
+
+-- Zephyr version: 4.5.99 (/ws/zephyr), build: v4.5.0-7402-g41dcb539e918
+[70/175] Building C object CMakeFiles/app.dir/src/main.c.obj
+FAILED: [code=1] CMakeFiles/app.dir/src/main.c.obj 
+In file included from /ws/zephyr/include/zephyr/toolchain/gcc.h:98,
+                 from /ws/zephyr/include/zephyr/toolchain.h:66,
+                 from /ws/zephyr/include/zephyr/kernel_includes.h:23,
+                 from /ws/zephyr/include/zephyr/kernel.h:17,
+                 from /ws/apps/b-no-alias/src/main.c:8:
+/ws/zephyr/include/zephyr/device.h:102:41: error: '__device_dts_ord_DT_N_ALIAS_led0_P_gpios_IDX_0_PH_ORD' undeclared here (not in a function)
+  102 | #define DEVICE_NAME_GET(dev_id) _CONCAT(__device_, dev_id)
+      |                                         ^~~~~~~~~
+/ws/zephyr/include/zephyr/toolchain/common.h:194:26: note: in definition of macro '_DO_CONCAT'
+  194 | #define _DO_CONCAT(x, y) x ## y
+      |                          ^
+/ws/zephyr/include/zephyr/device.h:102:33: note: in expansion of macro '_CONCAT'
+  102 | #define DEVICE_NAME_GET(dev_id) _CONCAT(__device_, dev_id)
+      |                                 ^~~~~~~
+/ws/zephyr/include/zephyr/device.h:306:37: note: in expansion of macro 'DEVICE_NAME_GET'
+  306 | #define DEVICE_DT_NAME_GET(node_id) DEVICE_NAME_GET(Z_DEVICE_DT_DEV_ID(node_id))
+      |                                     ^~~~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/device.h:323:34: note: in expansion of macro 'DEVICE_DT_NAME_GET'
+  323 | #define DEVICE_DT_GET(node_id) (&DEVICE_DT_NAME_GET(node_id))
+      |                                  ^~~~~~~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/drivers/gpio.h:341:25: note: in expansion of macro 'DEVICE_DT_GET'
+  341 |                 .port = DEVICE_DT_GET(DT_GPIO_CTLR_BY_IDX(node_id, prop, idx)),\
+      |                         ^~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/drivers/gpio.h:377:9: note: in expansion of macro 'GPIO_DT_SPEC_GET_BY_IDX'
+  377 |         GPIO_DT_SPEC_GET_BY_IDX(node_id, prop, 0)
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+/ws/apps/b-no-alias/src/main.c:21:40: note: in expansion of macro 'GPIO_DT_SPEC_GET'
+   21 | static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(LED0_NODE, gpios);
+      |                                        ^~~~~~~~~~~~~~~~
+In file included from /ws/zephyr/include/zephyr/arch/arm/arch.h:20,
+                 from /ws/zephyr/include/zephyr/arch/cpu.h:19,
+                 from /ws/zephyr/include/zephyr/kernel_includes.h:36:
+/ws/zephyr/include/zephyr/devicetree.h:288:32: error: 'DT_N_ALIAS_led0_P_gpios_IDX_0_VAL_pin' undeclared here (not in a function); did you mean 'DT_N_S_leds_S_led_1_P_gpios_IDX_0_VAL_pin'?
+  288 | #define DT_ALIAS(alias) DT_CAT(DT_N_ALIAS_, alias)
+      |                                ^~~~~~~~~~~
+/ws/zephyr/include/zephyr/devicetree.h:6440:9: note: in definition of macro 'DT_CAT7'
+ 6440 |         a1 ## a2 ## a3 ## a4 ## a5 ## a6 ## a7
+      |         ^~
+/ws/zephyr/include/zephyr/devicetree/gpio.h:114:9: note: in expansion of macro 'DT_PHA_BY_IDX'
+  114 |         DT_PHA_BY_IDX(node_id, gpio_pha, idx, pin)
+      |         ^~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/drivers/gpio.h:342:24: note: in expansion of macro 'DT_GPIO_PIN_BY_IDX'
+  342 |                 .pin = DT_GPIO_PIN_BY_IDX(node_id, prop, idx),                 \
+      |                        ^~~~~~~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/drivers/gpio.h:377:9: note: in expansion of macro 'GPIO_DT_SPEC_GET_BY_IDX'
+  377 |         GPIO_DT_SPEC_GET_BY_IDX(node_id, prop, 0)
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+/ws/apps/b-no-alias/src/main.c:21:40: note: in expansion of macro 'GPIO_DT_SPEC_GET'
+   21 | static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(LED0_NODE, gpios);
+      |                                        ^~~~~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/devicetree.h:288:25: note: in expansion of macro 'DT_CAT'
+  288 | #define DT_ALIAS(alias) DT_CAT(DT_N_ALIAS_, alias)
+      |                         ^~~~~~
+/ws/apps/b-no-alias/src/main.c:15:19: note: in expansion of macro 'DT_ALIAS'
+   15 | #define LED0_NODE DT_ALIAS(led0)
+      |                   ^~~~~~~~
+/ws/apps/b-no-alias/src/main.c:21:57: note: in expansion of macro 'LED0_NODE'
+   21 | static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(LED0_NODE, gpios);
+      |                                                         ^~~~~~~~~
+ninja: build stopped: subcommand failed.
+FATAL ERROR: command exited with status 1: /usr/bin/cmake --build /ws/apps/build-b-no-alias

@@ -1,0 +1,80 @@
+-- west build: generating a build system
+Loading Zephyr default modules (Zephyr base).
+-- Application: /ws/apps/f-bad-type
+-- CMake version: 4.5.1
+-- Found Python3: /ws/zephyr-venv/bin/python (found suitable version "3.14.10", minimum required is "3.12") found components: Interpreter
+-- Cache files will be written to: /home/user/.cache/zephyr
+-- Zephyr version: 4.5.99 (/ws/zephyr)
+-- Found west (found suitable version "1.5.0", minimum required is "0.14.0")
+-- Board: stm32mp135f_dk, qualifiers: stm32mp135fxx
+-- Found host-tools: zephyr 1.0.0 (/opt/zephyr-sdk)
+-- Found toolchain: zephyr 1.0.0 (/opt/zephyr-sdk)
+-- Found Dtc: /opt/zephyr-sdk/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/dtc (found suitable version "1.7.0", minimum required is "1.4.6")
+-- Found BOARD.dts: /ws/zephyr/boards/st/stm32mp135f_dk/stm32mp135f_dk.dts
+-- Found devicetree overlay: /ws/apps/f-bad-type/boards/stm32mp135f_dk.overlay
+Traceback (most recent call last):
+  File "/ws/zephyr/scripts/dts/gen_edt.py", line 137, in <module>
+    main()
+    ~~~~^^
+  File "/ws/zephyr/scripts/dts/gen_edt.py", line 45, in main
+    edt = edtlib.EDT(
+        args.dts,
+    ...<8 lines>...
+        warn_bus_mismatch=args.warn_bus_mismatch,
+    )
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/edtlib.py", line 2656, in __init__
+    self._finish_init()
+    ~~~~~~~~~~~~~~~~~^^
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/edtlib.py", line 2697, in _finish_init
+    self._init_nodes()
+    ~~~~~~~~~~~~~~~~^^
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/edtlib.py", line 3007, in _init_nodes
+    node._init_crossrefs(
+    ~~~~~~~~~~~~~~~~~~~~^
+        default_prop_types=self._default_prop_types,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        err_on_deprecated=self._werror,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/edtlib.py", line 1876, in _init_crossrefs
+    self._init_props(
+    ~~~~~~~~~~~~~~~~^
+        default_prop_types=default_prop_types, err_on_deprecated=err_on_deprecated
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/edtlib.py", line 1897, in _init_props
+    self._init_prop(prop_spec, err_on_deprecated)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/edtlib.py", line 1917, in _init_prop
+    val = self._prop_val(name, prop_spec, err_on_deprecated)
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/edtlib.py", line 2077, in _prop_val
+    return prop.to_num(signed_aware=True)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/dtlib.py", line 455, in to_num
+    _err(f"expected property '{self.name}' on {self.node.path} in "
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+         f"{self.filename}:{self.lineno} to be assigned with "
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+         f"'{self.name} = < (number) >;', not '{self}'")
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/ws/zephyr/scripts/dts/python-devicetree/src/devicetree/dtlib.py", line 2234, in _err
+    raise DTError(msg)
+devicetree.dtlib.DTError: expected property 'current-speed' on /soc/serial@40010000 in /ws/apps/f-bad-type/boards/stm32mp135f_dk.overlay:2 to be assigned with 'current-speed = < (number) >;', not 'current-speed = "fast";'
+CMake Error at /ws/zephyr/cmake/modules/dts.cmake:335 (execute_process):
+  execute_process failed command indexes:
+
+    1: "Child return code: 1"
+
+Call Stack (most recent call first):
+  /ws/zephyr/cmake/modules/dts.cmake:458 (dts_edt_pickle)
+  /ws/zephyr/cmake/modules/zephyr_default.cmake:119 (dts_init)
+  /ws/zephyr/cmake/modules/zephyr_default.cmake:119 (cmake_language)
+  /ws/zephyr/share/zephyr-package/cmake/ZephyrConfig.cmake:57 (include)
+  /ws/zephyr/share/zephyr-package/cmake/ZephyrConfig.cmake:83 (include_boilerplate)
+  CMakeLists.txt:5 (find_package)
+
+
+-- Configuring incomplete, errors occurred!
+FATAL ERROR: command exited with status 1: /usr/bin/cmake -DWEST_PYTHON=/ws/zephyr-venv/bin/python -DWEST_TOPDIR=/ws -DWEST_VERSION=1.5.0 -B/ws/apps/build-f-bad-type -GNinja '-DWEST_PYTHON_PROPERTIES="Python;3;14;10;64;;cpython-314-x86_64-linux-gnu.so;abi3;/usr/lib/python3.14;/ws/zephyr-venv/lib/python3.14;/ws/zephyr-venv/lib/python3.14/site-packages;/ws/zephyr-venv/lib/python3.14/site-packages"' -DBOARD=stm32mp135f_dk -S/ws/apps/f-bad-type

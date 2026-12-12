@@ -1,0 +1,45 @@
+[63/70] Building C object CMakeFiles/app.dir/src/main.c.obj
+FAILED: [code=1] CMakeFiles/app.dir/src/main.c.obj 
+In file included from /ws/zephyr/include/zephyr/toolchain/gcc.h:98,
+                 from /ws/zephyr/include/zephyr/toolchain.h:66,
+                 from /ws/zephyr/include/zephyr/kernel_includes.h:23,
+                 from /ws/zephyr/include/zephyr/kernel.h:17,
+                 from /ws/apps/c2-chosen/src/main.c:1:
+/ws/zephyr/include/zephyr/device.h:102:41: error: '__device_dts_ord_DT_CHOSEN_zephyr_camera_ORD' undeclared here (not in a function)
+  102 | #define DEVICE_NAME_GET(dev_id) _CONCAT(__device_, dev_id)
+      |                                         ^~~~~~~~~
+/ws/zephyr/include/zephyr/toolchain/common.h:194:26: note: in definition of macro '_DO_CONCAT'
+  194 | #define _DO_CONCAT(x, y) x ## y
+      |                          ^
+/ws/zephyr/include/zephyr/device.h:102:33: note: in expansion of macro '_CONCAT'
+  102 | #define DEVICE_NAME_GET(dev_id) _CONCAT(__device_, dev_id)
+      |                                 ^~~~~~~
+/ws/zephyr/include/zephyr/device.h:306:37: note: in expansion of macro 'DEVICE_NAME_GET'
+  306 | #define DEVICE_DT_NAME_GET(node_id) DEVICE_NAME_GET(Z_DEVICE_DT_DEV_ID(node_id))
+      |                                     ^~~~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/device.h:323:34: note: in expansion of macro 'DEVICE_DT_NAME_GET'
+  323 | #define DEVICE_DT_GET(node_id) (&DEVICE_DT_NAME_GET(node_id))
+      |                                  ^~~~~~~~~~~~~~~~~~
+/ws/apps/c2-chosen/src/main.c:6:42: note: in expansion of macro 'DEVICE_DT_GET'
+    6 | static const struct device *const disp = DEVICE_DT_GET(DT_CHOSEN(zephyr_camera));
+      |                                          ^~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/device.h:102:41: error: '__device_dts_ord_DT_N_S_soc_S_serial_40010000_P_dmas_IDX_0_PH_ORD' undeclared here (not in a function)
+  102 | #define DEVICE_NAME_GET(dev_id) _CONCAT(__device_, dev_id)
+      |                                         ^~~~~~~~~
+/ws/zephyr/include/zephyr/toolchain/common.h:194:26: note: in definition of macro '_DO_CONCAT'
+  194 | #define _DO_CONCAT(x, y) x ## y
+      |                          ^
+/ws/zephyr/include/zephyr/device.h:102:33: note: in expansion of macro '_CONCAT'
+  102 | #define DEVICE_NAME_GET(dev_id) _CONCAT(__device_, dev_id)
+      |                                 ^~~~~~~
+/ws/zephyr/include/zephyr/device.h:306:37: note: in expansion of macro 'DEVICE_NAME_GET'
+  306 | #define DEVICE_DT_NAME_GET(node_id) DEVICE_NAME_GET(Z_DEVICE_DT_DEV_ID(node_id))
+      |                                     ^~~~~~~~~~~~~~~
+/ws/zephyr/include/zephyr/device.h:323:34: note: in expansion of macro 'DEVICE_DT_NAME_GET'
+  323 | #define DEVICE_DT_GET(node_id) (&DEVICE_DT_NAME_GET(node_id))
+      |                                  ^~~~~~~~~~~~~~~~~~
+/ws/apps/c2-chosen/src/main.c:9:41: note: in expansion of macro 'DEVICE_DT_GET'
+    9 | static const struct device *const dma = DEVICE_DT_GET(DT_PHANDLE(DT_NODELABEL(uart4), dmas));
+      |                                         ^~~~~~~~~~~~~
+ninja: build stopped: subcommand failed.
+FATAL ERROR: command exited with status 1: /usr/bin/cmake --build /ws/apps/build-c2-chosen

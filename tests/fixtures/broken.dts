@@ -1,0 +1,5 @@
+/ {
+	broken {
+		compatible = "x"
+		reg = <0x1>;
+	};

@@ -1,0 +1,13 @@
+id = "dtective-lsp"
+name = "dtective"
+version = "0.1.0"
+schema_version = 1
+description = "Zephyr devicetree problems, hovers and inlay hints from the last build"
+repository = "https://github.com/arifbalik/dtective"
+authors = ["Arif Balik"]
+
+# The devicetree language comes from the devicetree extension (zed_devicetree). In C and C++
+# the server only answers hovers on node macros.
+[language_servers.dtective]
+name = "dtective"
+languages = ["devicetree", "C", "C++"]

@@ -1,0 +1,6 @@
+west-commands:
+  - file: zephyr/west_dtective.py
+    commands:
+      - name: dtective
+        class: Dtective
+        help: open dtective on a Zephyr build

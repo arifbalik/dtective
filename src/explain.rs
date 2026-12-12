@@ -81,6 +81,8 @@ pub struct Context {
     /// The overlay a new block goes into.
     pub overlay: Option<PathBuf>,
     pub app_dir: Option<PathBuf>,
+    /// The Kconfig fragment read last, where a line added wins.
+    pub conf: Option<PathBuf>,
     /// The build's Kconfig symbols and `.config` values; `None` leaves the driver fix out.
     pub kconfig: Option<kconfig::Index>,
     /// Every node label: from `doc`, or from `zephyr.dts.pre` when configure failed.
@@ -131,6 +133,7 @@ impl Context {
             overlay: Some(build::edit_overlay(b)),
             overlays: b.overlays.clone(),
             app_dir: Some(b.app_dir.clone()),
+            conf: b.conf_file.clone(),
             dts: b.dts.clone(),
             ..Context::default()
         }
@@ -811,9 +814,30 @@ impl Sources<'_> {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        let fix = (self.ctx.app_dir.as_ref().filter(|_| !needs.is_empty())).map(|d| Fix {
-            what: format!("add {} to prj.conf", needs.join(" or ")),
-            at: Loc::end(&d.join("prj.conf")),
+        let conf = (self.ctx.conf.clone())
+            .or_else(|| self.ctx.app_dir.as_ref().map(|d| d.join("prj.conf")));
+        let fix = conf.filter(|_| !needs.is_empty()).map(|f| {
+            // A line of the fragment that turns a needed symbol off is the one to change.
+            let text = fs::read_to_string(&f).unwrap_or_default();
+            let off = text.lines().enumerate().find_map(|(i, l)| {
+                let set = needs.iter().flat_map(|n| n.split(' '));
+                set.filter_map(|s| s.strip_suffix("=y"))
+                    .find(|s| {
+                        [format!("{s}=n"), format!("# {s} is not set")]
+                            .contains(&l.trim().to_string())
+                    })
+                    .map(|s| (i + 1, s))
+            });
+            match off {
+                Some((line, s)) => Fix {
+                    what: format!("set {s}=y"),
+                    at: Loc::read(&f, line),
+                },
+                None => Fix {
+                    what: format!("add {} to {}", needs.join(" or "), name(&f)),
+                    at: Loc::end(&f),
+                },
+            }
         });
         (check(false, what), fix)
     }

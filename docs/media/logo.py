@@ -36,8 +36,8 @@ LOGO = dict(
     density=(0.90, 0.98),  # band density of a line near the centre and at the outside
     edge=1.6,           # width of a band's soft edge, in grid pixels at 192
     shrink=0.72,        # the drawing fills this much of the square, leaving room for the halo
-    # The GIFs: each halo pixel is drawn again now and then, lit with the density the still has there, so the
-    # halo shimmers like film grain; lines and pads keep still. The dot morphs through the shapes below in turn,
+    # The GIFs: each pixel is drawn again now and then, lit with the density the still has there, so the
+    # logo shimmers like film grain. The dot morphs through the shapes below in turn,
     # holding each, and one loop is one round of them.
     period=6.0,         # the larger, the slower the grain
     fps=20,
@@ -302,19 +302,19 @@ def logo(**changes):
 # ---------------------------------------------------------------- the alive loop
 
 def alive(mark):
-    """The frames of one loop: the still's lines, pads and their soft edge, and a halo of grain. Each frame draws
-    some halo pixels again; a pixel keeps its value until its next draw, round the loop, so the step from the
+    """The frames of one loop: lines, pads, their soft edge and the halo round them all in grain. Each frame draws
+    some pixels again; a pixel keeps its value until its next draw, round the loop, so the step from the
     last frame to the first is like any other."""
     p, n = mark.p, mark.p.grid
     count = round(len(p.shapes) * (p.hold + p.morph) * p.fps)
-    fixed = mark.line | (mark.to_line <= p.edge * n / 192 + 0.5)   # these pixels never change
-    # Aim for the density the still really shows (Atkinson prints lighter than it is asked to), so the logo
-    # does not brighten or dim as it starts to move.
+    fixed = mark.line | (mark.to_line <= p.edge * n / 192 + 0.5)   # lines, pads and their soft edge
+    # Aim the halo at the density the still really shows (Atkinson prints lighter than it is asked to), so the
+    # logo does not brighten or dim as it starts to move. Lines keep the density they are asked for.
     halo = ~fixed & ~mark.dot
     asked = np.clip(mark.tone, 0, 1)
     bins = np.minimum((asked[halo] * 40).astype(int), 39)
     shown = np.bincount(bins, weights=mark.on[halo], minlength=40) / np.maximum(np.bincount(bins, minlength=40), 1)
-    tone = np.interp(asked, (np.arange(40) + 0.5) / 40, np.maximum.accumulate(shown))
+    tone = np.where(fixed, asked, np.interp(asked, (np.arange(40) + 0.5) / 40, np.maximum.accumulate(shown)))
     rng = np.random.default_rng(p.seed + 101)
     # The page drew 0.25 of the pixels at random 60 / period times a second, so this share at each frame.
     drawn = rng.random((count, n, n)) < 1 - np.exp(-15 / (p.period * p.fps))
@@ -322,7 +322,7 @@ def alive(mark):
     last = np.maximum.accumulate(np.where(drawn, np.arange(count)[:, None, None], -1))
     last = np.where(last < 0, last[-1], last)                   # before the first draw: the loop's last draw
     grain = np.where(last < 0, mark.on, np.take_along_axis(lit, np.maximum(last, 0), axis=0))
-    return list(np.where(halo & (tone > 0.002), grain, mark.on))
+    return list(np.where(~mark.dot & (tone > 0.002), grain, mark.on))
 
 
 # ---------------------------------------------------------------- files

@@ -10,7 +10,7 @@ dtective runs four GitHub workflows and Dependabot.
 | Workflow | Runs on | Does |
 |----------|---------|------|
 | `ci.yml` | every push and pull request | The checks of AGENTS.md, then `cargo deny check` with `deny.toml`. |
-| `release-plz.yml` | pushes to `main` | Opens or updates the release PR, and releases when that PR is merged. |
+| `release-plz.yml` | run by hand, and pushes to `main` | Run by hand, opens or updates the release PR. On a push to `main`, releases if that PR was merged. |
 | `release.yml` | `v*` tags, and calls from `release-plz.yml` | Builds the binaries for Linux, macOS and Windows, publishes the release, then adds the VS Code extension. |
 | `zephyr-tracking.yml` | Mondays, and by hand | Builds five boards on Zephyr main and checks dtective against them. |
 
@@ -48,14 +48,15 @@ release-plz takes the version bump and the changelog from Conventional Commits.
 
 ```mermaid
 flowchart LR
-    push["push to main"] --> pr["release PR<br>chore: release vX.Y.Z"]
+    run["Run workflow<br>by hand"] --> pr["release PR<br>chore: release vX.Y.Z"]
     pr -- "you edit and merge" --> tag["tag vX.Y.Z<br>crate on crates.io<br>draft release"]
     tag --> rel["release.yml<br>binaries, SHA256SUMS, install scripts<br>release published"]
     rel --> vsix["VS Code extension"]
 ```
 
-1. Every push to `main` makes release-plz open or update a pull request named `chore: release vX.Y.Z`. It bumps the
-   version in `Cargo.toml` and `Cargo.lock` and adds the release to `CHANGELOG.md`.
+1. In Actions, pick release-plz and press Run workflow. release-plz opens or updates a pull request named
+   `chore: release vX.Y.Z`; pushes to `main` alone never open one. It bumps the version in `Cargo.toml` and
+   `Cargo.lock` and adds the release to `CHANGELOG.md`.
 2. Edit the PR if the changelog needs it, then merge it.
 3. The merge makes release-plz tag `vX.Y.Z`, publish the crate to crates.io and draft a GitHub release with the
    changelog.

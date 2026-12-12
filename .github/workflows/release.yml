@@ -2,6 +2,10 @@ name: release
 on:
   push:
     tags: ['v*']
+  # By hand for a tag whose release did not finish: gh workflow run release.yml -f tag=vX.Y.Z
+  workflow_dispatch:
+    inputs:
+      tag: { type: string, required: true }
   # release-plz.yml calls it after it tags a version.
   workflow_call:
     inputs:
@@ -11,57 +15,42 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  build:
-    strategy:
-      matrix:
-        # Each binary stands alone: musl on Linux, the C runtime linked in on Windows. For now every target
-        # cross-builds on the maintainer's runner: cargo-zigbuild for Linux and macOS, cargo-xwin for Windows.
-        include:
-          - { target: x86_64-unknown-linux-musl, asset: dtective-x86_64-linux }
-          - { target: aarch64-unknown-linux-musl, asset: dtective-aarch64-linux }
-          - { target: aarch64-apple-darwin, asset: dtective-aarch64-macos }
-          - { target: x86_64-apple-darwin, asset: dtective-x86_64-macos }
-          - { target: x86_64-pc-windows-msvc, asset: dtective-x86_64-windows.exe,
-              rustflags: -C target-feature=+crt-static }
+  # Every binary cross-builds on the maintainer's runner in this one job: cargo-zigbuild for Linux and macOS,
+  # cargo-xwin for Windows. Each stands alone: musl on Linux, the C runtime linked in on Windows. They go straight
+  # onto the release, as GitHub's artifact storage is not always there.
+  release:
     runs-on: [self-hosted, linux]
+    permissions:
+      contents: write
     defaults:
       run: { shell: bash }
     env:
-      TARGET: ${{ matrix.target }}
-      RUSTFLAGS: ${{ matrix.rustflags }}
       CARGO_PROFILE_RELEASE_STRIP: symbols
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
         with: { ref: '${{ env.TAG }}' }
       # The west command fetches the release named after the version in Cargo.toml.
       - run: grep -q "^version = \"${TAG#v}\"" Cargo.toml
-      - run: rustup target add $TARGET
-      - if: contains(matrix.target, 'windows')
-        run: cargo xwin build --release --locked --target $TARGET
-      - if: "!contains(matrix.target, 'windows')"
-        run: uvx --from cargo-zigbuild cargo-zigbuild zigbuild --release --locked --target $TARGET
-      - run: cp target/$TARGET/release/dtective${{ contains(matrix.target, 'windows') && '.exe' || '' }} ${{ matrix.asset }}
-      - uses: actions/upload-artifact@v7
-        with: { name: '${{ matrix.asset }}', path: '${{ matrix.asset }}' }
-
-  release:
-    needs: build
-    runs-on: [self-hosted, linux]
-    permissions:
-      contents: write
-    steps:
-      # The install scripts, which the README fetches from the latest release.
-      - uses: actions/checkout@v7
-        with: { ref: '${{ env.TAG }}' }
-      - uses: actions/download-artifact@v8
-        with: { merge-multiple: true }
-      - run: sha256sum dtective-* > SHA256SUMS
-      # release-plz drafts the release with the changelog; a tag pushed by hand gets one here.
       - run: |
-          gh release upload "$TAG" dtective-* SHA256SUMS install.sh install.ps1 ||
+          for pair in x86_64-unknown-linux-musl:x86_64-linux aarch64-unknown-linux-musl:aarch64-linux \
+                      aarch64-apple-darwin:aarch64-macos x86_64-apple-darwin:x86_64-macos; do
+            target=${pair%%:*}
+            rustup target add "$target"
+            uvx --from cargo-zigbuild cargo-zigbuild zigbuild --release --locked --target "$target"
+            cp "target/$target/release/dtective" "dtective-${pair#*:}"
+          done
+          rustup target add x86_64-pc-windows-msvc
+          RUSTFLAGS="-C target-feature=+crt-static" cargo xwin build --release --locked --target x86_64-pc-windows-msvc
+          cp target/x86_64-pc-windows-msvc/release/dtective.exe dtective-x86_64-windows.exe
+      - run: sha256sum dtective-* > SHA256SUMS
+      # release-plz drafts the release with the changelog; a tag pushed by hand gets one here. The install scripts
+      # go along, as the README fetches them from the latest release.
+      - run: |
+          gh release upload --clobber "$TAG" dtective-* SHA256SUMS install.sh install.ps1 ||
             gh release create "$TAG" --generate-notes dtective-* SHA256SUMS install.sh install.ps1
           gh release edit "$TAG" --draft=false
-        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
 
   # The VS Code extension, versioned as the crate. It needs `release` only so that the release exists.
   vsix:
@@ -77,5 +66,5 @@ jobs:
           npm ci
           npm version --no-git-tag-version --allow-same-version "${TAG#v}"
           npx @vscode/vsce@4 package --skip-license -o "../../dtective-${TAG#v}.vsix"
-      - run: gh release upload "$TAG" dtective-*.vsix
+      - run: gh release upload --clobber "$TAG" dtective-*.vsix
         env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }

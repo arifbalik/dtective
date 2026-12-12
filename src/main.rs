@@ -1,0 +1,399 @@
+mod lsp;
+mod tui;
+
+use std::ffi::OsString;
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::OnceLock;
+
+use anyhow::{Context, bail};
+use dtective::NAME;
+use dtective::check::Severity;
+use dtective::project::Project;
+use dtective::report;
+use tui::export::Format;
+use tui::text::Ink;
+
+/// The one help text: every command and option.
+fn help() -> String {
+    format!(
+        "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE]
+       {NAME} node LABEL|PATH|--all [--prop NAME] [--build DIR] [--json | --format html|svg]
+       {NAME} problems [--build DIR] [--json | --format github|html|svg]
+       {NAME} pins [--build DIR] [--json | --format html|svg]
+       {NAME} board [--build DIR] [--json | --format html|svg]
+       {NAME} find TEXT [--build DIR] [--json | --format html|svg]
+       {NAME} diff BUILD-A BUILD-B [--json | --format html|svg]
+       {NAME} explain [--build DIR] [--json | --format html|svg] [BUILD-LOG | -]
+       {NAME} lsp
+       {NAME} help
+
+commands:
+  (none)         open the explorer on a build, an application with a build/ directory or a file
+  node           a node's files, binding, Kconfig symbols, uses, problems and macros
+  problems       every problem the checks find; exits with 1 when one is an error
+  pins           the pins the nodes claim, conflicts marked
+  board          the memory map, the buses with their devices, the roles /chosen gives
+  find           the nodes whose name, label or compatible holds TEXT, that claim pin TEXT,
+                 whose registers hold address TEXT (0x...), that sit on bus TEXT or take
+                 interrupt TEXT (irq N); exits with 1 when it finds none
+  diff           the nodes, status, property values and problems that differ between two builds;
+                 exits with 1 when they differ
+  explain        the devicetree errors in a build log, from stdin with - or when piped
+  lsp            the language server for editors, on stdin and stdout
+  help           this text
+
+options:
+  --build DIR    the build, application directory or devicetree file to read (default: .)
+  --log FILE     a build log for the Problems panel (default: the build's build.log)
+  --at FILE:LINE open on the node, and the property, that this line of a source file writes
+  --prop NAME    with node: also what the binding says of this property, and its macros
+  --all          with node: every node, in file order
+  --json         print the report as JSON
+  --format NAME  html or svg prints the coloured text as a web page or a picture, to redirect into
+                 a file; with problems, github prints one GitHub Actions annotation per problem
+  --color WHEN   colour the text: auto (on a terminal, the default), always or never
+  -h, --help     this text
+",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// The command line: a command (empty for the explorer), its words and its options.
+#[derive(Default)]
+struct Args {
+    cmd: String,
+    words: Vec<OsString>,
+    build: Option<PathBuf>,
+    log: Option<PathBuf>,
+    at: Option<(PathBuf, usize)>,
+    prop: Option<String>,
+    json: bool,
+    all: bool,
+    github: bool,
+    /// `--format html` or `svg`.
+    export: Option<Format>,
+    /// `--color`: `None` for auto.
+    color: Option<bool>,
+}
+
+const COMMANDS: [&str; 9] = [
+    "node", "problems", "pins", "board", "find", "diff", "explain", "lsp", "help",
+];
+
+/// The arguments after the program name; `None` asks for the help.
+fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
+    let mut a = Args::default();
+    let mut raw = raw.into_iter().peekable();
+    if let Some(c) = raw
+        .peek()
+        .and_then(|c| c.to_str())
+        .filter(|c| COMMANDS.contains(c))
+    {
+        a.cmd = c.to_string();
+        raw.next();
+    }
+    let mut given = Vec::new();
+    while let Some(w) = raw.next() {
+        let flag = w.to_str().filter(|f| f.starts_with('-') && *f != "-");
+        let Some(flag) = flag else {
+            a.words.push(w);
+            continue;
+        };
+        let mut value = || raw.next().with_context(|| format!("{flag} needs a value"));
+        match flag {
+            "-h" | "--help" => return Ok(None),
+            "--build" => a.build = Some(value()?.into()),
+            "--log" => a.log = Some(value()?.into()),
+            "--at" => {
+                let v = value()?.to_string_lossy().into_owned();
+                fn split(s: &str) -> Option<(&str, usize)> {
+                    s.rsplit_once(':')
+                        .and_then(|(f, l)| Some((f, l.parse().ok()?)))
+                }
+                // An editor's FILE:LINE:COLUMN loses the column.
+                let at = split(&v).map(|(f, l)| split(f).unwrap_or((f, l)));
+                let at = at.map(|(f, l)| (f.into(), l));
+                a.at = Some(at.with_context(|| format!("--at takes FILE:LINE, not {v}"))?);
+            }
+            "--prop" => a.prop = Some(value()?.to_string_lossy().into()),
+            "--json" => a.json = true,
+            "--color" => {
+                a.color = match value()?.to_string_lossy() {
+                    w if w == "auto" => None,
+                    w if w == "always" => Some(true),
+                    w if w == "never" => Some(false),
+                    w => bail!("--color takes auto, always or never, not {w}"),
+                }
+            }
+            "--all" => a.all = true,
+            "--format" => {
+                let f = value()?.to_string_lossy().into_owned();
+                (a.github, a.export) = match f.as_str() {
+                    "github" => (true, None),
+                    "html" => (false, Some(Format::Html)),
+                    "svg" => (false, Some(Format::Svg)),
+                    _ => bail!("unknown format {f}: the formats are github, html and svg"),
+                }
+            }
+            _ => bail!("unknown option {flag}"),
+        }
+        given.push(flag.to_string());
+    }
+    let (takes, words): (&[&str], _) = match a.cmd.as_str() {
+        "" => (&["--log", "--at", "--build"], 0..=1),
+        "node" if a.all => (&["--prop", "--build", "--json", "--all", "--color"], 0..=0),
+        "node" => (&["--prop", "--build", "--json", "--color"], 1..=1),
+        "find" => (&["--build", "--json", "--color"], 1..=usize::MAX),
+        "explain" => (&["--build", "--json", "--color"], 0..=1),
+        "diff" => (&["--json", "--color"], 2..=2),
+        "help" => return Ok(None),
+        "lsp" => (&[], 0..=0),
+        _ => (&["--build", "--json", "--color"], 0..=0),
+    };
+    let cmd = if a.cmd.is_empty() { NAME } else { &a.cmd };
+    // Every command that prints a report as JSON prints it as HTML or SVG too.
+    let format: &[&str] = if takes.contains(&"--json") {
+        &["--format"]
+    } else {
+        &[]
+    };
+    let takes = [takes, format].concat();
+    if a.json && (a.github || a.export.is_some()) {
+        bail!("{cmd} takes --json or --format, not both");
+    }
+    if a.github && a.cmd != "problems" {
+        bail!("{cmd} takes no --format github: it is for problems");
+    }
+    if let Some(f) = given.iter().find(|f| !takes.contains(&f.as_str())) {
+        bail!("{cmd} takes no {f}");
+    }
+    let blank = |w: &OsString| w.to_string_lossy().trim().is_empty();
+    if !words.contains(&a.words.len()) || a.cmd == "find" && a.words.iter().all(blank) {
+        match (a.words.len(), a.cmd.as_str()) {
+            (_, "diff") => bail!("diff needs two builds"),
+            (_, "find") => bail!("find needs a text"),
+            (0, _) => bail!("{cmd} needs a node label or path"),
+            (_, "node") if a.all => bail!("node --all takes no node"),
+            _ if *words.end() == 0 => bail!("{cmd} takes no path: use --build DIR"),
+            (_, w) => bail!(
+                "{cmd} takes {}",
+                if w == "node" {
+                    "one node"
+                } else {
+                    "one path at most"
+                }
+            ),
+        }
+    }
+    // The file always holds the colours.
+    if let Some(f) = a.export {
+        let _ = EXPORT.set(f);
+        a.color = Some(true);
+    }
+    Ok(Some(a))
+}
+
+fn main() -> ExitCode {
+    let args = match parse(std::env::args_os().skip(1).collect()) {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            print!("{}", tui::text::help(Ink::stdout(None), &help()));
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => return fail(e),
+    };
+    match run(args) {
+        Ok(code) => code,
+        Err(e) => fail(e),
+    }
+}
+
+/// An error, as distinct from the 1 of `problems` and `diff`.
+const ERROR: u8 = 2;
+
+/// The error, then the help, on stderr.
+fn fail(e: anyhow::Error) -> ExitCode {
+    eprint!("{NAME}: {e:#}\n\n{}", help());
+    ExitCode::from(ERROR)
+}
+
+/// The build `--build` names, else the current directory, scanned and checked when `check`.
+fn load(a: &Args, check: bool) -> anyhow::Result<Project> {
+    let dir = a.build.clone().unwrap_or(".".into());
+    let mut p = Project::open(&dir, None, &dtective::config::Zephyr::load_default()?)?;
+    if check {
+        p.scan();
+        p.check_all();
+    }
+    Ok(p)
+}
+
+/// `--format html` or `svg`, which `print` and `links` follow.
+static EXPORT: OnceLock<Format> = OnceLock::new();
+
+/// `value` as JSON when `json`, else `text`, as a file with `--format html` or `svg`. A reader
+/// that stops early, as `head` does, is not an error.
+fn print<T: serde::Serialize>(json: bool, value: &T, text: impl FnOnce() -> String) {
+    let out = match (json, EXPORT.get()) {
+        (true, _) => serde_json::to_string_pretty(value).expect("reports serialize") + "\n",
+        (_, Some(f)) => f.file(&tui::export::ansi(&text())),
+        _ => text(),
+    };
+    let _ = std::io::stdout().write_all(out.as_bytes());
+}
+
+/// `text` with each `file:line` of a file that exists as an OSC 8 hyperlink to the file, when
+/// stdout is a terminal and no `--format` asks for a file; a relative file is in `root`. Colour
+/// codes are passed over.
+fn links(root: Option<&Path>, text: String) -> String {
+    if EXPORT.get().is_some() || !std::io::stdout().is_terminal() {
+        return text;
+    }
+    let place =
+        regex::Regex::new(r"\x1b\[[\d;]*m|((?:[A-Za-z]:)?[\w./\\@+-]+):\d+").expect("valid regex");
+    let full = |f: &str| root.map_or(PathBuf::from(f), |r| r.join(f));
+    let link = |c: &regex::Captures| match c.get(1).map(|f| dunce::canonicalize(full(f.as_str()))) {
+        Some(Ok(f)) if f.is_file() => format!(
+            "\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\",
+            lsp::uri(&f).as_str(),
+            &c[0]
+        ),
+        _ => c[0].to_string(),
+    };
+    place.replace_all(&text, link).into_owned()
+}
+
+fn run(a: Args) -> anyhow::Result<ExitCode> {
+    match a.cmd.as_str() {
+        "" => {
+            let arg = a.words.first().map(PathBuf::from).or(a.build);
+            let arg = arg.unwrap_or(".".into());
+            let mut app = tui::App::open(&arg, a.log, tui::config::Config::load_default()?)?;
+            if let Some((file, line)) = a.at {
+                app.go_to_line(&file, line);
+            }
+            // An error once the explorer runs is not a usage error.
+            if let Err(e) = tui::run(app) {
+                eprintln!("{NAME}: {e:#}");
+                return Ok(ExitCode::from(ERROR));
+            }
+        }
+        "node" => {
+            let p = load(&a, true)?;
+            let (prop, problems) = (a.prop.as_deref(), report::problems(&p));
+            if a.all {
+                let r: Vec<_> = (p.merged.walk())
+                    .map(|n| report::node(&p, n, prop, &problems))
+                    .collect();
+                print(a.json, &r, || {
+                    let ink = Ink::stdout(a.color);
+                    let text = r.iter().map(|r| tui::text::node(ink, &p, r, prop));
+                    links(p.root.as_deref(), text.collect::<Vec<_>>().join("\n"))
+                });
+                return Ok(ExitCode::SUCCESS);
+            }
+            let name = a.words[0].to_string_lossy();
+            let n = (p.find(&name))
+                .with_context(|| format!("no node {name} in {}", p.dts.display()))?;
+            let r = report::node(&p, n, prop, &problems);
+            print(a.json, &r, || {
+                links(
+                    p.root.as_deref(),
+                    tui::text::node(Ink::stdout(a.color), &p, &r, prop),
+                )
+            });
+        }
+        "problems" => {
+            let p = load(&a, true)?;
+            let r = report::problems(&p);
+            print(a.json, &r, || match a.github {
+                true => tui::text::github(&p, &r),
+                false => links(
+                    p.root.as_deref(),
+                    tui::text::problems(Ink::stdout(a.color), &r),
+                ),
+            });
+            if r.rows.iter().any(|r| r.severity == Severity::Error) {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        "pins" => {
+            let p = load(&a, false)?;
+            let r = report::pins(&p, &|_| true);
+            print(a.json, &r, || {
+                links(
+                    p.root.as_deref(),
+                    tui::text::pins(Ink::stdout(a.color), &p, &r),
+                )
+            });
+        }
+        "board" => {
+            let p = load(&a, false)?;
+            let r = report::board(&p, &|_| true);
+            print(a.json, &r, || {
+                tui::text::board(Ink::stdout(a.color), &p, &r)
+            });
+        }
+        "find" => {
+            let p = load(&a, false)?;
+            let words: Vec<_> = a.words.iter().map(|w| w.to_string_lossy()).collect();
+            let r = report::find(&p, &words.join(" "));
+            print(a.json, &r, || tui::text::find(Ink::stdout(a.color), &p, &r));
+            if r.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        "diff" => {
+            let [x, y] = [0, 1].map(|i| Some(a.words[i].clone().into()));
+            let [x, y] = [x, y].map(|build| Args {
+                build,
+                ..Args::default()
+            });
+            let (x, y) = (load(&x, true)?, load(&y, true)?);
+            let r = report::diff(&x, &y);
+            print(a.json, &r, || {
+                links(y.root.as_deref(), tui::text::diff(Ink::stdout(a.color), &r))
+            });
+            if !r.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        "lsp" => {
+            let (conn, io) = lsp_server::Connection::stdio();
+            lsp::run(conn)?;
+            io.join()?;
+        }
+        _ => explain(a)?,
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `explain [--build DIR] [FILE | -]`: decode the devicetree errors in a build log, checked against
+/// the build in DIR (default: the current directory). Reads stdin for `-`, or when no file is given
+/// and stdin is not a terminal. Finding errors is not a failure.
+fn explain(a: Args) -> anyhow::Result<()> {
+    let dir = a.build.unwrap_or(".".into());
+    let (name, bytes) = match a.words.into_iter().next() {
+        Some(f) if f != "-" => {
+            let f = PathBuf::from(f);
+            let bytes = std::fs::read(&f).with_context(|| f.display().to_string())?;
+            (f.display().to_string(), bytes)
+        }
+        None if std::io::stdin().is_terminal() => bail!("explain needs a build log or a pipe"),
+        _ => {
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut bytes)
+                .context("reading stdin")?;
+            ("stdin".to_string(), bytes)
+        }
+    };
+    let ctx = dtective::explain::Context::load(&dir);
+    let r = report::build_log(name, &String::from_utf8_lossy(&bytes), &dir, &ctx);
+    print(a.json, &r, || {
+        links(None, tui::text::explain(Ink::stdout(a.color), &r))
+    });
+    Ok(())
+}

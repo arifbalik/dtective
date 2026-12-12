@@ -1,0 +1,5 @@
+/* console UART switched off */
+
+&uart4 {
+	status = "disabled";
+};

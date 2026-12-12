@@ -1,6 +1,6 @@
 [workspace]
-# Release when the release PR is merged, not on every push to main.
-release_always = false
+# Release whenever the version in Cargo.toml is not on crates.io yet: bumping it is what starts a release.
+release_always = true
 # release.yml publishes the GitHub release once the binaries are attached.
 git_release_draft = true
 

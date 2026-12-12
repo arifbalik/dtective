@@ -1,0 +1,3 @@
+&uart4 {
+	current-speed = "fast";
+};

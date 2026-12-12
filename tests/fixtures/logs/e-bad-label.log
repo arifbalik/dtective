@@ -1,0 +1,31 @@
+-- west build: generating a build system
+Loading Zephyr default modules (Zephyr base).
+-- Application: /ws/apps/e-bad-label
+-- CMake version: 4.5.1
+-- Found Python3: /ws/zephyr-venv/bin/python (found suitable version "3.14.10", minimum required is "3.12") found components: Interpreter
+-- Cache files will be written to: /home/user/.cache/zephyr
+-- Zephyr version: 4.5.99 (/ws/zephyr)
+-- Found west (found suitable version "1.5.0", minimum required is "0.14.0")
+-- Board: stm32mp135f_dk, qualifiers: stm32mp135fxx
+-- Found host-tools: zephyr 1.0.0 (/opt/zephyr-sdk)
+-- Found toolchain: zephyr 1.0.0 (/opt/zephyr-sdk)
+-- Found Dtc: /opt/zephyr-sdk/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/dtc (found suitable version "1.7.0", minimum required is "1.4.6")
+-- Found BOARD.dts: /ws/zephyr/boards/st/stm32mp135f_dk/stm32mp135f_dk.dts
+-- Found devicetree overlay: /ws/apps/e-bad-label/boards/stm32mp135f_dk.overlay
+devicetree error: /ws/apps/e-bad-label/boards/stm32mp135f_dk.overlay:1 (column 1): parse error: undefined node label 'uart9'
+CMake Error at /ws/zephyr/cmake/modules/dts.cmake:335 (execute_process):
+  execute_process failed command indexes:
+
+    1: "Child return code: 1"
+
+Call Stack (most recent call first):
+  /ws/zephyr/cmake/modules/dts.cmake:458 (dts_edt_pickle)
+  /ws/zephyr/cmake/modules/zephyr_default.cmake:119 (dts_init)
+  /ws/zephyr/cmake/modules/zephyr_default.cmake:119 (cmake_language)
+  /ws/zephyr/share/zephyr-package/cmake/ZephyrConfig.cmake:57 (include)
+  /ws/zephyr/share/zephyr-package/cmake/ZephyrConfig.cmake:83 (include_boilerplate)
+  CMakeLists.txt:5 (find_package)
+
+
+-- Configuring incomplete, errors occurred!
+FATAL ERROR: command exited with status 1: /usr/bin/cmake -DWEST_PYTHON=/ws/zephyr-venv/bin/python -DWEST_TOPDIR=/ws -DWEST_VERSION=1.5.0 -B/ws/apps/build-e-bad-label -GNinja '-DWEST_PYTHON_PROPERTIES="Python;3;14;10;64;;cpython-314-x86_64-linux-gnu.so;abi3;/usr/lib/python3.14;/ws/zephyr-venv/lib/python3.14;/ws/zephyr-venv/lib/python3.14/site-packages;/ws/zephyr-venv/lib/python3.14/site-packages"' -DBOARD=stm32mp135f_dk -S/ws/apps/e-bad-label

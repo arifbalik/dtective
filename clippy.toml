@@ -1,0 +1,20 @@
+# std canonicalize gives Windows paths the \\?\ prefix, which other paths of the same file lack.
+# Colours come from the roles in config::Colors, so that a palette recolours every block.
+disallowed-methods = [
+    { path = "std::fs::canonicalize", reason = "use dunce::canonicalize" },
+    { path = "std::path::Path::canonicalize", reason = "use dunce::canonicalize" },
+    "ratatui::style::Stylize::black", "ratatui::style::Stylize::red", "ratatui::style::Stylize::green",
+    "ratatui::style::Stylize::yellow", "ratatui::style::Stylize::blue", "ratatui::style::Stylize::magenta",
+    "ratatui::style::Stylize::cyan", "ratatui::style::Stylize::gray", "ratatui::style::Stylize::dark_gray",
+    "ratatui::style::Stylize::light_red", "ratatui::style::Stylize::light_green",
+    "ratatui::style::Stylize::light_yellow", "ratatui::style::Stylize::light_blue",
+    "ratatui::style::Stylize::light_magenta", "ratatui::style::Stylize::light_cyan",
+    "ratatui::style::Stylize::white",
+    "ratatui::style::Stylize::on_black", "ratatui::style::Stylize::on_red", "ratatui::style::Stylize::on_green",
+    "ratatui::style::Stylize::on_yellow", "ratatui::style::Stylize::on_blue",
+    "ratatui::style::Stylize::on_magenta", "ratatui::style::Stylize::on_cyan", "ratatui::style::Stylize::on_gray",
+    "ratatui::style::Stylize::on_dark_gray", "ratatui::style::Stylize::on_light_red",
+    "ratatui::style::Stylize::on_light_green", "ratatui::style::Stylize::on_light_yellow",
+    "ratatui::style::Stylize::on_light_blue", "ratatui::style::Stylize::on_light_magenta",
+    "ratatui::style::Stylize::on_light_cyan", "ratatui::style::Stylize::on_white",
+]

@@ -1,0 +1,125 @@
+# Pin maps
+
+This page explains how dtective decodes pins, how to check the decoding against Zephyr's headers, and how to add a
+vendor. The code lives in `src/pin.rs`.
+
+dtective names the pins a build's nodes claim, for the Board view, `dtective pins` and the conflict check:
+
+![The output of dtective pins: the count of pins and conflicts, each conflicting pin with its users and the lines that claim it, then the first rows of all pins](media/cli-pins.png)
+
+A GPIO property names a controller and a line, and a pinctrl state points at configuration nodes whose cells encode a
+pin in the vendor's own layout. Both have to end up as the same pin:
+
+```mermaid
+flowchart LR
+    gpio["GPIO property<br>gpioa, line 5"] --> port["port of the controller<br>BLOCKS or Map::new"]
+    cell["pinctrl cell<br>STM32_PINMUX('A', 5, AF5)"] --> layout["port and pin fields<br>LAYOUTS row"]
+    port --> pin(["PA5"])
+    layout --> pin
+    pin --> uses["Board view · dtective pins · conflict check"]
+```
+
+The pin is spelled as the vendor spells it:
+
+| Spelling | Example |
+|----------|---------|
+| Port by letter | `PA5` on STM32, `PTA5` on Kinetis |
+| Port by number | `P0.5` on Nordic, `P0_5` on MCX |
+| Row of pins after a prefix | `GPIO43` on ESP32 |
+| Pad with a name of its own | `GPIO_AD_B0_12` on i.MX |
+
+Other vendors spell pins as `PIO0_5` or `P6.0`.
+
+## How decoding works
+
+Each pin controller has a row in `LAYOUTS`, which names:
+
+- the compatible of the node above the pinctrl configurations,
+- the shift and mask of the port field and of the pin field in a cell,
+- the cells that name no pin,
+- how the vendor names a port and pin,
+- where macro or node names spell the pin.
+
+dtective reads the `pinmux`, `pins` or `psels` cells of a configuration and of its groups through its controller's row.
+
+### GPIO ports
+
+A GPIO controller gets its port from `BLOCKS` when the controllers sit one register block apart from port 0 up, under a
+node with a listed compatible or with that compatible themselves. The step between the two lowest addresses numbers
+them.
+
+A few vendors tie ports by other means, and `Map::new` handles those:
+
+| Vendor | How the port is found |
+|--------|-----------------------|
+| Kinetis, RV32M1 | The controller points at its port node. |
+| Nordic, Renesas RA | The controller has a `port` property. |
+| LPC | The number is in `reg`. |
+| i.MX | `pinmux` lists the pad of each line. |
+
+### Read at run time
+
+Function names come from the user's own tree: on Nordic from `nrf-pinctrl.h` in the build's Zephyr tree, elsewhere from
+the macro each cell is written as in its pinctrl file, such as `UART0_TX_PTB17`, or from the configuration node's name,
+such as `uart4_tx_pd6`.
+
+### Why the layouts stay in Rust
+
+Headers write the field layouts in many forms, from plain `_POS` and `_MSK` defines to whole expressions inside a macro
+such as `KINETIS_MUX`, and reading all of them would take a C expression evaluator. So each row cites its header and
+the lines that hold the fields, and a test checks that the header still holds them.
+
+## Checking the headers
+
+```sh
+cargo test pinmaps -- --nocapture
+```
+
+The test reads every row's header from the west workspace (`DTECTIVE_WORKSPACE`, else `~/Work`) and fails when a line
+it cites is gone, naming the controller, the header and the line. It runs with every `cargo test` too, and skips
+without a workspace. It also prints the compatibles in Zephyr's `dts/bindings/pinctrl` that no row reads: the vendors
+still to add, and helper nodes such as GPIO port and pin function nodes.
+
+Run it after updating Zephyr or a HAL module. A failure means a layout changed: read the new header, then fix the row
+and the lines it cites.
+
+## Adding a vendor
+
+1. Find the compatible of the node above the pinctrl configurations in a build's `zephyr.dts`, and the header that
+   defines the macros the board's pinctrl file uses.
+2. Add a `Layout` row with these fields:
+
+   | Field | Content |
+   |-------|---------|
+   | port and pin fields | As the header defines them. |
+   | `skip` | Cells that name no pin. |
+   | `name` | The vendor's spelling. |
+   | `spelled` | Where names spell the pin. |
+   | `header` and `says` | The header's path relative to the workspace, and the lines that hold the fields. |
+
+3. If the GPIO ports sit one register block apart, add a `BLOCKS` row so that GPIO lines land on the same pins.
+   Otherwise their lines keep the controller's name, and pinctrl pins and GPIO lines on one pin do not meet in the
+   conflict check.
+4. Add a cell from the header's examples to the `layouts` test, and check a real build:
+
+   ```sh
+   dtective pins --build <dir>
+   ```
+
+5. Run the wide test (`tests/wide/README.md`) and review the new conflicts before updating `expected-summary.txt`.
+
+## Not decoded
+
+Some controllers stay without a row because their cells do not hold a pin that dtective can read reliably:
+
+| Controller | Why |
+|------------|-----|
+| LPC11U6x and RT7xx IOCON | The register offsets follow the SoC's register map rather than port and pin. |
+| NPCX | The configurations point at alternate function bits rather than pins. |
+| ITE IT8xxx2 | The cells point at a per-port function node by phandle. |
+| MSPM0 | The cells hold an IOMUX register index that only the datasheet maps to a pin. |
+| RW612 (`nxp,mci-io-mux`) | The cells pack register masks rather than a pin. |
+| TI CC13xx and CC26xx | `pinmux` holds two cells per pin. |
+| MPS2 and MPS3 | The cells name expansion header pins that the tree does not tie to GPIO lines. |
+
+The rest of the list the check prints has not been looked at yet.

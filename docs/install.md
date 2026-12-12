@@ -10,7 +10,7 @@ The `dtc` rows of the Problems panel also need `dtc` on the `PATH`.
 | [crates.io](#from-cratesio) | A Rust toolchain | `dtective` built for your machine |
 | [Prebuilt binary](#prebuilt-binary) | Linux or macOS on x86_64 or aarch64, or Windows on x86_64 | One binary |
 | [Source](#from-source) | A Rust toolchain and `git` | `target/release/dtective`, or `dtective` installed by cargo |
-| [Zephyr workspace](#in-a-zephyr-workspace) | `west` | `west dtective` and `west build -t dtective` |
+| [Zephyr workspace](#in-a-zephyr-workspace) | `west` | `west dtective`, `west build -t dtective` and devicetree errors explained during `west build` |
 
 ## From crates.io
 
@@ -111,3 +111,6 @@ Both run the `dtective` on the `PATH`. When there is none, dtective is found in 
 2. If the host has no prebuilt binary or that version has no release yet, `cargo` builds dtective into the same
    folder.
 3. Without `cargo`, the command prints how to install dtective.
+
+A `west build` that fails on a devicetree error also prints dtective's explanation under the error, as
+[usage.md](usage.md#errors-in-west-build) describes.

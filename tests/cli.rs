@@ -440,3 +440,42 @@ fn explain_as_json() {
     assert_eq!(e["node"], "/soc/serial@40010000", "{json}");
     assert_eq!(e["checks"][0]["ok"], false, "{json}");
 }
+
+/// `wrap` passes a command's output and exit status on unchanged, and explains a devicetree error
+/// below the output only when the command failed.
+#[cfg(unix)]
+#[test]
+fn wrap_a_compiler() {
+    let o = run(&["wrap", "--", "sh", "-c", "echo out; echo err >&2; exit 3"]);
+    assert_eq!(o.status.code(), Some(3));
+    assert_eq!(
+        (text(o.stdout), text(o.stderr)),
+        ("out\n".into(), "err\n".into())
+    );
+
+    let passed = "echo \"warning: DT_N_S_soc unused\" >&2";
+    let o = run(&["wrap", "--build", "/no/such/dir", "--", "sh", "-c", passed]);
+    assert!(o.status.success());
+    assert_eq!(text(o.stderr), "warning: DT_N_S_soc unused\n");
+
+    let log = format!("{FIXTURES}/logs/a-console-off.log");
+    let failed = format!("cat {log} >&2; exit 1");
+    let o = run(&["wrap", "--build", "/no/such/dir", "--", "sh", "-c", &failed]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = text(o.stderr);
+    assert!(
+        err.starts_with(&std::fs::read_to_string(&log).unwrap()),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("{{●}} {NAME} on the error above")),
+        "{err}"
+    );
+
+    let o = run(&["wrap", "sh"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(o.stderr));
+    let o = run(&["wrap", "--"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(o.stderr));
+    let o = run(&["wrap", "--", "/no/such/compiler"]);
+    assert_eq!(o.status.code(), Some(127), "{}", text(o.stderr));
+}

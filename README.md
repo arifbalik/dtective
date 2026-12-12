@@ -16,6 +16,22 @@ A TUI, a command line for scripts and CI, and a language server for your editor.
 
 </div>
 
+## Devicetree errors explained in west build
+
+```sh
+west build -b stm32mp135f_dk app
+```
+
+![A west build that fails on an undeclared __device_dts_ord_59: gcc's error, then dtective naming the disabled uart4 behind it, the overlay line that disables it and the fix](docs/media/west-build.png)
+
+With dtective as a module of your west workspace, a build that fails on a devicetree error prints, under the
+compiler's message and without another command, the node the error is about, why it has no device and the line to
+change. [Add the module](docs/install.md#in-a-zephyr-workspace) to your `west.yml`, or pass it to one build:
+
+```sh
+west build -b stm32mp135f_dk app -- -DZEPHYR_EXTRA_MODULES=/path/to/dtective
+```
+
 <table>
 <tr>
 <td colspan="2" align="center">
@@ -148,7 +164,8 @@ problem names the line to fix, and `f` writes the fix into your overlay when dte
 ### Build errors
 
 dtective decodes the devicetree errors of a failed build, such as `'__device_dts_ord_59' undeclared`, and checks
-them against the build.
+them against the build. As a Zephyr module it does this during `west build`, as
+[shown at the top](#devicetree-errors-explained-in-west-build).
 
 ### Colour palettes
 

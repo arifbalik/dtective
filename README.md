@@ -6,7 +6,6 @@
   <img width="100%" src="docs/media/logo-light.gif" alt="The dtective logo, two pairs of braces round an orange dot with legs that end in pads in dithered pixels; the dot turns in turn into a CPU, a memory module, a thermometer, an LED, a clock and a bolt. Beside it the name dtective, and under the name: a suite of tools for devicetrees">
 </picture>
 
-A suite of tools for devicetrees.<br>
 A TUI, a command line for scripts and CI, and a language server for your editor.
 
 [![crates.io](https://img.shields.io/crates/v/dtective)](https://crates.io/crates/dtective)

@@ -68,3 +68,32 @@ jobs:
           npx @vscode/vsce@4 package --skip-license -o "../../dtective-${TAG#v}.vsix"
       - run: gh release upload --clobber "$TAG" dtective-*.vsix
         env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+
+  # A container image of the static Linux binaries on ghcr.io, which the repository lists under Packages:
+  # docker run --rm -v "$PWD:$PWD" -w "$PWD" ghcr.io/OWNER/dtective problems --build build
+  container:
+    needs: release
+    runs-on: [self-hosted, linux]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - run: |
+          gh release download "$TAG" -p dtective-x86_64-linux -p dtective-aarch64-linux --clobber
+          mv dtective-x86_64-linux dtective-amd64 && mv dtective-aarch64-linux dtective-arm64
+          chmod +x dtective-amd64 dtective-arm64
+          printf '%s\n' 'FROM scratch' 'ARG TARGETARCH' 'COPY dtective-$TARGETARCH /usr/local/bin/dtective' \
+            'ENTRYPOINT ["/usr/local/bin/dtective"]' > Dockerfile
+      - run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      # One builder for every release, as the default one cannot push an image for two platforms.
+      - run: docker buildx inspect dtective >/dev/null 2>&1 || docker buildx create --name dtective
+      - run: |
+          docker buildx build --builder dtective --platform linux/amd64,linux/arm64 --push \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.description=Devicetree tools" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            -t "$IMAGE:${TAG#v}" -t "$IMAGE:latest" .

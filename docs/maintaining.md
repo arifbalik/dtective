@@ -156,9 +156,9 @@ cargo build --release
 PATH=$PWD/target/release:$PATH tests/wrap/run.sh
 ```
 
-Each case is a `CASE` in `tests/wrap/app/src/main.c`, with its overlay or Kconfig file, when it has one, in
-`tests/wrap/app/cases`. `ok` builds clean, `not_devicetree` must get no explanation, and `configure_bad_label` stops
-in CMake, where dtective does not run.
+Each case is a `CASE` in `tests/wrap/app/src/main.c`, or in `src/cases.cpp` and `src/inst.c` for the `cpp_` and
+`inst_` cases, with its overlay or Kconfig file, when it has one, in `tests/wrap/app/cases`. `ok` builds clean,
+`not_devicetree` must get no explanation, and `configure_bad_label` stops in CMake, where dtective does not run.
 
 ### The gallery
 

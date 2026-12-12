@@ -6,3 +6,8 @@ target_sources(app PRIVATE src/main.c)
 # CASE picks the broken line in main.c; ok builds clean. With sysbuild, pass it as -Dapp_CASE.
 zephyr_get(CASE SYSBUILD LOCAL)
 target_compile_definitions(app PRIVATE CASE_${CASE})
+if(CASE MATCHES "^cpp_")
+  target_sources(app PRIVATE src/cases.cpp)
+elseif(CASE MATCHES "^inst_")
+  target_sources(app PRIVATE src/inst.c)
+endif()

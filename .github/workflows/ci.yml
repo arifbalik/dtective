@@ -1,0 +1,31 @@
+name: ci
+# TEMPORARY: GitHub-hosted runners are blocked by the account's billing lock, so the checks
+# run on the maintainer's own machines. Push only: a pull request from a fork would run on them.
+on: [push]
+
+# The checks of AGENTS.md. Without a Zephyr workspace the tests that need one skip.
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [linux]
+    runs-on: [self-hosted, '${{ matrix.runner }}']
+    steps:
+      # The fixtures keep their LF line ends on Windows.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo test --locked gallery::gallery -- --ignored
+      # The tests run a shell script as the downloaded binary.
+      - if: runner.os != 'Windows'
+        run: python3 -m unittest discover zephyr
+
+  # Licences, advisories, duplicate crates and sources, as deny.toml sets them.
+  deny:
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2

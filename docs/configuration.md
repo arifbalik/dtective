@@ -1,7 +1,7 @@
 # Configuration
 
 dtective reads one optional TOML file, and this page lists every entry in it. A missing file or entry keeps the
-default. An unknown entry or a bad value stops the explorer with the file and line of the error. The commands, such as
+default. An unknown entry or a bad value stops the TUI with the file and line of the error. The commands, such as
 `problems` in CI, read only `[zephyr]` and stop only on an error there.
 
 ## Example

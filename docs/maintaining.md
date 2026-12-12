@@ -10,7 +10,7 @@ dtective runs four GitHub workflows and Dependabot.
 | Workflow | Runs on | Does |
 |----------|---------|------|
 | `ci.yml` | every push and pull request | The checks of AGENTS.md, then `cargo deny check` with `deny.toml`. |
-| `release-plz.yml` | run by hand, and pushes to `main` | Run by hand, opens or updates the release PR. On a push to `main`, releases if that PR was merged. |
+| `release-plz.yml` | pushes to `main` | Releases when the version in `Cargo.toml` is not on crates.io yet. |
 | `release.yml` | `v*` tags, and calls from `release-plz.yml` | Builds the binaries for Linux, macOS and Windows, publishes the release, then adds the VS Code extension. |
 | `zephyr-tracking.yml` | Mondays, and by hand | Builds five boards on Zephyr main and checks dtective against them. |
 
@@ -25,41 +25,37 @@ duplicate crate versions. When a new dependency brings a licence that is fine to
 Each workflow asks for the permissions it needs, so the default read-only token is enough. Some repository settings and
 one secret are needed. Set them on GitHub:
 
-1. In Settings, Actions, General, turn on "Allow GitHub Actions to create and approve pull requests". release-plz
-   needs it to open the release PR.
-2. On crates.io, create an API token with the `publish-new` and `publish-update` scopes. Once the crate exists, limit
+1. On crates.io, create an API token with the `publish-new` and `publish-update` scopes. Once the crate exists, limit
    the token to `dtective`. Store it as the repository secret `CARGO_REGISTRY_TOKEN`.
-3. Add two rulesets in Settings, Rules. The ruleset `main` covers the default branch: no deletion and no force
+2. Add two rulesets in Settings, Rules. The ruleset `main` covers the default branch: no deletion and no force
    push, signed commits, a linear history, changes through a pull request merged by squash or rebase, and the
    `check (linux)` and `deny` jobs of `ci` passing. The ruleset `release tags` keeps `v*` tags from being moved or
    deleted. Put the admin role on the bypass list of both.
-4. In Settings, General, turn off merge commits, keep squash and rebase, and set both to take the pull request's
+3. In Settings, General, turn off merge commits, keep squash and rebase, and set both to take the pull request's
    title and description, so that what lands on `main` keeps the Conventional Commits title of the pull request.
    Turn on deleting head branches after a merge.
 
-Commits that release-plz and Dependabot make through the GitHub API, and merges made on github.com, carry GitHub's
-signature, so the signing rule lets them through. Pull requests opened with the default token start no workflow, so
-the release PR has no `ci` result: merge it with the admin bypass. The bypass also keeps direct pushes to `main`
-working for the maintainer.
+Commits that Dependabot makes through the GitHub API, and merges made on github.com, carry GitHub's signature, so the
+signing rule lets them through. The admin bypass keeps direct pushes to `main` working for the maintainer.
 
 ## Releases
 
-release-plz takes the version bump and the changelog from Conventional Commits.
+A release starts only when a commit on `main` changes the version in `Cargo.toml`. Other pushes release nothing, so
+docs and README changes can land at any time.
 
 ```mermaid
 flowchart LR
-    run["Run workflow<br>by hand"] --> pr["release PR<br>chore: release vX.Y.Z"]
-    pr -- "you edit and merge" --> tag["tag vX.Y.Z<br>crate on crates.io<br>draft release"]
+    bump["version bump<br>merged to main"] --> tag["tag vX.Y.Z<br>crate on crates.io<br>draft release"]
     tag --> rel["release.yml<br>binaries, SHA256SUMS, install scripts<br>release published"]
     rel --> vsix["VS Code extension"]
 ```
 
-1. In Actions, pick release-plz and press Run workflow. release-plz opens or updates a pull request named
-   `chore: release vX.Y.Z`; pushes to `main` alone never open one. It bumps the version in `Cargo.toml` and
-   `Cargo.lock` and adds the release to `CHANGELOG.md`.
-2. Edit the PR if the changelog needs it, then merge it.
-3. The merge makes release-plz tag `vX.Y.Z`, publish the crate to crates.io and draft a GitHub release with the
-   changelog.
+1. On a branch, run `release-plz update`. It bumps the version in `Cargo.toml` and `Cargo.lock` from the Conventional
+   Commits since the last tag and adds the release to `CHANGELOG.md`. Set the version by hand instead if you want
+   another one, and write its `CHANGELOG.md` section, which becomes the release notes.
+2. Commit it as `chore: release vX.Y.Z` and merge the pull request.
+3. The push to `main` makes release-plz see a version that crates.io lacks. It tags `vX.Y.Z`, publishes the crate and
+   drafts a GitHub release with that changelog section.
 4. The same workflow then calls `release.yml`. It checks that the tag matches the version in `Cargo.toml`, builds the
    binaries, attaches them with `SHA256SUMS` and the install scripts to the draft, publishes it and adds the VS Code
    extension.
@@ -71,24 +67,12 @@ flowchart LR
 | `feat`, `fix`, `perf`, `docs` | A section each |
 | `test`, `ci`, `chore`, `build`, `style`, `refactor` | Left out, unless marked as breaking |
 
-### Why the release PR needs a nudge
+### Why release-plz.yml calls release.yml
 
-The release PR is opened with `GITHUB_TOKEN`, and GitHub starts no workflow for events made with that token. The `ci`
-checks therefore do not run on the release PR by themselves. Close the PR and reopen it to start them.
-
-For the same reason the tag starts nothing, which is why `release-plz.yml` calls `release.yml` itself. If release-plz
-is ever given a personal or GitHub App token, the tag will start `release.yml` on its own, and the `binaries` job in
-`release-plz.yml` should go.
-
-### Commit signatures
-
-release-plz makes its commits through GitHub's GraphQL API whenever it runs with the `github` forge, its default, so
-they show as Verified with the GitHub Actions bot as author. The tags it creates through the API carry no signature.
-
-### The first release
-
-The first release PR is for 0.1.0, because nothing is on crates.io yet, and its changelog lists the whole history. Trim
-it before merging.
+release-plz creates the tag with `GITHUB_TOKEN`, and GitHub starts no workflow for events made with that token, so the
+tag starts nothing, which is why `release-plz.yml` calls `release.yml` itself. If release-plz is ever given a personal
+or GitHub App token, the tag will start `release.yml` on its own, and the `binaries` job in `release-plz.yml` should
+go. The tags release-plz creates through the API carry no signature.
 
 ### A release without release-plz
 

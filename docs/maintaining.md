@@ -145,6 +145,21 @@ cargo test
 Tests that need Zephyr's bindings or sources look for a west workspace in `DTECTIVE_WORKSPACE`, else in `~/Work`, and
 skip without one. Tests against a real build skip when it is missing.
 
+### The west build cases
+
+`tests/wrap/run.sh` builds `tests/wrap/app` for the STM32U083C-DK once per devicetree mistake, with dtective as a
+module, and prints each compiler or linker error with the explanation under it. Run it in a west workspace with the
+Zephyr SDK, with the dtective to test first on the `PATH`:
+
+```sh
+cargo build --release
+PATH=$PWD/target/release:$PATH tests/wrap/run.sh
+```
+
+Each case is a `CASE` in `tests/wrap/app/src/main.c`, with its overlay or Kconfig file, when it has one, in
+`tests/wrap/app/cases`. `ok` builds clean, `not_devicetree` must get no explanation, and `configure_bad_label` stops
+in CMake, where dtective does not run.
+
 ### The gallery
 
 ```sh
@@ -164,7 +179,8 @@ The GIF and screenshots in `docs/media` come from the i.MX RT1170 EVK shell samp
 2. `chromium` photographs the pages.
 3. `ffmpeg` makes the GIF and the PNGs with a 128-colour palette.
 
-The VS Code pictures, `editor*.png` and `lsp-*.png`, are taken by hand: `make.sh` says how.
+The VS Code pictures, `editor*.png` and `lsp-*.png`, are taken by hand: `make.sh` says how. `west-build.png` comes
+from the log fixture `tests/fixtures/logs/a-console-off.log`, so it needs no build.
 
 ### The logo
 

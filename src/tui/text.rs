@@ -24,7 +24,7 @@ const WIDTH: u16 = 120;
 /// set.
 #[derive(Clone, Copy, Default)]
 pub struct Ink {
-    c: Colors,
+    pub(super) c: Colors,
     on: bool,
 }
 
@@ -49,7 +49,7 @@ impl Ink {
     }
 
     /// Each line without its trailing blanks, its spans in ANSI colours when on.
-    fn text(&self, lines: impl IntoIterator<Item = Line<'static>>) -> String {
+    pub(super) fn text(&self, lines: impl IntoIterator<Item = Line<'static>>) -> String {
         let line = |l: Line| {
             let mut keep = l.to_string().trim_end().len();
             let mut out = String::new();
@@ -324,6 +324,28 @@ pub fn explain(ink: Ink, r: &report::BuildLog) -> String {
             if n == 1 { "" } else { "s" }
         ),
     }
+}
+
+/// The devicetree errors of a failed compile or link, for `wrap` to print under the compiler's own
+/// output: the error line is already above, so each starts at its decoding.
+pub fn wrapped(ink: Ink, r: &report::BuildLog) -> String {
+    let c = &ink.c;
+    let mut out = String::new();
+    for (i, e) in r.errors.iter().enumerate() {
+        // gcc often names two symbols of one mistake: its cause is told once.
+        if (r.errors[..i].iter()).any(|p| p.checks == e.checks && p.fix == e.fix) {
+            continue;
+        }
+        let head = vec![
+            format!("{{●}} {NAME}").fg(c.accent).bold(),
+            " on the error above".fg(c.muted),
+        ];
+        out += &ink.text([Line::from(head)]);
+        out += "\n";
+        out += &ink.text(super::problems::explained(c, e, &|f| dtective::slashed(f)));
+        out += "\n\n";
+    }
+    out
 }
 
 /// The nodes that differ, marked `+` when only the second build has them, `-` when only the

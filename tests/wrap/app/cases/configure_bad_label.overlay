@@ -1,0 +1,4 @@
+/* A configure error: no node has the label nolabel. dtective wrap never sees it. */
+&nolabel {
+	status = "okay";
+};

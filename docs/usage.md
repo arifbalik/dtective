@@ -649,6 +649,30 @@ west build -t dtective
 West takes extension commands only from projects in the manifest, so a module added this way gets the build target but
 not the command.
 
+### Errors in west build
+
+With the module in a build, dtective runs in front of each compile and link, and in front of ccache when the build
+uses it. It passes the command's output on as it is and keeps its exit status, so the build passes or fails as it
+would without dtective. When a command fails on an error that names a devicetree macro, such as `__device_dts_ord_59`
+or `DT_N_ALIAS_led0_P_gpios`, dtective prints its explanation under the error, checked against that build: the node,
+the file that sets its status, the driver and the Kconfig option it waits for, and the line to change.
+
+Compiler errors are covered, such as `__device_dts_ord_N` undeclared for a disabled node, or a label, alias, chosen
+entry or property that does not exist. So are linker errors, such as an undefined reference to `__device_dts_ord_N`
+for a node whose driver is not built. An error that edtlib prints while CMake configures stops the build before
+anything is compiled, so `west dtective --build` explains that one.
+
+The module runs the `dtective` on the `PATH`, else the one `west dtective` keeps for the module's version. It leaves
+the build alone when there is neither, or when that binary is older than this feature, and it downloads nothing. The
+configure output says when it is on:
+
+```text
+-- dtective explains devicetree errors in this build: /home/me/.local/bin/dtective
+```
+
+`DTECTIVE_WRAP=n`, in the environment or passed as `-DDTECTIVE_WRAP=n`, turns it off. On a 160-file build it added
+about 1% to the build time.
+
 ### Command
 
 ```sh

@@ -22,7 +22,8 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode as K, KeyModifiers as M};
 use ratatui::layout::Rect;
-use ratatui::text::Span;
+use ratatui::style::Stylize;
+use ratatui::text::{Line, Span};
 
 use super::export::{self, BG, FG, esc};
 use super::tests::{FIXTURE, area, draw, in_workspace, key, press, settle, uart4};
@@ -1224,6 +1225,70 @@ fn commands(m: &mut Media, p: &Project) {
     let explain = |ink| text::explain(ink, &r);
     let end = at(&explain(Ink::default()), "build.log:64") - 1;
     m.command("cli-explain", &explain, &[(0, end)]);
+
+    // `west build` with the Zephyr module: a compile that fails on a disabled UART, gcc's error in
+    // gcc's colours, then what `dtective wrap` prints under it.
+    let logs = format!("{FIXTURES}/logs");
+    let dts = fs::read_to_string(FIXTURE).unwrap().replace(
+        r#"status = "okay";                             /* in zephyr/boards/st/stm32mp135f_dk/stm32mp135f_dk.dts:166 */"#,
+        r#"status = "disabled";                         /* in apps/a-console-off/boards/stm32mp135f_dk.overlay:4 */"#,
+    );
+    let doc = source::parse(&dts);
+    let app = format!("{logs}/apps/a-console-off");
+    let ctx = Context {
+        labels: doc.walk().flat_map(|n| n.labels.clone()).collect(),
+        doc,
+        ords: explain::ords(&header),
+        root: logs.clone().into(),
+        overlays: vec![format!("{app}/boards/stm32mp135f_dk.overlay").into()],
+        ..Default::default()
+    };
+    let log = fs::read_to_string(format!("{logs}/a-console-off.log")).unwrap();
+    let log = log.replace("/ws/apps/a-console-off", &app);
+    let r = report::build_log(String::new(), &log, Path::new("build"), &ctx);
+    let lines: Vec<&str> = log.lines().collect();
+    let west = |ink: Ink| {
+        let c = &ink.c;
+        // gcc's colours: the place bold, error in red, note in cyan, the caret in green.
+        let gcc = |l: &str| -> Line<'static> {
+            let kinds = [(" error: ", c.error), (" note: ", c.reference)];
+            if let Some((at, kind, fg)) = kinds
+                .iter()
+                .find_map(|&(k, fg)| l.split_once(k).map(|(a, _)| (a, k, fg)))
+            {
+                let rest = l[at.len() + kind.len()..].to_string();
+                return Line::from(vec![
+                    format!("{at} ").bold(),
+                    kind.trim_start().to_string().fg(fg).bold(),
+                    rest.into(),
+                ]);
+            }
+            match l.split_once('|') {
+                Some((n, t)) if t.trim_start().starts_with('^') => {
+                    Line::from(vec![format!("{n}|").into(), t.to_string().fg(c.ok).bold()])
+                }
+                _ => Line::from(l.to_string()),
+            }
+        };
+        let mut out = vec![
+            Line::from(vec![
+                "$ ".fg(c.muted),
+                "west build -b stm32mp135f_dk app".bold(),
+            ]),
+            Line::from(lines[0].to_string()),
+            Line::from(lines[1].trim_end().to_string().fg(c.error)),
+        ];
+        out.extend(lines[10..13].iter().map(|l| gcc(l)));
+        out.push(Line::from("      ...".fg(c.muted)));
+        out.extend(lines[25..28].iter().map(|l| gcc(l)));
+        let text = ink.text(out) + "\n" + &text::wrapped(ink, &r);
+        let text = text
+            .replace(&app, "~/app")
+            .replace("/ws/", "~/")
+            .replace(&logs, "~");
+        text.trim_end().to_string()
+    };
+    m.command("west-build", &west, &[(0, usize::MAX)]);
 }
 
 /// The Nodes block `pct` percent of the screen wide, so that its rows keep their ends.

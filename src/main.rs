@@ -55,6 +55,7 @@ options:
                  a file; with problems, github prints one GitHub Actions annotation per problem
   --color WHEN   colour the text: auto (on a terminal, the default), always or never
   -h, --help     this text
+  -V, --version  the version
 ",
         env!("CARGO_PKG_VERSION")
     )
@@ -76,6 +77,8 @@ struct Args {
     export: Option<Format>,
     /// `--color`: `None` for auto.
     color: Option<bool>,
+    /// `-V`, `--version`: print the version and stop.
+    version: bool,
 }
 
 const COMMANDS: [&str; 9] = [
@@ -104,6 +107,10 @@ fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
         let mut value = || raw.next().with_context(|| format!("{flag} needs a value"));
         match flag {
             "-h" | "--help" => return Ok(None),
+            "-V" | "--version" => {
+                a.version = true;
+                return Ok(Some(a));
+            }
             "--build" => a.build = Some(value()?.into()),
             "--log" => a.log = Some(value()?.into()),
             "--at" => {
@@ -202,6 +209,10 @@ fn main() -> ExitCode {
         std::process::exit(wrap(raw));
     }
     let args = match parse(raw) {
+        Ok(Some(a)) if a.version => {
+            println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         Ok(Some(a)) => a,
         Ok(None) => {
             print!("{}", tui::text::help(Ink::stdout(None), &help()));
@@ -301,7 +312,7 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             }
             let name = a.words[0].to_string_lossy();
             let n = (p.find(&name))
-                .with_context(|| format!("no node {name} in {}", p.dts.display()))?;
+                .with_context(|| format!("no node {name} in {}", dtective::slashed(&p.dts)))?;
             let r = report::node(&p, n, prop, &problems);
             print(a.json, &r, || {
                 links(
@@ -444,8 +455,8 @@ fn explain(a: Args) -> anyhow::Result<()> {
     let (name, bytes) = match a.words.into_iter().next() {
         Some(f) if f != "-" => {
             let f = PathBuf::from(f);
-            let bytes = std::fs::read(&f).with_context(|| f.display().to_string())?;
-            (f.display().to_string(), bytes)
+            let bytes = std::fs::read(&f).with_context(|| dtective::slashed(&f))?;
+            (dtective::slashed(&f), bytes)
         }
         None if std::io::stdin().is_terminal() => bail!("explain needs a build log or a pipe"),
         _ => {

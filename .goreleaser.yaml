@@ -1,0 +1,169 @@
+# GoReleaser builds the release binaries and publishes the package managers. release-plz tags the version, publishes
+# the crate and drafts the release with the changelog; release.yml then runs `goreleaser release` on that tag.
+version: 2
+project_name: dtective
+
+builds:
+  # Linux (static, musl) and macOS through cargo-zigbuild.
+  - id: zig
+    builder: rust
+    binary: dtective
+    flags: [--release, --locked]
+    env: [CARGO_PROFILE_RELEASE_STRIP=symbols]
+    targets:
+      - x86_64-unknown-linux-musl
+      - aarch64-unknown-linux-musl
+      - x86_64-apple-darwin
+      - aarch64-apple-darwin
+  # Windows through cargo-xwin, with the C runtime linked in.
+  - id: xwin
+    builder: rust
+    binary: dtective
+    tool: cargo-xwin
+    command: build
+    flags: [--release, --locked]
+    env: [CARGO_PROFILE_RELEASE_STRIP=symbols, RUSTFLAGS=-C target-feature=+crt-static]
+    targets: [x86_64-pc-windows-msvc]
+
+# The bare binaries, named as install.sh, install.ps1, cargo-binstall and the west command expect them.
+archives:
+  - id: bare
+    formats: [binary]
+    name_template: >-
+      {{ .Binary }}-{{ if eq .Arch "amd64" }}x86_64{{ else }}aarch64{{ end }}-{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}
+
+  # Scoop takes an archive, so Windows also gets a zip.
+  - id: zip
+    ids: [xwin]
+    formats: [zip]
+    name_template: dtective-x86_64-windows
+    files: [LICENSE, README.md]
+
+source:
+  enabled: true
+  name_template: dtective-{{ .Version }}-source
+  prefix_template: dtective-{{ .Version }}-source/
+
+# `goreleaser release --snapshot --clean` builds everything into dist/ and publishes nothing.
+snapshot:
+  version_template: "{{ incpatch .Version }}"
+
+checksum:
+  name_template: SHA256SUMS
+
+# .deb and .rpm packages of the static Linux binaries, for Debian, Ubuntu, Fedora and the like.
+nfpms:
+  - ids: [zig]
+    package_name: dtective
+    file_name_template: "{{ .ConventionalFileName }}"
+    formats: [deb, rpm]
+    vendor: Arif Balik
+    maintainer: Arif Balik <arifbalik@outlook.com>
+    homepage: https://github.com/arifbalik/dtective
+    description: Zephyr devicetree explorer, checks and language server
+    license: Apache-2.0
+    section: devel
+    recommends: [device-tree-compiler]
+    contents:
+      - src: README.md
+        dst: /usr/share/doc/dtective/README.md
+
+# release-plz drafts the release with the changelog, and GoReleaser keeps that text. A tag pushed by hand gets
+# GitHub's generated notes.
+changelog:
+  use: github-native
+
+release:
+  use_existing_draft: true
+  mode: keep-existing
+  extra_files:
+    - glob: install.sh
+    - glob: install.ps1
+
+homebrew_casks:
+  - name: dtective
+    description: Zephyr devicetree explorer, checks and language server
+    homepage: https://github.com/arifbalik/dtective
+    license: Apache-2.0
+    ids: [bare]
+    binaries: [dtective]
+    # The macOS binaries are signed ad hoc only, so Gatekeeper would stop a quarantined download.
+    hooks:
+      post:
+        install_steps: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}"]
+          end
+    skip_upload: '{{ if index .Env "TAP_TOKEN" }}false{{ else }}true{{ end }}'
+    repository: { owner: arifbalik, name: homebrew-tap, token: '{{ index .Env "TAP_TOKEN" }}' }
+
+scoops:
+  - name: dtective
+    description: Zephyr devicetree explorer, checks and language server
+    homepage: https://github.com/arifbalik/dtective
+    license: Apache-2.0
+    directory: bucket
+    skip_upload: '{{ if index .Env "TAP_TOKEN" }}false{{ else }}true{{ end }}'
+    repository: { owner: arifbalik, name: scoop-bucket, token: '{{ index .Env "TAP_TOKEN" }}' }
+
+winget:
+  - name: dtective
+    ids: [bare]
+    package_identifier: arifbalik.dtective
+    publisher: Arif Balik
+    publisher_url: https://github.com/arifbalik
+    short_description: Zephyr devicetree explorer, checks and language server
+    description: A TUI, a command line for scripts and CI, and a language server for Zephyr devicetrees.
+    homepage: https://github.com/arifbalik/dtective
+    license: Apache-2.0
+    tags: [zephyr, devicetree, embedded, tui, lsp]
+    skip_upload: '{{ if index .Env "WINGET_TOKEN" }}false{{ else }}true{{ end }}'
+    repository:
+      owner: arifbalik
+      name: winget-pkgs
+      branch: "arifbalik.dtective-{{ .Version }}"
+      token: '{{ index .Env "WINGET_TOKEN" }}'
+      pull_request:
+        enabled: true
+        base: { owner: microsoft, name: winget-pkgs, branch: master }
+
+aurs:
+  - name: dtective-bin
+    description: Zephyr devicetree explorer, checks and language server (prebuilt static binary)
+    homepage: https://github.com/arifbalik/dtective
+    license: Apache-2.0
+    maintainers: [Arif Balik]
+    provides: [dtective]
+    conflicts: [dtective]
+    optdepends: ["dtc: the dtc checks"]
+    package: install -Dm755 "./dtective"* "${pkgdir}/usr/bin/dtective"
+    skip_upload: '{{ if eq (index .Env "AUR_PUBLISH") "true" }}false{{ else }}true{{ end }}'
+    private_key: '{{ index .Env "AUR_SSH_KEY" }}'
+    git_url: ssh://aur@aur.archlinux.org/dtective-bin.git
+
+aur_sources:
+  - name: dtective
+    description: Zephyr devicetree explorer, checks and language server
+    homepage: https://github.com/arifbalik/dtective
+    license: Apache-2.0
+    maintainers: [Arif Balik]
+    makedepends: [cargo]
+    depends: [gcc-libs, glibc]
+    optdepends: ["dtc: the dtc checks"]
+    prepare: |-
+      cd "${srcdir}/dtective-${pkgver}-source"
+      export RUSTUP_TOOLCHAIN=stable
+      cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+    build: |-
+      cd "${srcdir}/dtective-${pkgver}-source"
+      export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+      # makepkg's LTO flags make the tree-sitter C objects unlinkable.
+      export CFLAGS="$CFLAGS -fno-lto"
+      cargo build --frozen --release
+    package: |-
+      cd "${srcdir}/dtective-${pkgver}-source"
+      install -Dm755 target/release/dtective "${pkgdir}/usr/bin/dtective"
+      install -Dm644 README.md "${pkgdir}/usr/share/doc/dtective/README.md"
+    skip_upload: '{{ if eq (index .Env "AUR_PUBLISH") "true" }}false{{ else }}true{{ end }}'
+    private_key: '{{ index .Env "AUR_SSH_KEY" }}'
+    git_url: ssh://aur@aur.archlinux.org/dtective.git

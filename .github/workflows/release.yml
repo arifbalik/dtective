@@ -15,9 +15,10 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  # Every binary cross-builds on the maintainer's runner in this one job: cargo-zigbuild for Linux and macOS,
-  # cargo-xwin for Windows. Each stands alone: musl on Linux, the C runtime linked in on Windows. They go straight
-  # onto the release, as GitHub's artifact storage is not always there.
+  # GoReleaser (.goreleaser.yaml) cross-builds every binary on the maintainer's runner, cargo-zigbuild for Linux
+  # and macOS and cargo-xwin for Windows, puts them on the release with SHA256SUMS and the install scripts, and
+  # updates the Homebrew tap, the Scoop bucket, winget and the AUR. A channel whose secret is missing is skipped;
+  # the AUR also waits for the repository variable AUR_PUBLISH to be true.
   release:
     runs-on: [self-hosted, linux]
     permissions:
@@ -25,32 +26,26 @@ jobs:
     defaults:
       run: { shell: bash }
     env:
-      CARGO_PROFILE_RELEASE_STRIP: symbols
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+      GITHUB_TOKEN: ${{ github.token }}
+      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+      AUR_PUBLISH: ${{ vars.AUR_PUBLISH }}
     steps:
       - uses: actions/checkout@v7
-        with: { ref: '${{ env.TAG }}' }
+        with: { ref: '${{ env.TAG }}', fetch-depth: 0 }
       # The west command fetches the release named after the version in Cargo.toml.
       - run: grep -q "^version = \"${TAG#v}\"" Cargo.toml
+      # cargo-zigbuild finds zig in the Python environment uv installs it into.
       - run: |
-          for pair in x86_64-unknown-linux-musl:x86_64-linux aarch64-unknown-linux-musl:aarch64-linux \
-                      aarch64-apple-darwin:aarch64-macos x86_64-apple-darwin:x86_64-macos; do
-            target=${pair%%:*}
-            rustup target add "$target"
-            uvx --from cargo-zigbuild cargo-zigbuild zigbuild --release --locked --target "$target"
-            cp "target/$target/release/dtective" "dtective-${pair#*:}"
-          done
-          rustup target add x86_64-pc-windows-msvc
-          RUSTFLAGS="-C target-feature=+crt-static" cargo xwin build --release --locked --target x86_64-pc-windows-msvc
-          cp target/x86_64-pc-windows-msvc/release/dtective.exe dtective-x86_64-windows.exe
-      - run: sha256sum dtective-* > SHA256SUMS
-      # release-plz drafts the release with the changelog; a tag pushed by hand gets one here. The install scripts
-      # go along, as the README fetches them from the latest release.
-      - run: |
-          gh release upload --clobber "$TAG" dtective-* SHA256SUMS install.sh install.ps1 ||
-            gh release create "$TAG" --generate-notes dtective-* SHA256SUMS install.sh install.ps1
-          gh release edit "$TAG" --draft=false
+          uv tool install -q cargo-zigbuild
+          echo "$(uv tool dir)/cargo-zigbuild/bin" >> "$GITHUB_PATH"
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: '~> v2'
+          args: release --clean
+        env:
+          GORELEASER_CURRENT_TAG: ${{ env.TAG }}
 
   # The VS Code extension, versioned as the crate. It needs `release` only so that the release exists.
   vsix:
@@ -68,6 +63,31 @@ jobs:
           npx @vscode/vsce@4 package --skip-license -o "../../dtective-${TAG#v}.vsix"
       - run: gh release upload --clobber "$TAG" dtective-*.vsix
         env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+
+  # The extension on Open VSX and the VS Code Marketplace, each once its secret is set.
+  extensions:
+    needs: vsix
+    runs-on: [self-hosted, linux]
+    permissions:
+      contents: read
+    defaults:
+      run: { shell: bash }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+    steps:
+      - run: gh release download "$TAG" -p 'dtective-*.vsix' --clobber
+      - if: env.OVSX_PAT != ''
+        run: npx ovsx@1 publish dtective-*.vsix -p "$OVSX_PAT"
+      - if: env.VSCE_PAT != ''
+        run: npx @vscode/vsce@4 publish --packagePath dtective-*.vsix -p "$VSCE_PAT"
+      # Without a token the maintainer uploads the vsix by hand; the run's summary says so.
+      - if: env.VSCE_PAT == ''
+        run: |
+          echo "::warning::Upload dtective-${TAG#v}.vsix by hand at https://marketplace.visualstudio.com/manage"
+          echo "VS Code Marketplace: upload \`dtective-${TAG#v}.vsix\` from the release by hand at https://marketplace.visualstudio.com/manage" >> "$GITHUB_STEP_SUMMARY"
 
   # A container image of the static Linux binaries on ghcr.io, which the repository lists under Packages:
   # docker run --rm -v "$PWD:$PWD" -w "$PWD" ghcr.io/OWNER/dtective problems --build build

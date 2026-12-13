@@ -8,7 +8,13 @@
 
 A TUI, a command line for scripts and CI, and a language server for your editor.
 
-[![crates.io](https://img.shields.io/crates/v/dtective)](https://crates.io/crates/dtective)
+[![Release](https://img.shields.io/github/v/release/arifbalik/dtective?logo=github)](https://github.com/arifbalik/dtective/releases/latest)
+[![crates.io](https://img.shields.io/crates/v/dtective?logo=rust)](https://crates.io/crates/dtective)
+[![PyPI](https://img.shields.io/pypi/v/dtective?logo=pypi)](https://pypi.org/project/dtective/)
+[![Open VSX](https://img.shields.io/open-vsx/v/arifbalik/dtective?logo=vscodium)](https://open-vsx.org/extension/arifbalik/dtective)
+[![Homebrew](https://img.shields.io/github/v/release/arifbalik/dtective?label=homebrew&logo=homebrew)](https://github.com/arifbalik/homebrew-tap)
+[![Scoop](https://img.shields.io/scoop/v/dtective?bucket=https://github.com/arifbalik/scoop-bucket)](https://github.com/arifbalik/scoop-bucket)
+[![Container](https://img.shields.io/github/v/release/arifbalik/dtective?label=ghcr.io&logo=docker)](https://github.com/arifbalik/dtective/pkgs/container/dtective)
 [![CI](https://github.com/arifbalik/dtective/actions/workflows/ci.yml/badge.svg)](https://github.com/arifbalik/dtective/actions/workflows/ci.yml)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 

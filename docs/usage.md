@@ -615,7 +615,10 @@ usage: dtective [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICE
 |--------|---------|
 | 0 | The command ran. |
 | 1 | `problems` found an error, `diff` found that the builds differ, or `find` found no node. |
-| 2 | A mistake on the command line or a build that cannot be found. dtective prints the error and the usage. |
+| 2 | A mistake on the command line, after which dtective prints the error and the usage, or a build that cannot be found, after which it prints only the error. |
+
+In an application that is not built yet, dtective says so and names the `west build` command to run. A build that
+stopped before Zephyr wrote `zephyr/zephyr.dts` gets its own message, because the fix is in the build's first error.
 
 `node`, `problems` and `diff` scan the build's sources and Kconfig files first, which takes a few seconds on a large
 build.

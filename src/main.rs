@@ -222,14 +222,18 @@ fn main() -> ExitCode {
     };
     match run(args) {
         Ok(code) => code,
-        Err(e) => fail(e),
+        // The command line was right, so the help would only bury the error.
+        Err(e) => {
+            eprintln!("{NAME}: {e:#}");
+            ExitCode::from(ERROR)
+        }
     }
 }
 
 /// An error, as distinct from the 1 of `problems` and `diff`.
 const ERROR: u8 = 2;
 
-/// The error, then the help, on stderr.
+/// A usage error, then the help, on stderr.
 fn fail(e: anyhow::Error) -> ExitCode {
     eprint!("{NAME}: {e:#}\n\n{}", help());
     ExitCode::from(ERROR)

@@ -328,6 +328,7 @@ A command that fails, for example on a build that cannot be found, exits with st
 - [docs/install.md](docs/install.md) gives every way to install dtective, building from source among them.
 - [docs/pinmaps.md](docs/pinmaps.md) explains how pins are decoded and how to add a vendor.
 - [docs/maintaining.md](docs/maintaining.md) covers development, the workflows and releases.
+- [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem and send a change.
 
 ## Licence
 

@@ -95,7 +95,7 @@ homebrew_casks:
             system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}"]
           end
     skip_upload: '{{ if index .Env "TAP_TOKEN" }}false{{ else }}true{{ end }}'
-    repository: { owner: arifbalik, name: homebrew-tap, token: '{{ index .Env "TAP_TOKEN" }}' }
+    repository: { owner: arifbalik, name: homebrew-tap, token: '{{ .Env.TAP_TOKEN }}' }
 
 scoops:
   - name: dtective
@@ -104,7 +104,7 @@ scoops:
     license: Apache-2.0
     directory: bucket
     skip_upload: '{{ if index .Env "TAP_TOKEN" }}false{{ else }}true{{ end }}'
-    repository: { owner: arifbalik, name: scoop-bucket, token: '{{ index .Env "TAP_TOKEN" }}' }
+    repository: { owner: arifbalik, name: scoop-bucket, token: '{{ .Env.TAP_TOKEN }}' }
 
 winget:
   - name: dtective
@@ -122,7 +122,7 @@ winget:
       owner: arifbalik
       name: winget-pkgs
       branch: "arifbalik.dtective-{{ .Version }}"
-      token: '{{ index .Env "WINGET_TOKEN" }}'
+      token: '{{ .Env.WINGET_TOKEN }}'
       pull_request:
         enabled: true
         base: { owner: microsoft, name: winget-pkgs, branch: master }
@@ -138,7 +138,7 @@ aurs:
     optdepends: ["dtc: the dtc checks"]
     package: install -Dm755 "./dtective"* "${pkgdir}/usr/bin/dtective"
     skip_upload: '{{ if eq (index .Env "AUR_PUBLISH") "true" }}false{{ else }}true{{ end }}'
-    private_key: '{{ index .Env "AUR_SSH_KEY" }}'
+    private_key: '{{ .Env.AUR_SSH_KEY }}'
     git_url: ssh://aur@aur.archlinux.org/dtective-bin.git
 
 aur_sources:
@@ -165,5 +165,5 @@ aur_sources:
       install -Dm755 target/release/dtective "${pkgdir}/usr/bin/dtective"
       install -Dm644 README.md "${pkgdir}/usr/share/doc/dtective/README.md"
     skip_upload: '{{ if eq (index .Env "AUR_PUBLISH") "true" }}false{{ else }}true{{ end }}'
-    private_key: '{{ index .Env "AUR_SSH_KEY" }}'
+    private_key: '{{ .Env.AUR_SSH_KEY }}'
     git_url: ssh://aur@aur.archlinux.org/dtective.git

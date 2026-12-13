@@ -32,7 +32,7 @@ pub fn read(path: &Path) -> anyhow::Result<String> {
     match fs::read_to_string(path) {
         Ok(t) => Ok(t),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(e).with_context(|| path.display().to_string()),
+        Err(e) => Err(e).with_context(|| crate::slashed(path)),
     }
 }
 
@@ -45,8 +45,7 @@ impl Zephyr {
         struct File {
             zephyr: Zephyr,
         }
-        let file: File =
-            toml::from_str(&read(path)?).with_context(|| path.display().to_string())?;
+        let file: File = toml::from_str(&read(path)?).with_context(|| crate::slashed(path))?;
         Ok(file.zephyr)
     }
 

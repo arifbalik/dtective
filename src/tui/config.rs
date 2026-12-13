@@ -314,7 +314,7 @@ impl Colors {
 impl Config {
     /// Reads `path`; a missing file gives the defaults, a missing entry its default.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
-        let at = || path.display().to_string();
+        let at = || dtective::slashed(path);
         let t = dtective::config::read(path)?;
         let mut cfg: Self = toml::from_str(&t).with_context(at)?;
         cfg.colors = colors(&t, cfg.colors.palette).with_context(at)?;
@@ -335,7 +335,7 @@ impl Config {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let at = || path.display().to_string();
+        let at = || dtective::slashed(path);
         let mut doc: toml_edit::DocumentMut = self.text()?.parse().with_context(at)?;
         edit(&mut doc);
         if let Some(dir) = path.parent() {

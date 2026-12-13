@@ -137,8 +137,8 @@ impl Index {
         }
 
         let gen_h = build.join("zephyr/include/generated/zephyr/devicetree_generated.h");
-        let header =
-            fs::read_to_string(&gen_h).with_context(|| format!("reading {}", gen_h.display()))?;
+        let header = fs::read_to_string(&gen_h)
+            .with_context(|| format!("reading {}", crate::slashed(&gen_h)))?;
         index.ords = ords(&header);
         (index.graph, index.defines) = graph(&header, &index.ords, &gen_h);
         index.tools = Tooling::new(build, app, &header, &index.ords);
@@ -154,9 +154,9 @@ impl Index {
 
         let db = build.join("compile_commands.json");
         let db: serde_json::Value = serde_json::from_slice(
-            &fs::read(&db).with_context(|| format!("reading {}", db.display()))?,
+            &fs::read(&db).with_context(|| format!("reading {}", crate::slashed(&db)))?,
         )
-        .with_context(|| format!("parsing {}", db.display()))?;
+        .with_context(|| format!("parsing {}", crate::slashed(&db)))?;
         for entry in db.as_array().into_iter().flatten() {
             let dir = Path::new(entry["directory"].as_str().unwrap_or(""));
             let Some(file) = entry["file"].as_str().map(|f| dir.join(f)) else {

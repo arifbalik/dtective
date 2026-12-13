@@ -307,8 +307,8 @@ impl Index {
                 .collect(),
         };
         let path = build.join("zephyr/.config");
-        let text =
-            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let text = fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", crate::slashed(&path)))?;
         index.config = config(&text);
 
         let mut vars =
@@ -519,8 +519,8 @@ impl Index {
         }
 
         let path = build.join("Kconfig/Kconfig.dts");
-        let text =
-            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let text = fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", crate::slashed(&path)))?;
         index.generated = text
             .lines()
             .filter_map(|l| l.strip_prefix("config "))

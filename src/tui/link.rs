@@ -334,7 +334,7 @@ impl App {
     /// Select the node that 1-based `line` of `file` writes, the Sources cursor on that line.
     pub fn go_to_line(&mut self, file: &Path, line: usize) {
         let Some(w) = self.p.at(file, line) else {
-            let file = file.display();
+            let file = dtective::slashed(file);
             return self.status = format!("{file}:{line} writes no node of this build");
         };
         self.go(&w.node);

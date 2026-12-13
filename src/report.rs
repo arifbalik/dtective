@@ -1232,7 +1232,7 @@ pub fn build_log(log: String, text: &str, dir: &Path, ctx: &explain::Context) ->
     let note = ctx.doc.nodes.is_empty().then(|| {
         format!(
             "{} has no zephyr.dts, so the errors come from the log alone. Pass --build DIR to read the build.",
-            dir.display()
+            crate::slashed(dir)
         )
     });
     BuildLog {

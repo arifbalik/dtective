@@ -189,7 +189,7 @@ impl Server {
             .filter_map(|d| {
                 let b = build::discover(d).ok()?;
                 Some(Candidate {
-                    name: b.dir.strip_prefix(d.parent()?).ok()?.display().to_string(),
+                    name: dtective::slashed(b.dir.strip_prefix(d.parent()?).ok()?),
                     board: b.board.clone(),
                     built: mtime(&b.dts),
                     read: build::read(&b).iter().map(|f| real(f)).collect(),
@@ -251,7 +251,7 @@ impl Server {
             });
             let _ = done.send((
                 dir.clone(),
-                p.unwrap_or_else(|_| Err(format!("{}: loading panicked", dir.display()))),
+                p.unwrap_or_else(|_| Err(format!("{}: loading panicked", dtective::slashed(&dir)))),
             ));
         });
     }

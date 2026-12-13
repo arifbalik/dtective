@@ -852,8 +852,11 @@ impl App {
         if let Some((stem, to)) = self.save.take() {
             let file = to.file(&export::screen(f.buffer_mut()));
             self.status = match export::save(&stem, to.ext(), &file) {
-                Ok(f) => format!("saved {}", std::path::absolute(&f).unwrap_or(f).display()),
-                Err(e) => format!("cannot save {}.{}: {e}", stem.display(), to.ext()),
+                Ok(f) => format!(
+                    "saved {}",
+                    dtective::slashed(&std::path::absolute(&f).unwrap_or(f))
+                ),
+                Err(e) => format!("cannot save {}.{}: {e}", dtective::slashed(&stem), to.ext()),
             };
         }
     }

@@ -394,9 +394,9 @@ fn read(
     shared: &HashSet<OsString>,
     stack: &mut Vec<PathBuf>,
 ) -> anyhow::Result<Binding> {
-    let text = fs::read_to_string(path).with_context(|| format!("{}", path.display()))?;
+    let text = fs::read_to_string(path).with_context(|| crate::slashed(path))?;
     let mut binding: Binding =
-        serde_saphyr::from_str(&text).with_context(|| format!("{}", path.display()))?;
+        serde_saphyr::from_str(&text).with_context(|| crate::slashed(path))?;
     binding.path = path.to_owned();
     stack.push(path.to_owned());
     resolve(&mut binding, files, shared, stack);

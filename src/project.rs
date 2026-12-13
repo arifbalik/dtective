@@ -110,14 +110,14 @@ impl Project {
     /// log to explain, else the build directory's `build.log` when there is one. The build is not
     /// scanned and not checked yet.
     pub fn open(arg: &Path, log: Option<PathBuf>, cfg: &config::Zephyr) -> Result<Self> {
-        let arg = dunce::canonicalize(arg).with_context(|| arg.display().to_string())?;
+        let arg = dunce::canonicalize(arg).with_context(|| crate::slashed(arg))?;
         let build = if arg.is_file() {
             None
         } else {
             Some(build::discover(&arg)?)
         };
         let dts = build.as_ref().map_or(arg.clone(), |b| b.dts.clone());
-        let text = fs::read_to_string(&dts).with_context(|| dts.display().to_string())?;
+        let text = fs::read_to_string(&dts).with_context(|| crate::slashed(&dts))?;
         let root = (cfg.workspace.clone())
             .or_else(|| build.as_ref()?.west_root.clone())
             .or_else(|| Some(dts.ancestors().find(|d| d.join(".west").is_dir())?.into()));
@@ -195,7 +195,7 @@ impl Project {
         self.bindings = OnceCell::new();
         self.read_built();
         read.map(|_| changed)
-            .map_err(|e| format!("{}: {e}", self.dts.display()))
+            .map_err(|e| format!("{}: {e}", crate::slashed(&self.dts)))
     }
 
     /// The files a new build rewrites, which a reload reads again: the merged tree, the build
@@ -316,7 +316,7 @@ impl Project {
         };
         let found = fs::read(log)
             .map(|b| explain::in_project(&String::from_utf8_lossy(&b), self))
-            .map_err(|e| format!("{}: {e}", log.display()));
+            .map_err(|e| format!("{}: {e}", crate::slashed(log)));
         self.explained = Some(found);
     }
 
@@ -707,7 +707,7 @@ impl Slow {
         }
         let found = fs::read(&log)
             .map(|b| explain::explain(&String::from_utf8_lossy(&b), &ctx))
-            .map_err(|e| format!("{}: {e}", log.display()));
+            .map_err(|e| format!("{}: {e}", crate::slashed(&log)));
         send(Done::Log(found));
     }
 }

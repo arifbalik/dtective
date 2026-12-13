@@ -348,7 +348,9 @@ impl App {
         }
         let saved = (self.cfg).save_view(self.nodes.view, self.nodes.filters);
         match (saved, &self.cfg.path) {
-            (Ok(()), Some(p)) => self.status = format!("saved as default in {}", p.display()),
+            (Ok(()), Some(p)) => {
+                self.status = format!("saved as default in {}", dtective::slashed(p))
+            }
             (Ok(()), None) => {}
             (Err(e), _) => self.status = format!("not saved: {e:#}"),
         }

@@ -23,11 +23,14 @@ impl App {
         if !build::in_app(b, &overlay) {
             return self.status = format!(
                 "the fix would go to {}, outside the application: nothing written",
-                overlay.display()
+                dtective::slashed(&overlay)
             );
         }
         let Ok(old) = read_text(&overlay) else {
-            return self.status = format!("cannot read {}: nothing written", overlay.display());
+            return self.status = format!(
+                "cannot read {}: nothing written",
+                dtective::slashed(&overlay)
+            );
         };
         let text = (p.edit.as_ref()).and_then(|e| fix::fixed(&self.p.merged, &p.node, e, &old));
         let (fresh, file) = (!overlay.exists(), self.p.rel(&overlay));

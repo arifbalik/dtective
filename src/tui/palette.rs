@@ -325,7 +325,11 @@ impl App {
         let saved = self.cfg.save_palette(p);
         self.status = match (saved, &self.cfg.path) {
             (Ok(()), Some(f)) => {
-                format!("palette {}, saved as default in {}", p.name(), f.display())
+                format!(
+                    "palette {}, saved as default in {}",
+                    p.name(),
+                    dtective::slashed(f)
+                )
             }
             (Ok(()), None) => format!("palette {}", p.name()),
             (Err(e), _) => format!("palette {}, not saved: {e:#}", p.name()),

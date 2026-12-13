@@ -24,46 +24,38 @@ Get insight into cryptic compiler, linker and dtc error messages, down to the no
 
 </div>
 
-## Devicetree errors explained in west build
+## At a glance
 
-```sh
-west build -b stm32mp135f_dk app
-```
+### In the terminal
+
+![The Files block of a TSC node written by the SoC, the board and a test overlay, with the values the overlay changed](docs/media/files.png)
+
+Run `dtective` in a build directory and pick a node. The SoC, the board and a test overlay each write this TSC node,
+and Files shows what each one changed. Other blocks show the binding, the macros, the Kconfig chain, the driver and
+what uses the node.
+
+### In west build
 
 ![A west build that fails on an undeclared __device_dts_ord_59: gcc's error, then dtective naming the disabled uart4 behind it, the overlay line that disables it and the fix](docs/media/west-build.png)
 
-With dtective as a module of your west workspace, a build that fails on a devicetree error prints, under the
-compiler's message and without another command, the node the error is about, why it has no device and the line to
-change. [Add the module](docs/install.md#in-a-zephyr-workspace) to your `west.yml`, or pass it to one build:
+With dtective as a module of your west workspace, a failed build prints the node behind the error, why it has no
+device and the line to change, under the compiler's message.
 
-```sh
-west build -b stm32mp135f_dk app -- -DZEPHYR_EXTRA_MODULES=/path/to/dtective
+### In your editor
+
+![VS Code hovering DEVICE_DT_GET(TSC_NODE): the node's status, driver, the three files that write it and its users](docs/media/editor.png)
+
+The [VS Code extension](https://open-vsx.org/extension/arifbalik/dtective) and the
+[Zed extension](docs/editors.md#zed) show problems, hovers and inlay hints from the last build. A hover on a node
+macro in C shows where the node comes from and what uses it.
+
+### In CI
+
+```yaml
+- run: dtective problems --build build --format github
 ```
 
-<table>
-<tr>
-<td colspan="2" align="center">
-<img src="docs/media/files.png" alt="The Files block of a TSC node written by the SoC, the board and a test overlay, with the values the overlay changed"><br>
-The SoC, the board and a test overlay each write the TSC node, and Files shows what each one changed.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/media/board.png" alt="The Board view: memory map, buses, a grid of every pin with four conflicts, and the chosen roles"><br>
-The Board view maps every pin the nodes claim and shows in red the four that two nodes share.
-</td>
-<td valign="top">
-<img src="docs/media/kconfig.png" alt="The Kconfig block explaining why a DAC driver is not built and which line to add to prj.conf"><br>
-Kconfig shows why the DAC driver is not built and which line in <code>prj.conf</code> builds it.
-</td>
-</tr>
-<tr>
-<td colspan="2" align="center">
-<img src="docs/media/editor.png" alt="VS Code hovering DEVICE_DT_GET(TSC_NODE): the node's status, driver, the three files that write it and its users"><br>
-In VS Code, a hover on a node macro in C shows where the node comes from and what uses it.
-</td>
-</tr>
-</table>
+One step after the build puts each devicetree problem next to its line in a pull request.
 
 ## Install
 
@@ -119,7 +111,7 @@ on your `PATH`. With a Rust toolchain, `cargo install dtective` works on every s
 `dtective <file>` opens a single devicetree file without build information, and `--log <file>` adds a build log
 whose devicetree errors dtective explains.
 
-## A tour of the interface
+## The TUI
 
 Every block follows the node you select in the tree. [docs/usage.md](docs/usage.md) is the full reference.
 
@@ -169,12 +161,6 @@ problem names the line to fix, and `f` writes the fix into your overlay when dte
 
 ![The Problems panel with a pin conflict and the line that causes it](docs/media/problems.png)
 
-### Build errors
-
-dtective decodes the devicetree errors of a failed build, such as `'__device_dts_ord_59' undeclared`, and checks
-them against the build. As a Zephyr module it does this during `west build`, as
-[shown at the top](#devicetree-errors-explained-in-west-build).
-
 ### Colour palettes
 
 dtective has three built-in colour palettes. `terminal`, the default, uses your terminal's 16 named colours, so it
@@ -200,7 +186,19 @@ accent = "208"
 
 [docs/configuration.md](docs/configuration.md#colors) lists every role.
 
-## In your editor
+## west build
+
+When a build fails on a devicetree error, such as `'__device_dts_ord_59' undeclared`, dtective decodes it under the
+compiler's message, checks it against the build and names the line to change, without another command.
+[Add the module](docs/install.md#in-a-zephyr-workspace) to your `west.yml`, or pass it to one build:
+
+```sh
+west build -b stm32mp135f_dk app -- -DZEPHYR_EXTRA_MODULES=/path/to/dtective
+```
+
+Outside west, `dtective explain` decodes a saved build log, and `dtective --log <file>` opens it in the TUI.
+
+## Editors
 
 `dtective lsp` is a language server for VS Code, Zed and other editors. It runs next to dts-lsp and shows the last
 build's problems, hovers and inlay hints in your devicetree files, and a hover on node macros such as
@@ -213,7 +211,7 @@ hints give each node's status and driver, and the old value of each `status` lin
 
 ![VS Code with the FRDM-KW41Z board dts open: a pin conflict underlined at line 150, inlay hints with node status and driver, and the Problems panel with one error and one warning from dtective](docs/media/editor-problems.png)
 
-## Command line
+## Command line and CI
 
 dtective prints what its blocks show without the terminal interface, as text or as JSON with `--json`. Each command
 reads the build in the current directory, or the one given with `--build`.

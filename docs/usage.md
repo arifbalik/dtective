@@ -567,7 +567,7 @@ dtective pins --format svg > pins.svg
 dtective diff build-hello build-shell
 ```
 
-The README shows the output of [each command](../README.md#command-line).
+The README shows the output of [each command](../README.md#command-line-and-ci).
 
 ### Commands
 

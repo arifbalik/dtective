@@ -113,7 +113,7 @@ winget:
     publisher: Arif Balik
     publisher_url: https://github.com/arifbalik
     short_description: Zephyr devicetree explorer, checks and language server
-    description: A TUI, a command line for scripts and CI, and a language server for Zephyr devicetrees.
+    description: Trace any devicetree node through its .dtsi, .dts and overlays, and see its binding, DT helper macros, Kconfig chain, driver and context. Get insight into cryptic compiler, linker and dtc error messages, down to the node, the source line and the fix.
     homepage: https://github.com/arifbalik/dtective
     license: Apache-2.0
     tags: [zephyr, devicetree, embedded, tui, lsp]

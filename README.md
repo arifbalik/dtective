@@ -3,10 +3,12 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.gif">
   <source media="(prefers-color-scheme: light)" srcset="docs/media/logo-light.gif">
-  <img width="100%" src="docs/media/logo-light.gif" alt="The dtective logo, two pairs of braces round an orange dot with legs that end in pads in dithered pixels; the dot turns in turn into a CPU, a memory module, a thermometer, an LED, a clock and a bolt. Beside it the name dtective, and under the name: a suite of tools for devicetrees">
+  <img width="100%" src="docs/media/logo-light.gif" alt="The dtective logo, two pairs of braces round an orange dot with legs that end in pads in dithered pixels; the dot turns in turn into a CPU, a memory module, a thermometer, an LED, a clock and a bolt. Beside it the name dtective, and under the name: browse and debug devicetrees">
 </picture>
 
-A TUI, a command line for scripts and CI, and a language server for your editor.
+Trace any devicetree node through its .dtsi, .dts and overlays, and see its binding, DT helper macros, Kconfig chain,
+driver and context.<br>
+Get insight into cryptic compiler, linker and dtc error messages, down to the node, the source line and the fix.
 
 [![Release](https://img.shields.io/github/v/release/arifbalik/dtective?logo=github)](https://github.com/arifbalik/dtective/releases/latest)
 [![crates.io](https://img.shields.io/crates/v/dtective?logo=rust)](https://crates.io/crates/dtective)

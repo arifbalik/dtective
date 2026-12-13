@@ -18,7 +18,9 @@ classifiers = [
     "Topic :: Software Development :: Embedded Systems",
 ]
 readme = { content-type = "text/markdown", text = """
-A TUI, a command line for scripts and CI, and a language server for Zephyr devicetrees.
+Trace any devicetree node through its .dtsi, .dts and overlays, and see its binding, DT helper macros, Kconfig chain,
+driver and context.
+Get insight into cryptic compiler, linker and dtc error messages, down to the node, the source line and the fix.
 
 ![dtective opening a large i.MX RT1170 build](https://raw.githubusercontent.com/arifbalik/dtective/main/docs/media/hero.gif)
 

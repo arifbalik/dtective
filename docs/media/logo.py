@@ -53,7 +53,7 @@ LOGO = dict(
     help_zoom=1.6,
     help_aspect=2.9,
     banner_letter=4,    # grid pixels a pixel of the name has in the README banner, beside the moving logo
-    tagline="a suite of tools for devicetrees",   # under the name in the banner, centred on it
+    tagline="browse and debug devicetrees",   # under the name in the banner, centred on it
     tagline_letter=1,   # grid pixels a pixel of the tagline has
     tagline_dim=0.5,    # the tagline's colour, from the background (0) to the ink (1)
 )
@@ -395,7 +395,7 @@ def text(p, width=None, shrink=0.94, aspect=None, **changes):
     return lines
 
 
-LETTERS = {  # 5 x 8 pixel letters for the name beside the help's logo
+LETTERS = {  # 5 x 8 pixel letters for the name beside the help's logo; g has two more rows below the line
     "d": ["....#", "....#", "....#", ".####", "#...#", "#...#", "#...#", ".####"],
     "t": [".#...", ".#...", "####.", ".#...", ".#...", ".#...", ".#...", "..##."],
     "e": [".....", ".....", ".###.", "#...#", "#####", "#....", "#...#", ".###."],
@@ -409,13 +409,19 @@ LETTERS = {  # 5 x 8 pixel letters for the name beside the help's logo
     "f": ["..##.", ".#..#", ".#...", "####.", ".#...", ".#...", ".#...", ".#..."],
     "l": [".##..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
     "r": [".....", ".....", "#.##.", "##..#", "#....", "#....", "#....", "#...."],
+    "b": ["#....", "#....", "#....", "####.", "#...#", "#...#", "#...#", "####."],
+    "w": [".....", ".....", "#...#", "#...#", "#...#", "#.#.#", "#.#.#", ".#.#."],
+    "n": [".....", ".....", "#.##.", "##..#", "#...#", "#...#", "#...#", "#...#"],
+    "g": [".....", ".....", ".####", "#...#", "#...#", "#...#", "#..##", ".##.#", "....#", ".###."],  # descender
     " ": ["..."] * 8,
 }
 
 
 def lettering(words, k):
     """Words in the letters above, a pixel column between letters, each pixel k grid pixels square."""
-    rows = [".".join(LETTERS[ch][r] for ch in words) for r in range(8)]
+    tall = max(len(LETTERS[ch]) for ch in words)
+    glyphs = [LETTERS[ch] + ["." * len(LETTERS[ch][0])] * (tall - len(LETTERS[ch])) for ch in words]
+    rows = [".".join(g[r] for g in glyphs) for r in range(tall)]
     return np.array([[ch == "#" for ch in row] for row in rows]).repeat(k, axis=0).repeat(k, axis=1)
 
 

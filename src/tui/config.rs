@@ -20,6 +20,8 @@ pub struct Config {
     pub editor: Option<String>,
     pub colors: Colors,
     pub zephyr: Zephyr,
+    /// The actions' keys the file changes.
+    pub keys: super::palette::Keys,
     /// The file this was read from, where [`Config::save_view`] writes; None for defaults in tests.
     #[serde(skip)]
     pub path: Option<PathBuf>,

@@ -501,6 +501,9 @@ its key:
 | ! | In Nodes: show only the nodes with a problem, or every node again. |
 | q, Ctrl-Q, Ctrl-C | Quit. |
 
+The `[keys]` table of the config file gives actions other keys, see [Configuration](configuration.md#keys). The footer,
+the help and the palette then show those keys.
+
 The mouse selects nodes, places the cursor and scrolls. A click on a link follows it, a click on a macro copies it, and
 a click on a file name opens your editor at the line after it, or at the top. File names work this way everywhere, the
 build's own files too, such as `zephyr.dts` in the title bar and `.config` in Kconfig.

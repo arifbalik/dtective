@@ -70,6 +70,12 @@ highlight = "reset"
 # background, so a see-through terminal stays see-through; a "#rrggbb" tints the node instead.
 generated = "reset"
 
+# Keys per action, named as the ? help names it, case ignored. Every action not listed
+# keeps its keys; see the [keys] section below for how keys are written.
+[keys]
+# "open in editor" = ["e", "Ctrl-E"]
+# find = ["/", "Ctrl-F"]
+
 [zephyr]
 # base = "/path/to/zephyrproject/zephyr"   # unset: from the build directory
 # workspace = "/path/to/zephyrproject"     # unset: found from the build directory
@@ -206,6 +212,41 @@ accent = "208"
 | `other` | `"gray"` | Nodes whose kind is in no family. |
 | `highlight` | `"reset"` | The background of the property under the text cursor, which is bold, in the Sources and Files blocks. `reset` adds no background. |
 | `generated` | `"reset"` | The background of the merged node in the Sources block, which the build generated. `reset` keeps the terminal's own background, so a see-through terminal stays see-through. A `"#rrggbb"` a little lighter or darker than the background tints the node instead; `black` is often the background colour itself. |
+
+## `[keys]`
+
+Each entry gives an action other keys. The entry's name is the action's name as the `?` help and the command palette
+show it, such as `find` or `"open in editor"`. Case does not matter, and a name with a space or a colon needs quotes.
+dtective keeps these names from release to release.
+
+The value is one key, a list of keys, or `[]` to leave the action to the command palette. Each key is written as the
+help prints it, and a string may hold several keys separated by spaces, so `quit = "q Ctrl-Q"` works too:
+
+| Key | Written as |
+|-----|------------|
+| A character | `"o"`, `"O"`, `"/"`, `"!"`. Case matters here: `"O"` is Shift and o. |
+| Ctrl and a character | `"Ctrl-F"`, or `"ctrl-f"`. |
+| A named key | `"Tab"`, `"Shift-Tab"`, `"Bksp"`, `"Shift-Bksp"`, `"Alt-Left"` or `"Alt-Right"`. |
+
+The keys an entry gives replace the action's own, and an action the table leaves out keeps its keys. The help, the
+footer and the command palette show the keys in use.
+
+A key belongs to one action only. When two actions end up with the same key, dtective stops at start and names the
+file, the `[keys]` line and both actions. Give one of them other keys, or `[]`:
+
+```toml
+[keys]
+find = "f"   # f was the key of Fix
+fix = []     # so Fix runs from the command palette only
+```
+
+An unknown action or a key written in none of the forms above stops dtective the same way.
+
+Some keys cannot be rebound. Move, Open and Close are the arrows, Enter, Esc, Home, End, PageUp and PageDown, which
+each block reads for itself. A few plain keys belong to one place and win there: `?` in the Kconfig block shows the
+full entries, and `e` and `p` in the Problems panel edit the problem and close the panel. Esc in Nodes still quits, and
+the keys of the filter, the find and the palette stay the same. Quit's Ctrl keys work over popups and typed text too,
+so keep one of them when you rebind Quit.
 
 ## `[zephyr]`
 

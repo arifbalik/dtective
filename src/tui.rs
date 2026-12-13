@@ -985,7 +985,7 @@ impl App {
         } else if !matches!(self.popup, Popup::None) {
             vec![("Esc".into(), "close")]
         } else {
-            let all = palette::footer(self.focus == B::Nodes).into_iter();
+            let all = self.cfg.keys.footer(self.focus == B::Nodes).into_iter();
             return all.map(|(k, w)| (k.into(), w)).collect();
         };
         own.into_iter().map(|(k, w)| (k, w.into())).collect()
@@ -1009,7 +1009,7 @@ impl App {
             key.modifiers.contains(M::CONTROL),
             !key.modifiers.intersects(M::CONTROL | M::ALT),
         );
-        if ctrl && let Some(run) = palette::action_for(key, &[Always]) {
+        if ctrl && let Some(run) = self.cfg.keys.action_for(key, &[Always]) {
             return run(self);
         }
         if self.popup_key(key) {
@@ -1035,13 +1035,22 @@ impl App {
         } else {
             &[Any, Always]
         };
-        if let Some(run) = palette::action_for(key, scopes) {
+        if let Some(run) = self.cfg.keys.action_for(key, scopes) {
             return run(self);
         }
         let text = self.focus == B::Sources && !self.problems.open;
         if text && plain && matches!(key.code, K::Char(_) | K::Delete) {
-            self.status = "the text is view-only: e opens your editor here".into();
+            self.status = format!(
+                "the text is view-only: {} opens your editor here",
+                self.edit_key()
+            );
         }
+    }
+
+    /// The first key of Open in editor, for the hints that name it.
+    fn edit_key(&self) -> &str {
+        let k = self.cfg.keys.named("Open in editor").next();
+        k.unwrap_or("the command palette")
     }
 
     /// Pasted text goes where text is typed, as if typed; anywhere else it is dropped, so that
@@ -1154,7 +1163,10 @@ impl App {
                 match to {
                     _ if a.rule => self.edit_at(a.file, a.line),
                     Some(p) => self.follow(&p),
-                    None => self.status = "no link on this line: e opens your editor here".into(),
+                    None => {
+                        let e = self.edit_key();
+                        self.status = format!("no link on this line: {e} opens your editor here");
+                    }
                 }
             }
             K::Esc => self.focus = B::Nodes,

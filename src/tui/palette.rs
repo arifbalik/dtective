@@ -123,45 +123,133 @@ const FOOTER: [&str; 8] = [
     "Commands",
 ];
 
-/// The footer keys and what they do, from the table; the Nodes keys only with `nodes` focused.
-pub(super) fn footer(nodes: bool) -> Vec<(&'static str, String)> {
-    let by_name = |n| ACTIONS.iter().find(|a| a.name == n);
-    let all = FOOTER.into_iter().filter_map(by_name);
-    let all = all.filter(|a| nodes || a.scope != Nodes);
-    let first = |a: &Action| a.key.split(' ').next().unwrap_or_default();
-    all.map(|a| (first(a), a.name.to_lowercase())).collect()
-}
+/// The `[keys]` table of the config file: the keys of the actions it names, space separated
+/// as the help prints them; the other actions keep the table's keys.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(try_from = "toml::Table")]
+pub struct Keys(std::collections::BTreeMap<&'static str, String>);
 
-/// The keys of the table's action `name`.
-pub(super) fn keys_of(name: &str) -> impl Iterator<Item = &'static str> {
-    let a = ACTIONS.iter().filter(move |a| a.name == name);
-    a.flat_map(|a| a.key.split(' '))
-}
+/// The keys besides a character and Ctrl with a character that [`Keys::action_for`] matches.
+const NAMED: [&str; 6] = [
+    "Tab",
+    "Shift-Tab",
+    "Bksp",
+    "Shift-Bksp",
+    "Alt-Left",
+    "Alt-Right",
+];
 
-/// The widest key of the table, and a space.
-fn key_width() -> usize {
-    ACTIONS.iter().map(|a| chars(a.key)).max().unwrap_or(0) + 1
-}
-
-/// The action `key` runs directly among the actions of `scopes`, if any.
-pub(super) fn action_for(key: KeyEvent, scopes: &[Scope]) -> Option<fn(&mut App)> {
-    let has = |m| key.modifiers.contains(m);
-    let (ctrl, alt, shift) = (has(M::CONTROL), has(M::ALT), has(M::SHIFT));
-    let name = match key.code {
-        K::Char(c) if ctrl => format!("Ctrl-{}", c.to_ascii_uppercase()),
-        K::Char(c) if !alt => c.to_string(),
-        K::Left if alt => "Alt-Left".into(),
-        K::Right if alt => "Alt-Right".into(),
-        K::Backspace if shift => "Shift-Bksp".into(),
-        K::Tab => "Tab".into(),
-        K::BackTab => "Shift-Tab".into(),
-        K::Backspace => "Bksp".into(),
-        _ => return None,
+/// `k` as the help prints it: a character, Ctrl and a character, or a named key, case ignored
+/// but in a lone character.
+fn parse_key(k: &str) -> Result<String, String> {
+    let one = |s: &str| {
+        let mut c = s.chars();
+        c.next()
+            .filter(|x| c.next().is_none() && !x.is_whitespace())
     };
-    let a = ACTIONS
-        .iter()
-        .find(|a| a.key.split(' ').any(|k| k == name))?;
-    a.run.filter(|_| scopes.contains(&a.scope))
+    let ctrl = k.get(..5).filter(|p| p.eq_ignore_ascii_case("ctrl-"));
+    match NAMED.iter().find(|n| n.eq_ignore_ascii_case(k)) {
+        _ if one(k).is_some() => Ok(k.into()),
+        Some(n) => Ok(n.to_string()),
+        None => match ctrl.and_then(|_| one(&k[5..])) {
+            Some(c) => Ok(format!("Ctrl-{}", c.to_ascii_uppercase())),
+            None => Err(format!(
+                "\"{k}\" is no key: a character, Ctrl- and a character, or one of {}",
+                NAMED.join(", ")
+            )),
+        },
+    }
+}
+
+impl TryFrom<toml::Table> for Keys {
+    type Error = String;
+
+    /// Each entry is an action as the help names it, case ignored, and a key or a list of keys;
+    /// a key two actions claim is an error.
+    fn try_from(t: toml::Table) -> Result<Self, String> {
+        let mut keys = Self::default();
+        for (name, v) in &t {
+            let a = ACTIONS.iter().find(|a| a.name.eq_ignore_ascii_case(name));
+            let a = a.ok_or_else(|| format!("no action is named \"{name}\""))?;
+            if a.run.is_none() {
+                return Err(format!(
+                    "{} belongs to each block and keeps its keys",
+                    a.name
+                ));
+            }
+            let list = match v {
+                toml::Value::String(s) => Some(s.split_whitespace().collect()),
+                toml::Value::Array(l) => l.iter().map(toml::Value::as_str).collect(),
+                _ => None,
+            };
+            let list: Vec<_> = list.ok_or_else(|| format!("{name}: a key or a list of keys"))?;
+            let list: Vec<_> = list.into_iter().map(parse_key).collect::<Result<_, _>>()?;
+            keys.0.insert(a.name, list.join(" "));
+        }
+        let mut seen = std::collections::HashMap::new();
+        for a in ACTIONS {
+            for k in keys.of(a).split(' ').filter(|k| !k.is_empty()) {
+                if let Some(b) = seen.insert(k, a.name) {
+                    return Err(format!(
+                        "{k} is the key of both {b} and {}: give one of them other keys, or [] for none",
+                        a.name
+                    ));
+                }
+            }
+        }
+        Ok(keys)
+    }
+}
+
+impl Keys {
+    /// The keys of `a`, space separated; "" when only the palette runs it.
+    fn of(&self, a: &Action) -> &str {
+        self.0.get(a.name).map_or(a.key, String::as_str)
+    }
+
+    /// The footer keys and what they do, from the table; the Nodes keys only with `nodes`
+    /// focused, and no action without a key.
+    pub(super) fn footer(&self, nodes: bool) -> Vec<(&str, String)> {
+        let by_name = |n| ACTIONS.iter().find(|a| a.name == n);
+        let all = FOOTER.into_iter().filter_map(by_name);
+        let all = all.filter(|a| nodes || a.scope != Nodes);
+        let first = |a: &Action| self.of(a).split(' ').next().unwrap_or_default();
+        let all = all.map(|a| (first(a), a.name.to_lowercase()));
+        all.filter(|(k, _)| !k.is_empty()).collect()
+    }
+
+    /// The keys of the table's action `name`.
+    pub(super) fn named(&self, name: &str) -> impl Iterator<Item = &str> {
+        let a = ACTIONS.iter().filter(move |a| a.name == name);
+        a.flat_map(|a| self.of(a).split(' '))
+            .filter(|k| !k.is_empty())
+    }
+
+    /// The widest key of the table, and a space.
+    fn width(&self) -> usize {
+        ACTIONS.iter().map(|a| chars(self.of(a))).max().unwrap_or(0) + 1
+    }
+
+    /// The action `key` runs directly among the actions of `scopes`, if any.
+    pub(super) fn action_for(&self, key: KeyEvent, scopes: &[Scope]) -> Option<fn(&mut App)> {
+        let has = |m| key.modifiers.contains(m);
+        let (ctrl, alt, shift) = (has(M::CONTROL), has(M::ALT), has(M::SHIFT));
+        let name = match key.code {
+            K::Char(c) if ctrl => format!("Ctrl-{}", c.to_ascii_uppercase()),
+            K::Char(c) if !alt => c.to_string(),
+            K::Left if alt => "Alt-Left".into(),
+            K::Right if alt => "Alt-Right".into(),
+            K::Backspace if shift => "Shift-Bksp".into(),
+            K::Tab => "Tab".into(),
+            K::BackTab => "Shift-Tab".into(),
+            K::Backspace => "Bksp".into(),
+            _ => return None,
+        };
+        let a = ACTIONS
+            .iter()
+            .find(|a| self.of(a).split(' ').any(|k| k == name))?;
+        a.run.filter(|_| scopes.contains(&a.scope))
+    }
 }
 
 /// Where the letters of `q` appear in order in `s` (character indices), ignoring case, and a
@@ -264,7 +352,7 @@ impl Snapshot {
 pub(super) struct Item {
     pub name: String,
     about: String,
-    key: &'static str,
+    key: String,
     hits: Vec<usize>,
     run: Run,
     live: bool,
@@ -283,7 +371,7 @@ impl App {
         for a in ACTIONS {
             if let (Some(run), Some((s, hits))) = (a.run, fuzzy(q, a.name)) {
                 let (name, about) = (a.name.into(), a.about.into());
-                let (key, run, live) = (a.key, Run::Action(run), a.live);
+                let (key, run, live) = (self.cfg.keys.of(a).into(), Run::Action(run), a.live);
                 out.push((
                     s,
                     Item {
@@ -307,7 +395,7 @@ impl App {
                     Item {
                         name,
                         about,
-                        key: "node",
+                        key: "node".into(),
                         hits,
                         run,
                         live: true,
@@ -443,14 +531,24 @@ impl App {
         );
         f.render_widget(Clear, area);
         let c = &self.cfg.colors;
-        let block = frame(c, " Commands · Ctrl-P or : ".into(), true);
+        let keys = self
+            .cfg
+            .keys
+            .named("Commands")
+            .collect::<Vec<_>>()
+            .join(" or ");
+        let title = format!(
+            " Commands{}{keys} ",
+            if keys.is_empty() { "" } else { " · " }
+        );
+        let block = frame(c, title.into(), true);
         let inner = block.inner(area);
         f.render_widget(block, area);
         let items = self.palette_items(q);
         let rows = usize::from(palette_rows(area).height);
         let sel = sel.min(items.len().saturating_sub(1));
         let iw = usize::from(inner.width);
-        let (nw, kw) = (40.min(iw / 2), key_width());
+        let (nw, kw) = (40.min(iw / 2), self.cfg.keys.width());
         let aw = iw.saturating_sub(nw + kw + 3);
         let mut lines = vec![
             Line::from(vec!["> ".fg(c.accent), format!("{q}▏").into()]),
@@ -497,7 +595,7 @@ impl App {
     /// Every action by group, with its key or "palette", in two columns where they fit, else
     /// one; a description too long for its line wraps under itself.
     pub(super) fn draw_help(&self, f: &mut Frame, body: Rect, scroll: u16) -> Rect {
-        let (c, kw) = (&self.cfg.colors, key_width());
+        let (c, kw) = (&self.cfg.colors, self.cfg.keys.width());
         let inner = body
             .centered_horizontally(help_width(body))
             .width
@@ -509,7 +607,7 @@ impl App {
             for &g in groups {
                 lines.push(Line::from(format!("{g:?}").bold()));
                 for a in ACTIONS.iter().filter(|a| a.group == g) {
-                    let key = match a.key {
+                    let key = match self.cfg.keys.of(a) {
                         "" => format!("{:<kw$}", "palette").fg(c.muted),
                         k => format!("{k:<kw$}").fg(c.accent).bold(),
                     };
@@ -580,7 +678,9 @@ impl App {
         let h = left.len().max(right.len()) as u16 + 2;
         let area = body.centered(help_width(body), C::Length(h.min(body.height)));
         f.render_widget(Clear, area);
-        let title = " Help · Ctrl-P runs any action by name · ↑↓ scroll · Esc close ";
+        let run = self.cfg.keys.named("Commands").next();
+        let run = run.map(|k| format!("{k} runs any action by name · "));
+        let title = format!(" Help · {}↑↓ scroll · Esc close ", run.unwrap_or_default());
         let block = frame(c, title.into(), true);
         let [l, r] = match two {
             true => Layout::horizontal([C::Fill(1); 2])
@@ -928,6 +1028,8 @@ mod tests {
     #[test]
     fn every_action_is_in_the_palette_and_keys_are_unique() {
         let app = uart4();
+        let action_for = |k, s: &[Scope]| app.cfg.keys.action_for(k, s);
+        let footer = |nodes| app.cfg.keys.footer(nodes);
         for a in ACTIONS.iter().filter(|a| a.run.is_some()) {
             let items = app.palette_items(a.name);
             assert_eq!(items.first().map(|i| i.name.as_str()), Some(a.name));
@@ -986,6 +1088,75 @@ mod tests {
         assert_eq!(
             names(true),
             ["↑↓←→", "Enter", "Esc", "/", "v", "o", "?", "Ctrl-P"]
+        );
+    }
+
+    fn keys(text: &str) -> Result<Keys, String> {
+        let c: Result<crate::tui::config::Config, _> = toml::from_str(text);
+        c.map(|c| c.keys).map_err(|e| e.to_string())
+    }
+
+    /// Keys as the help prints them, case ignored but in a lone character, one or a list; a
+    /// bad key, an unknown action, a block's own action and a key claimed twice are errors.
+    #[test]
+    fn keys_table_parses() {
+        let k =
+            keys("[keys]\nFIND = \"F ctrl-f\"\n\"open in editor\" = [\"alt-LEFT\"]\nback = []\n");
+        let k = k.unwrap();
+        let find = ACTIONS.iter().find(|a| a.name == "Find").unwrap();
+        assert_eq!(k.of(find), "F Ctrl-F");
+        assert_eq!(k.named("Open in editor").collect::<Vec<_>>(), ["Alt-Left"]);
+        // Alt-Left was Back's, which gave it up.
+        assert_eq!(k.named("Back").count(), 0);
+        assert_eq!(
+            k.named("Quit").collect::<Vec<_>>(),
+            ["q", "Ctrl-Q", "Ctrl-C"]
+        );
+        for (text, msg) in [
+            ("[keys]\nfind = \"Enter\"\n", "\"Enter\" is no key"),
+            ("[keys]\nfind = [\"ctrl-\"]\n", "\"ctrl-\" is no key"),
+            ("[keys]\nfind = \"ff\"\n", "\"ff\" is no key"),
+            ("[keys]\nfind = 1\n", "find: a key or a list of keys"),
+            ("[keys]\nfnid = \"x\"\n", "no action is named \"fnid\""),
+            ("[keys]\nmove = \"x\"\n", "Move belongs to each block"),
+            (
+                "[keys]\nfind = \"f\"\n",
+                "f is the key of both Find and Fix",
+            ),
+            (
+                "[keys]\nfind = \"/ /\"\n",
+                "/ is the key of both Find and Find",
+            ),
+            ("\n[keys]\n\"open in editor\" = \"Shift-Tab\"\n", "line 2"),
+        ] {
+            let e = keys(text).unwrap_err();
+            assert!(e.contains(msg), "{text}: {e}");
+        }
+    }
+
+    /// A rebound key runs its action and the old one no longer does; the help, the footer and
+    /// the palette show the new keys.
+    #[test]
+    fn rebound_keys_run_and_show() {
+        let mut app = uart4();
+        app.cfg.keys = keys("[keys]\nfind = [\"F\", \"Ctrl-F\"]\nhelp = \"h\"\n").unwrap();
+        app.focus = B::Nodes;
+        press(&mut app, K::Char('/'));
+        assert!(app.filter.is_none(), "/ is no key any more");
+        key(&mut app, K::Char('f'), M::CONTROL);
+        assert!(app.filter.is_some(), "Ctrl-F finds");
+        press(&mut app, K::Esc);
+        press(&mut app, K::Char('h'));
+        assert!(matches!(app.popup, Popup::Help(_)));
+        let all = text(&draw(&mut app, 160, 45), Rect::new(0, 0, 160, 45));
+        has(&all, &["F Ctrl-F", "h    ", "Help · Ctrl-P runs"]);
+        press(&mut app, K::Esc);
+        let foot = text(&draw(&mut app, 160, 45), Rect::new(0, 44, 160, 1));
+        has(&foot, &["F find", "h help"]);
+        open(&mut app, "find");
+        has(
+            &text(&draw(&mut app, 160, 45), Rect::new(0, 0, 160, 45)),
+            &["F Ctrl-F "],
         );
     }
 

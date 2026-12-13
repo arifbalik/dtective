@@ -18,7 +18,7 @@ use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::{App, Popup, chars, dim, fit, palette, wrap, wrap_all};
+use super::{App, Popup, chars, dim, fit, wrap, wrap_all};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -247,8 +247,12 @@ impl App {
                 ("Esc", "close"),
             ],
             Popup::None if self.problems.open => {
-                let quit = palette::keys_of("Quit").find(|k| k.starts_with("Ctrl-"));
-                let close = palette::keys_of("Problems").chain(palette::keys_of("Close"));
+                let quit = self.cfg.keys.named("Quit").find(|k| k.starts_with("Ctrl-"));
+                let close = self
+                    .cfg
+                    .keys
+                    .named("Problems")
+                    .chain(self.cfg.keys.named("Close"));
                 return Some(vec![
                     (quit.unwrap_or_default().into(), "quit"),
                     ("↑↓".into(), "problem"),

@@ -68,8 +68,9 @@ fn version() {
     }
 }
 
-/// `-h`, `--help` and `help` print the help to stdout, coloured only on a terminal; an error before
-/// the explorer starts prints the error, then the same help, to stderr and exits with 2.
+/// `-h`, `--help` and `help` print the help to stdout, coloured only on a terminal; a usage error
+/// prints the error, then the same help, to stderr and exits with 2. Any other error exits with 2 too,
+/// without the help.
 #[test]
 fn help_and_usage_errors() {
     let full = text(run(&["--help"]).stdout);
@@ -121,10 +122,6 @@ fn help_and_usage_errors() {
             "--color takes auto, always or never, not yes",
         ),
         (&["--color", "always"], " takes no --color"),
-        (&["/no/such/dir"], "/no/such/dir"),
-        (&["node", "nosuch", "--build", faults], "no node nosuch"),
-        (&["problems", "--build", "/no/such/dir"], "/no/such/dir"),
-        (&["diff", faults, "/no/such/dir"], "/no/such/dir"),
     ] {
         let o = run(args);
         let err = text(o.stderr);
@@ -133,6 +130,52 @@ fn help_and_usage_errors() {
         assert!(err.starts_with(&format!("{NAME}: ")), "{err}");
         assert!(err.contains(error) && err.ends_with(help), "{err}");
     }
+    for (args, error) in [
+        (&["/no/such/dir"][..], "/no/such/dir"),
+        (&["node", "nosuch", "--build", faults], "no node nosuch"),
+        (&["problems", "--build", "/no/such/dir"], "/no/such/dir"),
+        (&["diff", faults, "/no/such/dir"], "/no/such/dir"),
+    ] {
+        let o = run(args);
+        let err = text(o.stderr);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        assert!(o.stdout.is_empty(), "{args:?}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+        assert!(
+            err.starts_with(&format!("{NAME}: ")) && err.contains(error),
+            "{err}"
+        );
+    }
+}
+
+/// An application with no build, or a build that stopped before the devicetree, says what to do,
+/// in one error without the help.
+#[test]
+fn not_built() {
+    let dir = std::env::temp_dir().join(format!("{NAME}-cli-test-not-built"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("app/build")).unwrap();
+    std::fs::write(dir.join("app/CMakeLists.txt"), "").unwrap();
+    let app = dir.join("app");
+    let shown = app.to_str().unwrap().replace('\\', "/");
+    let o = run(&[app.to_str().unwrap()]);
+    let err = text(o.stderr);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(
+        err,
+        format!(
+            "{NAME}: {shown}: this application is not built yet; build it, then run {NAME} \
+             again:\n  west build -b BOARD {shown}\n"
+        )
+    );
+    std::fs::write(app.join("build/CMakeCache.txt"), "").unwrap();
+    let err = text(run(&["problems", "--build", app.to_str().unwrap()]).stderr);
+    assert!(
+        err.contains("/build: the build stopped before it wrote zephyr/zephyr.dts"),
+        "{err}"
+    );
+    let err = text(run(&["problems", "--build", dir.to_str().unwrap()]).stderr);
+    assert!(err.contains(": no Zephyr build here or in build/"), "{err}");
 }
 
 /// `--color always` colours the text in a pipe too, for `less -R`, and `--color never` gives

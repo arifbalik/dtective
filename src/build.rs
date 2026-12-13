@@ -47,10 +47,26 @@ pub fn discover(dir: &Path) -> Result<Build> {
         .flatten()
         .find(|d| is_build(d));
     let Some(dir) = found else {
-        bail!(
-            "{}: no Zephyr build (CMakeCache.txt and zephyr/zephyr.dts) here or in build/",
-            crate::slashed(dir)
-        );
+        let shown = crate::slashed(dir);
+        // A configure that stopped before the devicetree leaves the cache alone.
+        if let Some(b) = [dir.to_path_buf(), dir.join("build")]
+            .into_iter()
+            .find(|d| d.join("CMakeCache.txt").is_file())
+        {
+            bail!(
+                "{}: the build stopped before it wrote zephyr/zephyr.dts; fix its first error and \
+                 build again",
+                crate::slashed(&b)
+            );
+        }
+        if dir.join("CMakeLists.txt").is_file() {
+            bail!(
+                "{shown}: this application is not built yet; build it, then run {} again:\n  \
+                 west build -b BOARD {shown}",
+                crate::NAME
+            );
+        }
+        bail!("{shown}: no Zephyr build here or in build/ (CMakeCache.txt and zephyr/zephyr.dts)");
     };
     let cache_path = dir.join("CMakeCache.txt");
     let cache =

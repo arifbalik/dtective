@@ -30,6 +30,8 @@ jobs:
     if: needs.release.outputs.tag != ''
     uses: ./.github/workflows/release.yml
     with: { tag: '${{ needs.release.outputs.tag }}' }
+    # A called workflow sees no secrets unless they are passed on; release.yml needs the package managers' tokens.
+    secrets: inherit
     # A called workflow gets no more than this: release.yml's container job pushes to ghcr.io.
     permissions:
       contents: write

@@ -49,16 +49,15 @@ pub fn discover(dir: &Path) -> Result<Build> {
     let Some(dir) = found else {
         bail!(
             "{}: no Zephyr build (CMakeCache.txt and zephyr/zephyr.dts) here or in build/",
-            dir.display()
+            crate::slashed(dir)
         );
     };
     let cache_path = dir.join("CMakeCache.txt");
-    let cache = parse_cache(
-        &fs::read_to_string(&cache_path).with_context(|| cache_path.display().to_string())?,
-    );
+    let cache =
+        parse_cache(&fs::read_to_string(&cache_path).with_context(|| crate::slashed(&cache_path))?);
     let get = |key: &str| cache.get(key).map(String::as_str).unwrap_or_default();
     let path = |key: &str| match get(key) {
-        "" => bail!("{}: {key} missing", cache_path.display()),
+        "" => bail!("{}: {key} missing", crate::slashed(&cache_path)),
         v => Ok(PathBuf::from(v)),
     };
 
@@ -275,15 +274,32 @@ pub fn stale(build: &Build) -> Vec<PathBuf> {
 }
 
 /// Prerequisites of a make depfile (`target: a \` newline `b`), read through the escapes the
-/// preprocessor writes: `\ ` for a space, `\#` and `$$`. Any other `\` is part of a Windows path.
+/// preprocessor writes, as GCC's mkdeps does: before a space, 2N+1 backslashes are N backslashes
+/// and the space, 2N are N backslashes ending the name; `\#` is `#`, the backslashes before it
+/// kept as written; `$$` is `$`. Any other `\` is part of a Windows path.
 fn depfile_sources(text: &str) -> Vec<PathBuf> {
     let joined = text.replace("\\\r\n", " ").replace("\\\n", " ");
     let (mut out, mut word) = (Vec::new(), String::new());
     for (_, deps) in joined.lines().filter_map(|l| l.split_once(": ")) {
         let mut chars = deps.chars().chain([' ']).peekable();
         while let Some(c) = chars.next() {
+            let mut slashes = usize::from(c == '\\');
+            while c == '\\' && chars.next_if_eq(&'\\').is_some() {
+                slashes += 1;
+            }
             match (c, chars.peek()) {
-                ('\\', Some(' ' | '#')) | ('$', Some('$')) => word.extend(chars.next()),
+                ('\\', Some(' ' | '\t')) => {
+                    word.extend(std::iter::repeat_n('\\', slashes / 2));
+                    if slashes % 2 == 1 {
+                        word.extend(chars.next());
+                    }
+                }
+                ('\\', Some('#')) => {
+                    word.extend(std::iter::repeat_n('\\', slashes - 1));
+                    word.extend(chars.next());
+                }
+                ('\\', _) => word.extend(std::iter::repeat_n('\\', slashes)),
+                ('$', Some('$')) => word.extend(chars.next()),
                 (c, _) if c.is_whitespace() => {
                     out.extend((!word.is_empty()).then(|| std::mem::take(&mut word).into()))
                 }
@@ -377,6 +393,19 @@ mod tests {
         assert_eq!(
             deps,
             [r"C:\zp\My Board\b.dts", "C:/zp/a$#.dtsi"].map(PathBuf::from)
+        );
+        // GCC keeps the backslash before `#` and doubles the ones before a space.
+        let windows =
+            r"C:\b\zephyr.dts.pre: C:\ws\\#old\a.dts C:\ws\new\\\ x.dts C:\ws\dir\\ C:\c.dts";
+        assert_eq!(
+            depfile_sources(windows),
+            [
+                r"C:\ws\#old\a.dts",
+                r"C:\ws\new\ x.dts",
+                r"C:\ws\dir\",
+                r"C:\c.dts"
+            ]
+            .map(PathBuf::from)
         );
     }
 

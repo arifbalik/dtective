@@ -2034,7 +2034,15 @@ mod tests {
         if !build.join("zephyr/.config").exists() {
             return eprintln!("skipped: no build at {}", build.display());
         }
-        let mut app = App::open(build, None, Config::default()).unwrap();
+        let mut app = App::open(
+            build,
+            None,
+            Config {
+                editor: Some("vi +{line} {file}".into()),
+                ..Config::default()
+            },
+        )
+        .unwrap();
         let h = app.kloading.take().unwrap();
         app.p.kconfig = Some(h.join().unwrap().map_err(|e| e.to_string()));
         let mut block = |label: &str| {

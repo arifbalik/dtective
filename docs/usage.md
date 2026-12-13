@@ -607,6 +607,7 @@ usage: dtective [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICE
 | `--format NAME` | `html` prints the coloured text as a web page and `svg` as a picture, each a whole file. With `problems`, `github` prints one GitHub Actions annotation per problem. Not with `--json`. |
 | `--color WHEN` | `auto`, the default, colours on a terminal, `always` in a pipe too, and `never` not at all. |
 | `-h`, `--help` | Every command and option. |
+| `-V`, `--version` | The name and version, such as `dtective 0.1.0`. |
 
 ### Exit status
 

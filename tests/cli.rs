@@ -57,6 +57,17 @@ fn text(b: Vec<u8>) -> String {
     String::from_utf8(b).unwrap()
 }
 
+/// `-V` and `--version` print the name and version alone, after a command too, and exit with 0.
+#[test]
+fn version() {
+    let want = format!("{NAME} {}\n", env!("CARGO_PKG_VERSION"));
+    for args in [&["-V"][..], &["--version"], &["problems", "--version"]] {
+        let out = run(args);
+        assert!(out.status.success(), "{args:?}");
+        assert_eq!(text(out.stdout), want, "{args:?}");
+    }
+}
+
 /// `-h`, `--help` and `help` print the help to stdout, coloured only on a terminal; an error before
 /// the explorer starts prints the error, then the same help, to stderr and exits with 2.
 #[test]

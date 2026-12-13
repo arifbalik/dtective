@@ -11,7 +11,7 @@ dtective runs four GitHub workflows and Dependabot.
 |----------|---------|------|
 | `ci.yml` | every push and pull request | The checks of AGENTS.md, then `cargo deny check` with `deny.toml`. |
 | `release-plz.yml` | pushes to `main` | Releases when the version in `Cargo.toml` is not on crates.io yet. |
-| `release.yml` | `v*` tags, and calls from `release-plz.yml` | Builds the binaries for Linux, macOS and Windows, publishes the release, then adds the VS Code extension. |
+| `release.yml` | `v*` tags, and calls from `release-plz.yml` | Runs GoReleaser (`.goreleaser.yaml`): the binaries for Linux, macOS and Windows, `.deb` and `.rpm` packages, the release and the package managers. Then adds the VS Code extension. |
 | `zephyr-tracking.yml` | Mondays, and by hand | Builds five boards on Zephyr main and checks dtective against them. |
 
 Dependabot (`.github/dependabot.yml`) opens a pull request each week for cargo and for the actions. Minor and patch
@@ -28,15 +28,39 @@ one secret are needed. Set them on GitHub:
 1. On crates.io, create an API token with the `publish-new` and `publish-update` scopes. Once the crate exists, limit
    the token to `dtective`. Store it as the repository secret `CARGO_REGISTRY_TOKEN`.
 2. Add two rulesets in Settings, Rules. The ruleset `main` covers the default branch: no deletion and no force
-   push, signed commits, a linear history, changes through a pull request merged by squash or rebase, and the
-   `check (linux)` and `deny` jobs of `ci` passing. The ruleset `release tags` keeps `v*` tags from being moved or
+   push, signed commits, a linear history, changes through a pull request with merge commits as the only allowed
+   method, and the `check (linux)` and `deny` jobs of `ci` passing. The ruleset `release tags` keeps `v*` tags from being moved or
    deleted. Put the admin role on the bypass list of both.
-3. In Settings, General, turn off merge commits, keep squash and rebase, and set both to take the pull request's
-   title and description, so that what lands on `main` keeps the Conventional Commits title of the pull request.
-   Turn on deleting head branches after a merge.
+3. In Settings, General, allow merge commits only, with squash and rebase merging turned off. The linear history
+   rule refuses merge commits, so no merge button on github.com can change `main`. Turn on deleting head branches
+   after a merge.
+4. For the package managers, add the secrets of the channels you want. `release.yml` skips a channel whose secret
+   is missing. The AUR also waits for the repository variable `AUR_PUBLISH` to be `true`, so the key can be stored
+   before the AUR account accepts it.
 
-Commits that Dependabot makes through the GitHub API, and merges made on github.com, carry GitHub's signature, so the
-signing rule lets them through. The admin bypass keeps direct pushes to `main` working for the maintainer.
+   | Secret | Channel | What it is |
+   |--------|---------|------------|
+   | `OVSX_PAT` | Open VSX | An access token from open-vsx.org, whose account owns the `arifbalik` namespace |
+   | `VSCE_PAT` | VS Code Marketplace | An Azure DevOps token with Marketplace Manage. Without it, the run asks you to upload the vsix by hand |
+   | `AUR_SSH_KEY` | AUR | The private SSH key of the AUR account that maintains `dtective` and `dtective-bin`, plus the variable `AUR_PUBLISH` |
+   | `TAP_TOKEN` | Homebrew, Scoop | A fine-grained token with Contents read and write on `homebrew-tap` and `scoop-bucket` |
+   | `WINGET_TOKEN` | winget | A classic token with `public_repo`. GoReleaser pushes to your fork of `winget-pkgs` and opens the pull request |
+
+   To see what a release would make without publishing anything, run `goreleaser release --snapshot --clean` with
+   cargo-zigbuild and cargo-xwin installed. Everything lands in `dist/`.
+
+Squash and rebase merges on github.com write new commits in place of the pull request's own, and a rebase merge
+leaves them unsigned. To put the pull request's signed commits on `main` unchanged, merge it as a fast-forward
+once its checks pass:
+
+```sh
+git fetch origin
+git push origin origin/BRANCH:main
+```
+
+GitHub then marks the pull request merged. This needs the admin bypass, as does any other direct push to `main`.
+The commits Dependabot makes through the GitHub API carry GitHub's signature, so its pull requests merge the same
+way.
 
 ## Releases
 
@@ -46,8 +70,9 @@ docs and README changes can land at any time.
 ```mermaid
 flowchart LR
     bump["version bump<br>merged to main"] --> tag["tag vX.Y.Z<br>crate on crates.io<br>draft release"]
-    tag --> rel["release.yml<br>binaries, SHA256SUMS, install scripts<br>release published"]
-    rel --> vsix["VS Code extension"]
+    tag --> rel["release.yml, GoReleaser<br>binaries, .deb, .rpm, SHA256SUMS<br>release published"]
+    rel --> pm["Homebrew, Scoop,<br>winget, AUR"]
+    rel --> vsix["VS Code extension<br>Open VSX, Marketplace"]
 ```
 
 1. On a branch, run `release-plz update`. It bumps the version in `Cargo.toml` and `Cargo.lock` from the Conventional
@@ -56,9 +81,10 @@ flowchart LR
 2. Commit it as `chore: release vX.Y.Z` and merge the pull request.
 3. The push to `main` makes release-plz see a version that crates.io lacks. It tags `vX.Y.Z`, publishes the crate and
    drafts a GitHub release with that changelog section.
-4. The same workflow then calls `release.yml`. It checks that the tag matches the version in `Cargo.toml`, builds the
-   binaries, attaches them with `SHA256SUMS` and the install scripts to the draft, publishes it and adds the VS Code
-   extension.
+4. The same workflow then calls `release.yml`. It checks that the tag matches the version in `Cargo.toml` and runs
+   GoReleaser, which builds the binaries and packages, attaches them with `SHA256SUMS` and the install scripts to the
+   draft, publishes it and updates the package managers. The VS Code extension then goes onto the release and to
+   Open VSX and the Marketplace.
 
 ### What reaches the changelog
 

@@ -51,7 +51,10 @@ pub(crate) fn big_build(name: &str) -> Option<(std::path::PathBuf, std::path::Pa
 /// When `DTECTIVE_WORKSPACE` is set but holds no Zephyr tree.
 #[doc(hidden)]
 pub fn workspace() -> Option<std::path::PathBuf> {
-    let set = std::env::var_os("DTECTIVE_WORKSPACE").map(std::path::PathBuf::from);
+    // An empty value, as `DTECTIVE_WORKSPACE= cargo test` leaves it, counts as unset.
+    let set = std::env::var_os("DTECTIVE_WORKSPACE")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
     let ws = (set.clone())
         .or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join("Work")))
         .filter(|w| w.join("zephyr/dts/bindings").is_dir());

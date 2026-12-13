@@ -10,7 +10,7 @@ dtective runs four GitHub workflows and Dependabot.
 | Workflow | Runs on | Does |
 |----------|---------|------|
 | `ci.yml` | every push and pull request | The checks of AGENTS.md, then `cargo deny check` with `deny.toml`. |
-| `release-plz.yml` | pushes to `main` | Releases when the version in `Cargo.toml` is not on crates.io yet. |
+| `release-plz.yml` | pushes to `main` | Releases when the version in `Cargo.toml` is not on crates.io yet, then uploads the Python wheels to PyPI. |
 | `release.yml` | `v*` tags, and calls from `release-plz.yml` | Runs GoReleaser (`.goreleaser.yaml`): the binaries for Linux, macOS and Windows, `.deb` and `.rpm` packages, the release and the package managers. Then adds the VS Code extension. |
 | `zephyr-tracking.yml` | Mondays, and by hand | Builds five boards on Zephyr main and checks dtective against them. |
 
@@ -45,6 +45,9 @@ one secret are needed. Set them on GitHub:
    | `AUR_SSH_KEY` | AUR | The private SSH key of the AUR account that maintains `dtective` and `dtective-bin`, plus the variable `AUR_PUBLISH` |
    | `TAP_TOKEN` | Homebrew, Scoop | A fine-grained token with Contents read and write on `homebrew-tap` and `scoop-bucket` |
    | `WINGET_TOKEN` | winget | A classic token with `public_repo`. GoReleaser pushes to your fork of `winget-pkgs` and opens the pull request |
+
+   PyPI needs no secret: on pypi.org, add a trusted publisher for the project `dtective` with owner `arifbalik`,
+   repository `dtective` and workflow `release-plz.yml`, whose `pypi` job uploads the wheels.
 
    To see what a release would make without publishing anything, run `goreleaser release --snapshot --clean` with
    cargo-zigbuild and cargo-xwin installed. Everything lands in `dist/`.

@@ -1,6 +1,6 @@
 # Install
 
-dtective installs four ways: from crates.io, as a prebuilt binary, from source, or as a module of a Zephyr
+dtective installs five ways: from crates.io, from PyPI, as a prebuilt binary, from source, or as a module of a Zephyr
 workspace. The editor extensions for VS Code and Zed are described in [editors.md](editors.md).
 
 The `dtc` rows of the Problems panel also need `dtc` on the `PATH`.
@@ -8,6 +8,7 @@ The `dtc` rows of the Problems panel also need `dtc` on the `PATH`.
 | Way | Needs | Gives you |
 |-----|-------|-----------|
 | [crates.io](#from-cratesio) | A Rust toolchain | `dtective` built for your machine |
+| [PyPI](#from-pypi) | Python 3.8 or newer | `dtective` in your Python environment, no Rust toolchain needed |
 | [Prebuilt binary](#prebuilt-binary) | Linux or macOS on x86_64 or aarch64, or Windows on x86_64 | One binary |
 | [Source](#from-source) | A Rust toolchain and `git` | `target/release/dtective`, or `dtective` installed by cargo |
 | [Zephyr workspace](#in-a-zephyr-workspace) | `west` | `west dtective`, `west build -t dtective` and devicetree errors explained during `west build` |
@@ -19,6 +20,17 @@ With a Rust toolchain from [rustup.rs](https://rustup.rs), run:
 ```sh
 cargo install dtective
 ```
+
+## From PyPI
+
+In the Python environment of your Zephyr workspace, run:
+
+```sh
+pip install dtective
+```
+
+The package carries the prebuilt binary for Linux and macOS on x86_64 and arm64 and for Windows on x86_64, so no Rust
+toolchain is needed. On other systems pip builds dtective from source, which needs one.
 
 ## Prebuilt binary
 

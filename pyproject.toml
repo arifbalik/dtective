@@ -1,0 +1,45 @@
+# The dtective binary as Python wheels, so that `pip install dtective`, `pipx install dtective` and `uvx dtective`
+# work. maturin builds them from the crate; release.yml uploads them to PyPI. The version comes from Cargo.toml.
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "dtective"
+description = "Zephyr devicetree explorer, checks and language server"
+license = "Apache-2.0"
+requires-python = ">=3.8"
+dynamic = ["version"]
+keywords = ["zephyr", "devicetree", "dts", "tui", "embedded", "lsp"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Embedded Systems",
+]
+readme = { content-type = "text/markdown", text = """
+A TUI, a command line for scripts and CI, and a language server for Zephyr devicetrees.
+
+![dtective opening a large i.MX RT1170 build](https://raw.githubusercontent.com/arifbalik/dtective/main/docs/media/hero.gif)
+
+dtective reads a Zephyr build and shows what it made of your devicetree: every node with its files, binding, driver,
+Kconfig symbols and users, the pins, the memory map, and the problems the checks find, each with its reason and fix.
+It also explains the devicetree errors in a `west build` log.
+
+```sh
+pip install dtective
+dtective build          # open the explorer on a build directory
+```
+
+See the [README](https://github.com/arifbalik/dtective#readme) and the
+[docs](https://github.com/arifbalik/dtective/tree/main/docs) for everything else.
+""" }
+
+[project.urls]
+Homepage = "https://github.com/arifbalik/dtective"
+Documentation = "https://github.com/arifbalik/dtective/tree/main/docs"
+Changelog = "https://github.com/arifbalik/dtective/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+bindings = "bin"
+strip = true

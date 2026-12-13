@@ -34,3 +34,33 @@ jobs:
     permissions:
       contents: write
       packages: write
+
+  # Python wheels of the binary (pyproject.toml) for `pip install`, `pipx install` and `uvx`, and the sdist for the
+  # other systems, built with maturin. PyPI takes them from this workflow as its trusted publisher; a trusted
+  # publisher cannot be a called workflow, so this job lives here and not in release.yml.
+  pypi:
+    needs: [release, binaries]
+    if: needs.release.outputs.tag != ''
+    runs-on: [self-hosted, linux]
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: '${{ needs.release.outputs.tag }}', persist-credentials: false }
+      - run: |
+          maturin() { uvx --from 'maturin[zig]' maturin "$@"; }
+          # The static musl binary runs on every Linux, so it goes in both the manylinux and the musllinux wheel.
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            for c in manylinux2014 musllinux_1_2; do
+              maturin build --release --locked --zig --target "$t" --compatibility "$c" -o wheels
+            done
+          done
+          for t in x86_64-apple-darwin aarch64-apple-darwin; do
+            maturin build --release --locked --zig --target "$t" -o wheels
+          done
+          RUSTFLAGS="-C target-feature=+crt-static" maturin build --release --locked --target x86_64-pc-windows-msvc -o wheels
+          maturin sdist -o wheels
+          uv publish --trusted-publishing always wheels/*

@@ -430,12 +430,11 @@ fn wrap(raw: Vec<OsString>) -> i32 {
     };
     let mut stderr = std::io::stderr().lock();
     let _ = stderr.write_all(&out.stderr);
-    let code = out.status.code().unwrap_or_else(|| {
-        #[cfg(unix)]
-        return std::os::unix::process::ExitStatusExt::signal(&out.status).map_or(1, |s| 128 + s);
-        #[cfg(not(unix))]
-        1
-    });
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&out.status).map_or(1, |s| 128 + s);
+    #[cfg(not(unix))]
+    let signal = 1;
+    let code = out.status.code().unwrap_or(signal);
     let log = String::from_utf8_lossy(&out.stderr);
     if code == 0 || !(log.contains("__device_dts_ord_") || log.contains("DT_")) {
         return code;

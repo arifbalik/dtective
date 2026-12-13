@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/arifbalik/dtective/compare/v0.2.0...v0.2.1) - 2026-12-13
+
+### Added
+
+- *(tui)* rebind actions with a [keys] table in config.toml
+
+### Documentation
+
+- open the README with an overview of each interface
+- describe dtective as browse and debug devicetrees
+- *(readme)* add a badge for each place dtective is published
+
 ## [0.2.0](https://github.com/arifbalik/dtective/compare/v0.1.0...v0.2.0) - 2026-12-13
 
 ### Added

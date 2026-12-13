@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2](https://github.com/arifbalik/dtective/compare/v0.2.1...v0.2.2) - 2026-12-13
+
+### Fixed
+
+- *(release)* publish to every package manager again: 0.2.1 reached only crates.io and the GitHub release, so its
+  key remapping comes to Homebrew, Scoop, winget, PyPI, the container and the editor extensions with this release
+
 ## [0.2.1](https://github.com/arifbalik/dtective/compare/v0.2.0...v0.2.1) - 2026-12-13
 
 ### Added

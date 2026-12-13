@@ -65,8 +65,8 @@
       "properties": {
         "dtective.path": {
           "type": "string",
-          "default": "dtective",
-          "description": "The dtective program, a path or a name on PATH."
+          "default": "",
+          "description": "The dtective program, a path or a name on PATH. Empty: the dtective that comes with the extension, else dtective on PATH."
         },
         "dtective.builds": {
           "type": [

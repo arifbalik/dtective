@@ -82,23 +82,28 @@ The server also reads the `[zephyr]` table of [config.toml](configuration.md).
 
 ## VS Code
 
-The extension is not on the Marketplace yet. Download `dtective-<version>.vsix` from the
-[latest release](https://github.com/arifbalik/dtective/releases/latest) and install it, or use "Extensions: Install
-from VSIX..." in the command palette:
+Install dtective from [Open VSX](https://open-vsx.org/extension/arifbalik/dtective) or the VS Code Marketplace,
+or download the `.vsix` for your system from the
+[latest release](https://github.com/arifbalik/dtective/releases/latest) and install it with "Extensions: Install from
+VSIX..." in the command palette:
 
 ```sh
-code --install-extension dtective-0.1.0.vsix
+code --install-extension dtective-0.1.0-linux-x64.vsix
 ```
 
-It needs VS Code 1.91 or newer and the `dtective` program. It starts when you open a `.dts`, `.dtsi`, `.dtso` or
-`.overlay` file, or when a workspace folder has a build in `build/` or another directory whose name starts with `build`.
+Each release has a package of the extension for `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64` and
+`win32-x64`, each carrying the matching dtective, so nothing else needs installing. `dtective-<version>.vsix`, without
+a platform, carries no dtective and runs the one on the `PATH`. It needs VS Code 1.91 or newer.
+
+It starts when you open a `.dts`, `.dtsi`, `.dtso` or `.overlay` file, or when a workspace folder has a build in
+`build/` or another directory whose name starts with `build`.
 Once started, it also serves C and C++ files. VS Code's search skips the files that `.gitignore` lists, so an ignored
 build directory starts the extension only when it is `build/` itself. For syntax colours, also install a devicetree
 extension such as DeviceTree (`plorefice.devicetree`).
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
-| `dtective.path` | `"dtective"` | The dtective program, as a path or a name on the `PATH`. Changing it restarts the server. |
+| `dtective.path` | `""` | The dtective program, as a path or a name on the `PATH`. Empty: the one that comes with the extension, else `dtective` on the `PATH`. Changing it restarts the server. |
 | `dtective.builds` | `null` | Build directories to read, relative to the first workspace folder. Unset: `build/` and `build-*/` in each folder. |
 | `dtective.inlayHints` | `true` | Show inlay hints in workspace files. |
 

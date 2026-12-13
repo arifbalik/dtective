@@ -1,11 +1,23 @@
 // Starts `dtective lsp` for devicetree sources and C, again when `dtective.path` changes, shows the
 // build it reads in the status bar and opens the dtective explorer on the line under the cursor.
+const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
 const { LanguageClient } = require('vscode-languageclient/node');
 
 let client;
 const builds = new Map(); // document URI -> the last dtective/build notification for it
+
+// `dtective.path` when set, else the binary that the platform's package of the extension carries in bin/,
+// else dtective on the PATH.
+function program(context) {
+  const set = vscode.workspace.getConfiguration('dtective').get('path');
+  if (set) return set;
+  const own = context.asAbsolutePath(path.join('bin', process.platform === 'win32' ? 'dtective.exe' : 'dtective'));
+  if (!fs.existsSync(own)) return 'dtective';
+  if (process.platform !== 'win32') fs.chmodSync(own, 0o755); // a vsix may not keep the mode
+  return own;
+}
 
 function activate(context) {
   // A client that failed to start cannot start again, so a new path takes a new client.
@@ -14,7 +26,7 @@ function activate(context) {
     client = new LanguageClient(
       'dtective',
       'dtective',
-      { command: cfg.get('path'), args: ['lsp'] },
+      { command: program(context), args: ['lsp'] },
       {
         // In C and C++ the server only answers hovers on node macros.
         documentSelector: [
@@ -85,7 +97,7 @@ function activate(context) {
       if (at.build) args.push('--build', at.build);
       const term = vscode.window.createTerminal({
         name: 'dtective',
-        shellPath: vscode.workspace.getConfiguration('dtective').get('path'),
+        shellPath: program(context),
         shellArgs: args,
       });
       term.show();

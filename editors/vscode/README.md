@@ -26,17 +26,13 @@ the language server of [dtective](https://github.com/arifbalik/dtective), and ne
 
 ![A hover on DEVICE_DT_GET(TSC_NODE) showing the node's status, driver, files and users](https://raw.githubusercontent.com/arifbalik/dtective/main/docs/media/editor.png)
 
-## Install dtective first
+## dtective comes with it
 
-The extension needs the `dtective` program on your `PATH`, or at the path in `dtective.path`:
-
-| System | Command |
-|--------|---------|
-| Linux, macOS | `curl -fsSL https://github.com/arifbalik/dtective/releases/latest/download/install.sh \| sh` |
-| macOS, Linux with Homebrew | `brew install arifbalik/tap/dtective` |
-| Windows | `irm https://github.com/arifbalik/dtective/releases/latest/download/install.ps1 \| iex` |
-| Windows with Scoop | `scoop bucket add arifbalik https://github.com/arifbalik/scoop-bucket`, then `scoop install dtective` |
-| Any, with Rust | `cargo install dtective` |
+On Linux and macOS (x86_64 and arm64) and on Windows (x64), VS Code installs the package of the extension built
+for your system, which carries the matching dtective. You need nothing else, and the extension and the language
+server are always the same version. To run another dtective, such as one on your `PATH`, set `dtective.path`.
+On other systems the extension runs `dtective` from the `PATH`; see the
+[install guide](https://github.com/arifbalik/dtective/blob/main/docs/install.md).
 
 For syntax colours, also install a devicetree extension such as DeviceTree (`plorefice.devicetree`).
 
@@ -44,7 +40,7 @@ For syntax colours, also install a devicetree extension such as DeviceTree (`plo
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
-| `dtective.path` | `"dtective"` | The dtective program, as a path or a name on the `PATH`. Changing it restarts the server. |
+| `dtective.path` | `""` | The dtective program, as a path or a name on the `PATH`. Empty: the one that comes with the extension, else `dtective` on the `PATH`. Changing it restarts the server. |
 | `dtective.builds` | `null` | Build directories to read, relative to the first workspace folder. Unset: `build/` and `build-*/` in each folder. |
 | `dtective.inlayHints` | `true` | Show inlay hints in workspace files. |
 

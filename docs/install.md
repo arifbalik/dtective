@@ -23,7 +23,8 @@ cargo install dtective
 ## Prebuilt binary
 
 Each release has a static binary for Linux on x86_64 and aarch64, binaries for macOS on Apple silicon and Intel, one
-for Windows on x86_64, a `SHA256SUMS` file and the VS Code extension as a `.vsix`.
+for Windows on x86_64, a `SHA256SUMS` file and the VS Code extension as `.vsix` files, one per system with dtective
+inside.
 
 The install scripts pick the binary for your machine, check it against `SHA256SUMS` and put it on your `PATH`. On
 Linux and macOS, and in Git Bash on Windows:

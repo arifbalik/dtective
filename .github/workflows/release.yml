@@ -47,12 +47,18 @@ jobs:
         env:
           GORELEASER_CURRENT_TAG: ${{ env.TAG }}
 
-  # The VS Code extension, versioned as the crate. It needs `release` only so that the release exists.
+  # The VS Code extension, versioned as the crate: one package per platform with that platform's dtective in bin/,
+  # which VS Code picks by itself, and one without a binary for the other platforms, which runs dtective from the PATH.
   vsix:
     needs: release
     runs-on: [self-hosted, linux]
     permissions:
       contents: write
+    defaults:
+      run: { shell: bash }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
         with: { ref: '${{ env.TAG }}' }
@@ -60,9 +66,17 @@ jobs:
         run: |
           npm ci
           npm version --no-git-tag-version --allow-same-version "${TAG#v}"
-          npx @vscode/vsce@4 package --skip-license -o "../../dtective-${TAG#v}.vsix"
+          vsce() { npx @vscode/vsce@4 package --skip-license "$@"; }
+          vsce -o "../../dtective-${TAG#v}.vsix"
+          for pair in linux-x64:x86_64-linux linux-arm64:aarch64-linux darwin-x64:x86_64-macos \
+                      darwin-arm64:aarch64-macos win32-x64:x86_64-windows.exe; do
+            target=${pair%%:*} asset=dtective-${pair#*:}
+            ext= && [[ $asset == *.exe ]] && ext=.exe
+            rm -rf bin && mkdir bin
+            gh release download "$TAG" -p "$asset" -O "bin/dtective$ext" && chmod +x bin/*
+            vsce --target "$target" -o "../../dtective-${TAG#v}-$target.vsix"
+          done
       - run: gh release upload --clobber "$TAG" dtective-*.vsix
-        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
 
   # The extension on Open VSX and the VS Code Marketplace, each once its secret is set.
   extensions:
@@ -80,14 +94,14 @@ jobs:
     steps:
       - run: gh release download "$TAG" -p 'dtective-*.vsix' --clobber
       - if: env.OVSX_PAT != ''
-        run: npx ovsx@1 publish dtective-*.vsix -p "$OVSX_PAT"
+        run: for f in dtective-*.vsix; do npx ovsx@1 publish "$f" -p "$OVSX_PAT"; done
       - if: env.VSCE_PAT != ''
         run: npx @vscode/vsce@4 publish --packagePath dtective-*.vsix -p "$VSCE_PAT"
       # Without a token the maintainer uploads the vsix by hand; the run's summary says so.
       - if: env.VSCE_PAT == ''
         run: |
-          echo "::warning::Upload dtective-${TAG#v}.vsix by hand at https://marketplace.visualstudio.com/manage"
-          echo "VS Code Marketplace: upload \`dtective-${TAG#v}.vsix\` from the release by hand at https://marketplace.visualstudio.com/manage" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::Upload the six dtective-${TAG#v}*.vsix by hand at https://marketplace.visualstudio.com/manage"
+          echo "VS Code Marketplace: upload the six \`dtective-${TAG#v}*.vsix\` from the release by hand at https://marketplace.visualstudio.com/manage" >> "$GITHUB_STEP_SUMMARY"
 
   # A container image of the static Linux binaries on ghcr.io, which the repository lists under Packages:
   # docker run --rm -v "$PWD:$PWD" -w "$PWD" ghcr.io/OWNER/dtective problems --build build

@@ -156,7 +156,8 @@ fn not_built() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("app/build")).unwrap();
     std::fs::write(dir.join("app/CMakeLists.txt"), "").unwrap();
-    let app = dir.join("app");
+    // The program names the application by its resolved path (macOS: /var is a link).
+    let app = dunce::canonicalize(dir.join("app")).unwrap();
     let shown = app.to_str().unwrap().replace('\\', "/");
     let o = run(&[app.to_str().unwrap()]);
     let err = text(o.stderr);

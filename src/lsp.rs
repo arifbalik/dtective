@@ -1383,8 +1383,10 @@ mod tests {
     /// A west workspace with a board, an application overlay and a build of the two.
     fn workspace(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("{NAME}-lsp-{name}-{}", std::process::id()));
-        let (board, overlay) = (dir.join("board.dts"), dir.join("app/app.overlay"));
         fs::create_dir_all(dir.join(".west")).unwrap();
+        // Resolved before the build records it, so its paths match the ones expected here (macOS: /var is a link).
+        let dir = real(&dir);
+        let (board, overlay) = (dir.join("board.dts"), dir.join("app/app.overlay"));
         fs::create_dir_all(dir.join("app")).unwrap();
         fs::create_dir_all(dir.join("build/zephyr")).unwrap();
         fs::write(&board, BOARD).unwrap();
@@ -1411,7 +1413,7 @@ mod tests {
         let gen_h = dir.join("build/zephyr/include/generated/zephyr");
         fs::create_dir_all(&gen_h).unwrap();
         fs::write(gen_h.join("devicetree_generated.h"), header).unwrap();
-        real(&dir)
+        dir
     }
 
     #[test]

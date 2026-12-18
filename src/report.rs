@@ -231,10 +231,8 @@ pub fn binding_of(p: &Project, nodes: &[&Node], prop: Option<&str>) -> Binding {
         return kernel_binding(p, nodes, prop, out);
     }
     let Some(b) = p.node_binding(n) else {
-        // The root's compatibles name the board and SoC, which never have a binding; a live tree
-        // without a kernel build has no bindings to look in.
-        let looked = p.live.is_none() || p.has_bindings();
-        out.none = (n.path != "/" && looked).then(|| no_binding(n, nodes.len()));
+        // The root's compatibles name the board and SoC, which never have a binding.
+        out.none = (n.path != "/").then(|| no_binding(n, nodes.len()));
         return out;
     };
     // The last node above with a compatible, when it is not the node itself.

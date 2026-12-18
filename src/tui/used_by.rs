@@ -20,6 +20,8 @@ pub(super) fn kconfig_lines(
     joined: bool,
 ) -> (Vec<Line<'static>>, Vec<(String, PathBuf, usize)>) {
     let (mut out, mut jumps) = (Vec::new(), Vec::new());
+    // A line of the build's .config, else where a live tree's values come from.
+    let at = |line: &usize| k.values.map_or(format!(".config:{line}"), String::from);
     for s in &k.symbols {
         if !out.is_empty() {
             out.push(Line::default());
@@ -45,7 +47,7 @@ pub(super) fn kconfig_lines(
                     prompt.fg(c.muted),
                 ]));
                 let place = place.map_or(String::from(" "), |p| format!("{p} ·"));
-                out.push(dim(c, format!("{place} .config:{line}")));
+                out.push(dim(c, format!("{place} {}", at(line))));
             }
             v => {
                 out.push(Line::from(vec![
@@ -58,9 +60,9 @@ pub(super) fn kconfig_lines(
                 out.push(dim(
                     c,
                     match v {
-                        Value::Set { line, value } => format!("  ={value} · .config:{line}"),
-                        Value::NotSet { line } => format!("  not set · .config:{line}"),
-                        Value::Absent => "  not in .config".into(),
+                        Value::Set { line, value } => format!("  ={value} · {}", at(line)),
+                        Value::NotSet { line } => format!("  not set · {}", at(line)),
+                        Value::Absent => format!("  not in {}", k.values.unwrap_or(".config")),
                     },
                 ));
             }
@@ -88,7 +90,7 @@ pub(super) fn entries(c: &Colors, k: &Kconfig) -> Vec<Line<'static>> {
         if !out.is_empty() {
             out.push(Line::default());
         }
-        out.extend(entry_lines(c, e));
+        out.extend(entry_lines(c, e, k.values));
     }
     out
 }

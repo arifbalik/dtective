@@ -47,6 +47,8 @@ pub struct Scan {
     build: PathBuf,
     source: PathBuf,
     all: (Vec<String>, Vec<u32>),
+    /// A live tree's /proc/config.gz, whose values stand in for the build's.
+    config: Option<String>,
 }
 
 /// The scan of `p`'s kernel build, when it is one's.
@@ -62,13 +64,23 @@ pub fn scan(p: &Project) -> Option<Scan> {
     all.0.sort();
     all.0.dedup();
     let (build, source) = (k.dir.clone(), k.source.clone());
-    Some(Scan { build, source, all })
+    let config = p.live.as_ref().and_then(|l| l.snap.config.clone());
+    Some(Scan {
+        build,
+        source,
+        all,
+        config,
+    })
 }
 
 impl Scan {
     /// Read the compiled sources; `background` searches the tree on another thread later.
     pub fn run(self, background: bool) -> Done {
         let index = Index::new(&self.build, &self.source).map_err(|e| format!("{e:#}"));
+        let index = index.map(|i| match &self.config {
+            Some(c) => i.with_config(c),
+            None => i,
+        });
         Done::Drivers(index.map(|index| {
             Arc::new(Drivers {
                 defs: defined(&index),
@@ -273,6 +285,10 @@ fn used(p: &Project, n: &Node) -> Option<Result<Used, Note>> {
 #[derive(Serialize)]
 pub struct Kconfig {
     pub symbols: Vec<KSymbol>,
+    /// Where the values come from when not the build's `.config`: a live tree's
+    /// /proc/config.gz.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<&'static str>,
 }
 
 /// A driver's Kconfig symbol.
@@ -343,7 +359,10 @@ pub fn kconfig(p: &Project, n: &Node) -> Option<report::Kconfig> {
         });
     }
     Some(report::Kconfig {
-        kernel: Some(Kconfig { symbols }),
+        kernel: Some(Kconfig {
+            symbols,
+            values: p.live.as_ref().map(|_| "/proc/config.gz"),
+        }),
         ..Default::default()
     })
 }
@@ -419,7 +438,8 @@ pub fn context(p: &Project, n: &Node, uses: &[Use], c: &mut report::Context) -> 
         Some(Ok(u)) => u,
     };
     c.kernel = !compatibles.is_empty();
-    let compiled = matches!(&p.drivers, Some(Ok(d)) if d.index.compiled);
+    // A live tree's kernel need not be the build's, so what the build compiled says nothing.
+    let compiled = matches!(&p.drivers, Some(Ok(d)) if d.index.compiled) && p.live.is_none();
     if !u.searched {
         c.notes.push(Note::new("searching the kernel tree…"));
     }
@@ -434,14 +454,15 @@ pub fn context(p: &Project, n: &Node, uses: &[Use], c: &mut report::Context) -> 
     let item = |d: &Driver, what: String| {
         let (mut note, mut parts) = (String::new(), Vec::new());
         match (&d.module, d.compiled) {
-            (Some(m), _) => {
+            // A live tree's module state is the Kconfig `m` of its /proc/config.gz.
+            (Some(m), _) if p.live.is_none() => {
                 let ko = m.file_name().unwrap_or_default().to_string_lossy();
                 parts.push(format!("module {ko}"));
             }
-            (None, true) => note.push_str("built"),
             // A build that compiled nothing does not tell.
+            (None, true) if compiled => note.push_str("built"),
             (None, false) if compiled => note.push_str("not built"),
-            (None, false) => {}
+            _ => {}
         }
         if let Some(id) = d.amba_id {
             let sep = if note.is_empty() && parts.is_empty() {
@@ -520,11 +541,18 @@ pub fn context(p: &Project, n: &Node, uses: &[Use], c: &mut report::Context) -> 
         c.sections.push(s);
     }
     let graph = |u: &Use| matches!(u.how, How::Requires(_) | How::RequiredBy(_));
+    // A node the live kernel made no device for, such as one its parent's driver reads, has
+    // only its driver section.
+    let no_device = c
+        .driver
+        .iter()
+        .any(|s| s.state == crate::live::Mark::NoDevice);
     c.summary = match (&u.amba, drivers.is_empty() && u.searched) {
         _ if compatibles.is_empty() => uses
             .iter()
             .all(graph)
             .then(|| "No other node refers to this one.".into()),
+        _ if no_device => None,
         (Some((None, _)), true) => Some(
             "An AMBA device: the kernel matches it by the peripheral id it reads from the \
              device at boot."
@@ -584,6 +612,61 @@ pub fn release(k: &Kernel) -> String {
 mod tests {
     use super::*;
     use crate::report::Problems;
+
+    /// A live tree with the fixture build beside it: the driver the kernel bound first, then the
+    /// build's driver without what the build compiled or its module, and the symbols' values
+    /// from the live tree's /proc/config.gz in place of the build's .config. A node with no
+    /// device has only its driver section.
+    #[test]
+    fn live_tree_with_its_build() {
+        let dtb = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/used-by/build/arch/arm/boot/dts/acme.dtb"
+        );
+        let serial = crate::live::Device {
+            node: "/serial@1000".into(),
+            name: "1000.serial".into(),
+            driver: Some("acme-uart".into()),
+        };
+        let snap = crate::live::Snapshot {
+            read_at: std::time::SystemTime::UNIX_EPOCH,
+            fdt: fs::read(dtb).unwrap(),
+            devices: vec![serial],
+            deferred: Some(Vec::new()),
+            config: Some("CONFIG_ACME_UART=m\n".into()),
+        };
+        let l = crate::live::Live {
+            source: "ssh:board".into(),
+            snap,
+            labels: Default::default(),
+            build: None,
+        };
+        let mut p = Project::with_live(l, Path::new(dtb), &Default::default()).unwrap();
+        load(&mut p);
+        let uart = p.find("/serial@1000").unwrap();
+        let k = kconfig(&p, uart).unwrap().kernel.unwrap();
+        assert_eq!(k.values, Some("/proc/config.gz"));
+        assert_eq!(k.symbols[0].name, "ACME_UART");
+        assert!(matches!(&k.symbols[0].value, Value::Set { value, .. } if value == "m"));
+        let c = report::context(&p, uart, &[]);
+        assert_eq!(c.driver[0].driver.as_deref(), Some("acme-uart"));
+        let item = &c.sections[0].groups[0].items[0];
+        assert_eq!((item.parts.len(), item.note.as_str()), (0, ""));
+        let card = report::context(&p, p.find("/card@3000").unwrap(), &[]);
+        assert_eq!(card.driver[0].state, crate::live::Mark::NoDevice);
+        assert_eq!(card.summary, None);
+        let mmc = p.find("/mmc@2000").unwrap();
+        // The build's .config has ACME_MMC=y; the live one leaves it out.
+        let k = kconfig(&p, mmc).unwrap().kernel.unwrap();
+        assert_eq!(k.symbols[0].value, Value::Absent);
+        let c = report::context(&p, mmc, &[]);
+        let items: Vec<_> = (c.sections.iter())
+            .flat_map(|s| &s.groups)
+            .flat_map(|g| &g.items)
+            .map(|i| i.note.as_str())
+            .collect();
+        assert_eq!(items, ["AMBA id 0x00341181 (arm,primecell-periphid)"]);
+    }
 
     /// The fixture build's nodes: a driver whose earlycon entry is left out, an AMBA device by
     /// its id, one whose id no table read matches, and a compatible only code names, which no

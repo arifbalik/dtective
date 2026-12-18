@@ -161,16 +161,8 @@ pub fn for_zephyr(arg: &Path) -> bool {
 fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
     let shown = || crate::slashed(path);
     let blob = || {
-        let mut b = blob::read(&fs::read(path).with_context(shown)?).with_context(shown)?;
-        let bindings = match context {
-            Context::Kernel(k) => {
-                let all: Vec<&str> = b.doc.walk().flat_map(Node::compatibles).collect();
-                Some(crate::linux_binding::scan(&k.source, &all))
-            }
-            _ => None,
-        };
-        b.refer(None, bindings.as_ref());
-        anyhow::Ok(b)
+        let b = blob::read(&fs::read(path).with_context(shown)?).with_context(shown)?;
+        anyhow::Ok(refer(b, context))
     };
     let text = |doc: Doc, text: String| Blob {
         text,
@@ -180,33 +172,48 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
     Ok(match (tree, context) {
         (Tree::Dts, _) => {
             let t = fs::read_to_string(path).with_context(shown)?;
-            (Tree::Dts, text(source::parse(&t), t), None)
+            (Tree::Dts, text(source::parse(&t), t), None, None)
         }
         (Tree::Annotated, Context::Kernel(k)) => match dtc::annotated(path, &k.dir, &k.source) {
-            Ok(t) => (Tree::Annotated, text(dtc::read(&t, &k.dir), t), None),
+            Ok(t) => (Tree::Annotated, text(dtc::read(&t, &k.dir), t), None, None),
             Err(e) => {
-                let b = blob().map_err(|b| anyhow::anyhow!("{e}; as a blob: {b:#}"))?;
-                (Tree::Blob, b, Some(e.to_string()))
+                let (b, bindings) = blob().map_err(|b| anyhow::anyhow!("{e}; as a blob: {b:#}"))?;
+                (Tree::Blob, b, Some(e.to_string()), bindings)
             }
         },
-        _ => (Tree::Blob, blob()?, None),
+        _ => {
+            let (b, bindings) = blob()?;
+            (Tree::Blob, b, None, bindings)
+        }
     })
 }
 
-/// The kinds of a kernel tree's nodes, from the folders of their schemas under the kernel
-/// source's `Documentation/devicetree/bindings`; the root, which the board's schema names, has
-/// none.
-fn kernel_kinds(doc: &Doc, source: &Path) -> HashMap<String, kind::Kind> {
-    let all: Vec<&str> = doc.walk().flat_map(|n| n.compatibles()).collect();
-    let b = crate::linux_binding::scan(source, &all);
-    let binding = |c: &str| Some(b.own(c)?.binding.clone());
-    let mut kinds = kind::kinds(doc, &|c| b.folder(c), &binding, None);
+/// Blob `b` with its phandles written as references, typed by the kernel bindings of its
+/// compatibles when `context` is a kernel build's; also those bindings, so a tree scans them once.
+fn refer(mut b: Blob, context: &Context) -> (Blob, Option<linux_binding::Bindings>) {
+    let bindings = match context {
+        Context::Kernel(k) => {
+            let all: Vec<&str> = b.doc.walk().flat_map(Node::compatibles).collect();
+            Some(linux_binding::scan(&k.source, &all))
+        }
+        _ => None,
+    };
+    b.refer(None, bindings.as_ref());
+    (b, bindings)
+}
+
+/// The kinds of a kernel tree's nodes, from the folders of their schemas in `b`, the kernel
+/// bindings; the root, which the board's schema names, has none.
+fn kernel_kinds(doc: &Doc, b: Option<&linux_binding::Bindings>) -> HashMap<String, kind::Kind> {
+    let binding = |c: &str| Some(b?.own(c)?.binding.clone());
+    let mut kinds = kind::kinds(doc, &|c| b?.folder(c), &binding, None);
     kinds.remove("/");
     kinds
 }
 
-/// A tree as [`read`] gives it: how it was read, the tree, and why a kernel tree has no origins.
-type Read = (Tree, Blob, Option<String>);
+/// A tree as [`read`] gives it: how it was read, the tree, why a kernel tree has no origins, and
+/// the kernel bindings scanned to read a blob's references.
+type Read = (Tree, Blob, Option<String>, Option<linux_binding::Bindings>);
 
 /// What dtc and the build log need, owned, so that they can run on another thread.
 pub struct Slow {
@@ -272,8 +279,8 @@ impl Project {
             Some(_) => (Tree::Blob, arg.clone(), Context::Alone),
             None => locate(&arg)?,
         };
-        let (tree, b, no_origins) = match &live {
-            Some(l) => (Tree::Blob, l.blob()?, None),
+        let (tree, b, no_origins, linux) = match &live {
+            Some(l) => (Tree::Blob, refer(l.blob()?, &context).0, None, None),
             None => read(tree, &dts, &context)?,
         };
         let build = match &context {
@@ -324,7 +331,7 @@ impl Project {
             functions: OnceCell::new(),
             cmake: OnceCell::new(),
             written: RefCell::default(),
-            linux: OnceCell::new(),
+            linux: linux.map_or_else(OnceCell::new, OnceCell::from),
             drivers: None,
             live,
         };
@@ -349,10 +356,11 @@ impl Project {
             .map(|n| (n.path.clone(), n.labels.clone()))
             .collect();
         l.build = Some(p.dts.clone());
-        let b = l.blob()?;
+        let (b, linux) = refer(l.blob()?, &p.context);
         (p.merged, p.merged_text, p.phandles, p.symbols) = (b.doc, b.text, b.phandles, b.symbols);
         (p.tree, p.no_origins, p.dts, p.live) = (Tree::Blob, None, live::FDT.into(), Some(l));
         (p.bindings, p.kinds, p.cmake) = (OnceCell::new(), OnceCell::new(), OnceCell::new());
+        p.linux = linux.map_or_else(OnceCell::new, OnceCell::from);
         p.watch = Watch::default();
         p.read_built();
         Ok(p)
@@ -441,19 +449,22 @@ impl Project {
             _ => self.tree,
         };
         let again = match &mut self.live {
-            Some(l) => (l.reread().and_then(|_| l.blob())).map(|b| (Tree::Blob, b, None)),
+            Some(l) => (l.reread().and_then(|_| l.blob())).map(|b| {
+                let (b, linux) = refer(b, &self.context);
+                (Tree::Blob, b, None, linux)
+            }),
             None => read(tree, &self.dts, &self.context),
         };
-        let changed = again.map(|(tree, b, why)| {
+        let changed = again.map(|(tree, b, why, linux)| {
             let old = std::mem::replace(&mut self.merged, b.doc);
             (self.tree, self.merged_text, self.no_origins) = (tree, b.text, why);
             (self.phandles, self.symbols) = (b.phandles, b.symbols);
+            self.linux = linux.map_or_else(OnceCell::new, OnceCell::from);
             self.merged.changed(&old)
         });
         (self.kinds, self.cmake) = (OnceCell::new(), OnceCell::new());
         self.binding_index = binding::Index::new(&self.binding_dirs);
         self.bindings = OnceCell::new();
-        self.linux = OnceCell::new();
         self.read_built();
         changed.map_err(|e| format!("{e:#}"))
     }
@@ -770,8 +781,8 @@ impl Project {
     /// Every node's kind, by path.
     pub fn kinds(&self) -> &HashMap<String, kind::Kind> {
         self.kinds.get_or_init(|| {
-            if let Context::Kernel(k) = &self.context {
-                return kernel_kinds(&self.merged, &k.source);
+            if let Context::Kernel(_) = &self.context {
+                return kernel_kinds(&self.merged, self.linux_bindings());
             }
             let folder = |c: &str| self.binding_index.folder(c);
             let app = self.build().map(|b| b.app_dir.as_path());

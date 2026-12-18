@@ -23,7 +23,7 @@ impl App {
         let mut out = Vec::new();
         for l in &k.entries {
             let d = &l.symbol;
-            out.push(symbol(c, &d.name, &d.value));
+            out.push(symbol(c, &d.name, &d.value, None));
             out.push(dim(
                 c,
                 match (&d.note, l.enabled) {
@@ -37,7 +37,7 @@ impl App {
             }
             for e in &l.symbols {
                 out.push(Line::default());
-                out.extend(entry_lines(c, e));
+                out.extend(entry_lines(c, e, None));
             }
         }
         if !k.why.is_empty() {
@@ -55,10 +55,15 @@ impl App {
     }
 }
 
-/// A Kconfig entry: its value, prompt and place, then its lines.
-pub(super) fn entry_lines(c: &Colors, e: &report::FullEntry) -> Vec<Line<'static>> {
+/// A Kconfig entry: its value, prompt and place, then its lines. `values` names where the value
+/// comes from when not the build's `.config`, such as a live tree's /proc/config.gz.
+pub(super) fn entry_lines(
+    c: &Colors,
+    e: &report::FullEntry,
+    values: Option<&str>,
+) -> Vec<Line<'static>> {
     let s = &e.symbol;
-    let mut out = vec![symbol(c, &s.name, &s.value)];
+    let mut out = vec![symbol(c, &s.name, &s.value, values)];
     out.extend(s.prompt.iter().map(|p| dim(c, format!("  \"{p}\""))));
     out.push(dim(c, format!("  {}", s.place)));
     out.extend(e.attrs.iter().map(|a| match &a.place {
@@ -305,21 +310,18 @@ pub(super) fn kconfig_files(k: &report::Kconfig) -> Vec<PathBuf> {
     out
 }
 
-/// `NAME=value  .config:line`, marked `=` when set, `-` when not.
-fn symbol(c: &Colors, name: &str, v: &kconfig::Value) -> Line<'static> {
+/// `NAME=value  .config:line`, marked `=` when set, `-` when not; `values` in place of the line.
+fn symbol(c: &Colors, name: &str, v: &kconfig::Value, values: Option<&str>) -> Line<'static> {
     use kconfig::Value::*;
+    let at = |line: &usize| values.map_or(format!(".config:{line}"), String::from);
     let (mark, what, at) = match v {
-        Set { line, value } => (
-            "=".fg(c.ok),
-            format!("{name}={value}"),
-            format!(".config:{line}"),
-        ),
-        NotSet { line } => (
+        Set { line, value } => ("=".fg(c.ok), format!("{name}={value}"), at(line)),
+        NotSet { line } => ("-".fg(c.muted), format!("{name} is not set"), at(line)),
+        Absent => (
             "-".fg(c.muted),
-            format!("{name} is not set"),
-            format!(".config:{line}"),
+            name.to_string(),
+            format!("not in {}", values.unwrap_or(".config")),
         ),
-        Absent => ("-".fg(c.muted), name.to_string(), "not in .config".into()),
     };
     Line::from(vec![mark, format!(" {what}  ").into(), at.fg(c.muted)])
 }

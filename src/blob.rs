@@ -192,16 +192,16 @@ impl Blob {
     /// Write the cells that are phandles as references to their nodes, `&label` or `&{/path}`,
     /// each specifier in its own `<>`, and put on each node its labels: those `__symbols__`
     /// gives, else those of the node at the same path in `build`, the source tree of the same
-    /// board. `bindings` are the kernel's for the tree, which type further properties. A property
-    /// whose cells do not all read as phandles and arguments stays numbers, since a wrong
-    /// reference is worse than none.
+    /// board, else those the node has, as a live tree's from its build. `bindings` are the
+    /// kernel's for the tree, which type further properties. A property whose cells do not all
+    /// read as phandles and arguments stays numbers, since a wrong reference is worse than none.
     pub fn refer(&mut self, build: Option<&Doc>, bindings: Option<&Bindings>) {
         let doc = &self.doc;
         let mut labels: HashMap<&str, Vec<&str>> = HashMap::new();
         for (label, path) in &self.symbols {
             labels.entry(path).or_default().push(label);
         }
-        for n in build.iter().flat_map(|b| b.walk()) {
+        for n in build.iter().flat_map(|b| b.walk()).chain(doc.walk()) {
             if !n.labels.is_empty() && !labels.contains_key(&*n.path) {
                 labels.insert(&n.path, n.labels.iter().map(String::as_str).collect());
             }

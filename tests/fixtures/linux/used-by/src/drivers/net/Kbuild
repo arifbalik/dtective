@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+obj-$(CONFIG_ACME_ETH_OLD) += acme-eth.o
+obj-${CONFIG_ACME_ETH} += acme-eth.o
+acme-eth-objs := eth-main.o eth-phy.o
+obj-$(CONFIG_ACME_PHY_A) += phy/acme-phy.o
+obj-$(CONFIG_ACME_PHY_B) += phy/acme-phy.o
+acme-wifi-y := wifi-core.o
+acme-wifi-$(CONFIG_ACME_WIFI_QCA) += wifi-qca.o
+obj-$(CONFIG_ACME_WIFI) += acme-wifi.o

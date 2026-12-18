@@ -1473,7 +1473,7 @@ fn args(text: &str, vars: &Vars) -> Vec<String> {
 }
 
 /// `CONFIG_X=v` and `# CONFIG_X is not set` lines of a `.config`.
-fn config(text: &str) -> HashMap<String, Value> {
+pub(crate) fn config(text: &str) -> HashMap<String, Value> {
     let mut out = HashMap::new();
     for (i, l) in text.lines().enumerate() {
         let line = i + 1;

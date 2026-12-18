@@ -119,7 +119,11 @@ pub fn node(ink: Ink, p: &Project, r: &NodeReport, prop: Option<&str>) -> String
     let mut what = vec![format!("status {}", r.status)];
     what.extend(r.compatible.first().cloned());
     if let Some(k) = &r.kind {
-        what.push(format!("{} ({})", k.word, k.family.name()));
+        // A kernel tree's kind is its binding folder's name alone.
+        what.push(match p.zephyr() {
+            true => format!("{} ({})", k.word, k.family.name()),
+            false => k.word.clone(),
+        });
         what.extend(k.fact.clone());
         let on = (r.bus.iter().zip(&k.bus)).map(|(b, (_, a))| format!("on {b} {a}"));
         what.extend(on);

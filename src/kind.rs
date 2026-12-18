@@ -40,8 +40,8 @@ impl Family {
     }
 }
 
-/// Kind words by family: binding folders and the words given by compatible. A word in none is
-/// Other.
+/// Kind words by family: binding folders and the words given by compatible, then the kernel's
+/// folder names where Zephyr's differ (`leds` for `led`). A word in none is Other.
 const FAMILIES: [(Family, &[&str]); 7] = [
     (
         Family::Memory,
@@ -60,6 +60,9 @@ const FAMILIES: [(Family, &[&str]); 7] = [
             "disk",
             "sdhc",
             "retention",
+            "mmc",
+            "eeprom",
+            "fuse",
         ],
     ),
     (
@@ -105,6 +108,7 @@ const FAMILIES: [(Family, &[&str]); 7] = [
             "shi",
             "uaol",
             "alh",
+            "pci",
         ],
     ),
     (
@@ -141,7 +145,7 @@ const FAMILIES: [(Family, &[&str]); 7] = [
     ),
     (
         Family::Gpio,
-        &["gpio", "pinctrl", "led", "led_strip", "mux"],
+        &["gpio", "pinctrl", "led", "led_strip", "mux", "leds"],
     ),
     (
         Family::System,
@@ -179,6 +183,8 @@ const FAMILIES: [(Family, &[&str]); 7] = [
             "wuc",
             "dsp",
             "mhu",
+            "mailbox",
+            "hwlock",
         ],
     ),
     (
@@ -192,6 +198,7 @@ const FAMILIES: [(Family, &[&str]); 7] = [
             "sound",
             "buzzer",
             "haptics",
+            "media",
         ],
     ),
 ];

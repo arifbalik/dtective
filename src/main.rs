@@ -260,13 +260,19 @@ fn load(a: &Args, check: bool) -> anyhow::Result<Project> {
 fn zephyr_only(a: &Args) -> anyhow::Result<()> {
     let dir = a.build.clone().unwrap_or(".".into());
     if !dtective::project::for_zephyr(&dir) {
-        bail!(
-            "{} is for Zephyr builds: {} is not one",
-            a.cmd,
-            dtective::slashed(&dir)
-        );
+        bail!("{}", not_zephyr(&a.cmd, &dir));
     }
     Ok(())
+}
+
+/// The line that says `what` is Zephyr only, and what to use on `path` instead.
+fn not_zephyr(what: &str, path: &Path) -> String {
+    let abs = dunce::canonicalize(path).unwrap_or_else(|_| path.into());
+    let on = match dtective::kernel::is_blob(path) && dtective::kernel::of(&abs).is_none() {
+        true => "a blob",
+        false => "a kernel build",
+    };
+    format!("{what} is Zephyr only; on {on} use node, find, diff or board")
 }
 
 /// A report as `--json` prints it: first the kind of `tree` it was made from, as
@@ -331,10 +337,7 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             let arg = a.words.first().map(PathBuf::from).or(a.build);
             let arg = arg.unwrap_or(".".into());
             if a.log.is_some() && !dtective::project::for_zephyr(&arg) {
-                bail!(
-                    "--log is for Zephyr builds: {} is not one",
-                    dtective::slashed(&arg)
-                );
+                bail!("{}", not_zephyr("--log", &arg));
             }
             let mut app = tui::App::open(&arg, a.log, tui::config::Config::load_default()?)?;
             if let Some((file, line)) = a.at {
@@ -374,9 +377,6 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
         }
         "problems" => {
             let p = load(&a, true)?;
-            if !p.zephyr() {
-                eprintln!("{NAME}: checks beyond dtc's own messages are for Zephyr builds");
-            }
             let r = report::problems(&p);
             print(a.json, &tagged(&p, &r), || match a.github {
                 true => tui::text::github(&p, &r),

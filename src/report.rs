@@ -331,6 +331,10 @@ pub struct Write {
 /// Each block that writes node `n`, with what it changes; a write that keeps the value is left
 /// out, and so is a later block that changes nothing.
 pub fn sources(p: &Project, n: &Node) -> Files {
+    // A blob has no blocks to show.
+    if p.tree == Tree::Blob {
+        return Files::default();
+    }
     let layers = p.built.layers(&p.merged, &n.path);
     // A problem goes on the last block of its file that starts at or above its line.
     let on = |i: usize, o: &Origin| {
@@ -397,7 +401,8 @@ pub fn sources(p: &Project, n: &Node) -> Files {
             w.in_effect |= w.name == name;
         }
     }
-    let other = layers.iter().any(|l| l.file != p.dts);
+    // dtc's annotated text of a kernel build's blob has no lines to name.
+    let other = layers.iter().any(|l| l.file != p.dts) && p.tree == Tree::Dts;
     let merged = other.then(|| Origin {
         file: p.dts.clone(),
         line: n.row + 1,
@@ -1198,15 +1203,20 @@ pub fn problems(p: &Project) -> Problems {
             edit: None,
         });
     }
-    let mut checked = vec![match p.has_bindings() {
-        true => "bindings, references".to_string(),
-        false => "references (no bindings found)".into(),
-    }];
+    // Only dtc checks a kernel's tree or a blob.
+    let mut checked = match (p.zephyr(), p.has_bindings()) {
+        (false, _) => Vec::new(),
+        (true, true) => vec!["bindings, references".to_string()],
+        (true, false) => vec!["references (no bindings found)".into()],
+    };
     checked.push(match &p.dtc {
         None => "dtc running…".into(),
         Some(Ok(_)) => "dtc".into(),
         Some(Err(e)) => format!("dtc failed: {e}"),
     });
+    if !p.zephyr() {
+        checked.push("checks beyond dtc's own messages are Zephyr only".into());
+    }
     if let Some(log) = &p.log {
         let log = p.rel(log);
         checked.push(match &p.explained {
@@ -2116,5 +2126,37 @@ mod tests {
         let root = p.merged.find_path("/").unwrap();
         let b = binding_of(&p, &[root], None);
         assert!(b.file.is_none() && b.none.is_none(), "{:?}", b.none);
+    }
+
+    /// The MP135F-DK kernel tree: kinds from the kernel's schema folders, the I2C buses with
+    /// their devices, the console `/chosen` names through an alias, no merged node at a line of
+    /// the blob, and only dtc's messages checked.
+    #[test]
+    fn the_mp135_kernel_tree() {
+        let Some(build) = crate::kernel::linux_build() else {
+            return;
+        };
+        let dtb = build.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
+        let p = Project::open(&dtb, None, &crate::config::Zephyr::default()).unwrap();
+        let goodix = p.find("goodix").unwrap();
+        let k = &p.kinds()[&goodix.path];
+        assert_eq!((k.word.as_str(), k.family), ("input", Family::Sensors));
+        let b = board(&p, &|_| true);
+        let i2c5 = b.buses.iter().find(|b| b.who == "i2c5").unwrap();
+        let on: Vec<&str> = i2c5.devices.iter().map(|d| d.who.as_str()).collect();
+        assert_eq!(on, ["stmipi", "gc2145", "goodix"]);
+        assert_eq!(
+            (b.roles[0].who.as_str(), &b.roles[0].roles[..]),
+            ("uart4", &["stdout-path".to_string()][..])
+        );
+        let s = sources(&p, goodix);
+        assert!(s.merged.is_none() && !s.layers.is_empty());
+        // dtc may still be running: its entry comes first either way.
+        let checked = problems(&p).checked;
+        assert!(checked[0].starts_with("dtc"), "{checked:?}");
+        assert_eq!(
+            checked[1..],
+            ["checks beyond dtc's own messages are Zephyr only"]
+        );
     }
 }

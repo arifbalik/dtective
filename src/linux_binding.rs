@@ -49,6 +49,8 @@ pub struct Found {
 /// The bindings of a set of compatibles in one kernel source tree.
 #[derive(Debug, Default)]
 pub struct Bindings {
+    /// The bindings directory, `Documentation/devicetree/bindings`.
+    root: PathBuf,
     yaml: HashMap<String, Vec<Found>>,
     legacy: HashMap<String, Vec<PathBuf>>,
 }
@@ -77,6 +79,30 @@ impl Bindings {
         })
     }
 
+    /// The folder under the bindings directory of the first schema that describes `compatible`
+    /// itself, else of its first legacy file when no schema names it, as `serial` for serial/st,stm32-uart.yaml: the
+    /// node's kind, as Zephyr's binding folders give it. A schema straight in the directory
+    /// gives its name, as `trivial-devices`.
+    pub fn folder(&self, compatible: &str) -> Option<String> {
+        let own = self.own(compatible).map(|f| &f.binding.path);
+        let none = self.get(compatible).is_empty();
+        let path = own.or(self.legacy(compatible).first().filter(|_| none))?;
+        let rel = path.strip_prefix(&self.root).ok()?;
+        let folder = match rel.components().count() {
+            1 if own.is_some() => rel.file_stem()?,
+            1 => return None,
+            _ => rel.iter().next()?,
+        };
+        Some(folder.to_string_lossy().into())
+    }
+
+    /// The first schema of `compatible` that is not a [`Match::Fallback`].
+    pub fn own(&self, compatible: &str) -> Option<&Found> {
+        self.get(compatible)
+            .iter()
+            .find(|f| f.how != Match::Fallback)
+    }
+
     /// The legacy `.txt` binding files that mention `compatible`; they are not parsed.
     pub fn legacy(&self, compatible: &str) -> &[PathBuf] {
         self.legacy.get(compatible).map_or(&[], Vec::as_slice)
@@ -97,7 +123,10 @@ pub fn scan(kernel: &Path, compatibles: &[&str]) -> Bindings {
         .collect();
     wanted.sort_unstable();
     wanted.dedup();
-    let mut out = Bindings::default();
+    let mut out = Bindings {
+        root: root.clone(),
+        ..Bindings::default()
+    };
     if wanted.is_empty() {
         return out;
     }
@@ -326,6 +355,17 @@ impl Loader {
         b.description = schema["description"].as_str().map(str::to_string);
         let mut stack = vec![(path.to_owned(), pointer.to_string())];
         self.absorb(&mut b, path, schema, &mut stack);
+        // A controller's schema refers to its bus's, as st,stm32-i2c.yaml to
+        // /schemas/i2c/i2c-controller.yaml: its children sit on that bus.
+        let named = |r: &String| r.split('#').next().unwrap_or_default().to_string();
+        let refs: Vec<String> = b.includes.iter().chain(&b.missing).map(named).collect();
+        let bus = ["i2c", "spi"].into_iter().find(|bus| {
+            refs.iter()
+                .any(|r| r.ends_with(&format!("{bus}-controller.yaml")))
+        });
+        if let Some(bus) = bus {
+            b.set_bus(bus);
+        }
         b
     }
 
@@ -562,6 +602,12 @@ mod tests {
         assert_eq!(props["dma-names"].choices, rx_tx);
         assert!(!props.contains_key("$nodename"));
 
+        // A node's kind is its schema's folder; a file that only falls back to a compatible
+        // gives it none.
+        assert_eq!(b.folder("st,stm32h7-uart").as_deref(), Some("serial"));
+        assert_eq!(b.folder("st,stm32-timers").as_deref(), Some("mfd"));
+        assert_eq!(b.folder("syscon"), None);
+
         let rcc = b.best("st,stm32mp13-rcc", &[]).unwrap();
         let cells = &rcc.binding.properties["#clock-cells"];
         assert_eq!(cells.constant, Some(Yaml::Int(1)));
@@ -645,6 +691,8 @@ mod tests {
         for (name, text) in files {
             fs::write(bindings.join(name), text).unwrap();
         }
+        let trivial = "title: Trivial\nproperties:\n  compatible:\n    enum:\n      - t,tiny\n";
+        fs::write(bindings.with_file_name("trivial-devices.yaml"), trivial).unwrap();
         let many: Vec<String> = (0..20_000).map(|i| format!("t,many-{i}")).collect();
         let mut wanted = vec![
             "t,one",
@@ -653,6 +701,7 @@ mod tests {
             "t,board-c02",
             "t,txta",
             "t,txtb",
+            "t,tiny",
         ];
         wanted.extend(["", "t,on"]);
         wanted.extend(many.iter().map(String::as_str));
@@ -683,6 +732,11 @@ mod tests {
         assert_eq!(b.legacy("t,txtb").len(), 1);
         assert!(b.legacy("").is_empty() && b.get("").is_empty());
         assert!(b.get("t,on").is_empty() && b.legacy("t,on").is_empty());
+
+        // The kind folder: a schema's, a legacy file's, a top-level schema's name.
+        let folders = ["t,one", "t,txta", "t,tiny", "t,on"].map(|c| b.folder(c));
+        let [t, tiny] = ["t", "trivial-devices"].map(|f| Some(f.to_string()));
+        assert_eq!(folders, [t.clone(), t, tiny, None]);
     }
 
     /// Every compatible of the STM32MP135F-DK tree that a kernel schema describes is found, with
@@ -727,6 +781,10 @@ mod tests {
         );
         let uart = b.best("st,stm32h7-uart", &[]).unwrap();
         assert!(uart.binding.path.ends_with("serial/st,stm32-uart.yaml"));
+        // Controllers provide the bus whose controller schema theirs refers to.
+        let bus = |c: &str| b.own(c).unwrap().binding.buses().join(" ");
+        let buses = ["st,stm32mp13-i2c", "st,stm32h7-spi", "st,stm32h7-uart"].map(bus);
+        assert_eq!(buses, ["i2c", "spi", ""]);
         assert!(
             uart.binding
                 .includes

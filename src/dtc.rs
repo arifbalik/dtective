@@ -15,8 +15,8 @@ pub enum NoOrigins {
     Build(PathBuf),
     /// The preprocessed source dtc reads, `.<board>.dtb.dts.tmp` next to the dtb, is not there.
     Preprocessed(PathBuf),
-    /// Neither the build's `scripts/dtc/dtc` (the path given) nor `dtc` on PATH.
-    Dtc(PathBuf),
+    /// Neither the build's `scripts/dtc/dtc` nor `dtc` on PATH.
+    Dtc,
     /// dtc ran and failed, as one too old for `-T` does: the program and its first error line.
     Failed(PathBuf, String),
     /// fdtoverlay built the dtb from the base dtb given and overlays, so it has no source.
@@ -26,16 +26,12 @@ pub enum NoOrigins {
 impl fmt::Display for NoOrigins {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Build(p) => write!(f, "no source lines: no build directory {}", p.display()),
-            Self::Preprocessed(p) => write!(f, "no source lines: {} is missing", p.display()),
-            Self::Dtc(p) => write!(f, "no source lines: no dtc at {} or on PATH", p.display()),
-            Self::Failed(p, e) => write!(f, "no source lines: {} failed: {e}", p.display()),
+            Self::Build(p) => write!(f, "no build directory {}", p.display()),
+            Self::Preprocessed(p) => write!(f, "{} is missing", p.display()),
+            Self::Dtc => write!(f, "no dtc in the O-dir or on PATH"),
+            Self::Failed(p, e) => write!(f, "{} failed: {e}", p.display()),
             Self::Overlays(p) => {
-                write!(
-                    f,
-                    "no source lines: fdtoverlay built it from {} and overlays",
-                    p.display()
-                )
+                write!(f, "fdtoverlay built it from {} and overlays", p.display())
             }
         }
     }
@@ -80,7 +76,7 @@ pub fn annotated(dtb: &Path, build: &Path, source: &Path) -> Result<String, NoOr
             .arg(source.join("scripts/dtc/include-prefixes"));
     }
     let out = run.arg(&tmp).output().map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => NoOrigins::Dtc(build.join("scripts/dtc/dtc")),
+        std::io::ErrorKind::NotFound => NoOrigins::Dtc,
         _ => NoOrigins::Failed(dtc.clone(), e.to_string()),
     })?;
     if !out.status.success() {
@@ -257,7 +253,7 @@ mod tests {
         let source = dunce::canonicalize(build.join("source")).unwrap_or(build.clone());
         let dtb = build.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
         let text = match annotated(&dtb, &build, &source) {
-            Err(NoOrigins::Dtc(_)) => return eprintln!("no dtc"),
+            Err(NoOrigins::Dtc) => return eprintln!("no dtc"),
             r => r.unwrap(),
         };
         let doc = read(&text, &build);
@@ -282,7 +278,7 @@ mod tests {
         let doc = text.as_ref().ok().map(|t| read(t, &dir));
         fs::remove_dir_all(&dir).unwrap();
         let doc = match (text, doc) {
-            (Err(NoOrigins::Dtc(_)), _) => return eprintln!("no dtc"),
+            (Err(NoOrigins::Dtc), _) => return eprintln!("no dtc"),
             (r, doc) => doc.unwrap_or_else(|| panic!("{}", r.unwrap_err())),
         };
         let at = |file: &str, line| {

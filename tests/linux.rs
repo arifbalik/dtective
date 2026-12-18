@@ -43,15 +43,16 @@ fn not_zephyr() {
         assert!(o.stdout.is_empty() && err.lines().count() == lines, "{err}");
         assert!(err.contains(want), "{args:?}: {err}");
     };
-    fails(&["pins", "--build", &dtb], "pins is for Zephyr builds", 1);
+    let on = |cmd: &str, what: &str| format!("{cmd} is Zephyr only; on {what} use node, find");
+    fails(&["pins", "--build", &dtb], &on("pins", "a blob"), 1);
     for build in [out.clone(), format!("{out}/arch")] {
         fails(
             &["explain", "--build", &build, "-"],
-            "explain is for Zephyr builds",
+            &on("explain", "a kernel build"),
             1,
         );
     }
-    fails(&["--log", &dts, &dtb], "--log is for Zephyr builds", 1);
+    fails(&["--log", &dts, &dtb], &on("--log", "a blob"), 1);
     let shown = out.replace('\\', "/");
     fails(
         &["board", "--build", &out],
@@ -87,6 +88,14 @@ fn not_zephyr() {
     );
     std::fs::copy(fixture, st.join("b.dtb")).unwrap();
     let b = st.join("b.dtb").to_str().unwrap().to_string();
+    // A path given from where the program runs lies in the kernel build too.
+    let mut c = Command::new(env!("CARGO_BIN_EXE_dtective"));
+    let o = c
+        .args(["pins", "--build", "b.dtb"])
+        .current_dir(&st)
+        .output();
+    let err = String::from_utf8(o.unwrap().stderr).unwrap();
+    assert!(err.contains(&on("pins", "a kernel build")), "{err}");
     let o = run(&["board", "--build", &b]);
     let err = String::from_utf8(o.stderr).unwrap();
     assert_eq!(err.lines().count(), 1, "{err}");

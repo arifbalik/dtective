@@ -171,6 +171,18 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
     })
 }
 
+/// The kinds of a kernel tree's nodes, from the folders of their schemas under the kernel
+/// source's `Documentation/devicetree/bindings`; the root, which the board's schema names, has
+/// none.
+fn kernel_kinds(doc: &Doc, source: &Path) -> HashMap<String, kind::Kind> {
+    let all: Vec<&str> = doc.walk().flat_map(|n| n.compatibles()).collect();
+    let b = crate::linux_binding::scan(source, &all);
+    let binding = |c: &str| Some(b.own(c)?.binding.clone());
+    let mut kinds = kind::kinds(doc, &|c| b.folder(c), &binding, None);
+    kinds.remove("/");
+    kinds
+}
+
 /// A tree as [`read`] gives it: how it was read, the tree, and why a kernel tree has no origins.
 type Read = (Tree, Blob, Option<String>);
 
@@ -647,6 +659,9 @@ impl Project {
     /// Every node's kind, by path.
     pub fn kinds(&self) -> &HashMap<String, kind::Kind> {
         self.kinds.get_or_init(|| {
+            if let Context::Kernel(k) = &self.context {
+                return kernel_kinds(&self.merged, &k.source);
+            }
             let folder = |c: &str| self.binding_index.folder(c);
             let app = self.build().map(|b| b.app_dir.as_path());
             kind::kinds(&self.merged, &folder, &|c| self.binding_of(c), app)
@@ -672,9 +687,16 @@ impl Project {
         let Some(chosen) = self.merged.find_path("/chosen") else {
             return Vec::new();
         };
+        // A path may name an alias and end in options, as `stdout-path = "serial0:115200n8"`.
+        let alias = |a: &str| {
+            let to = self.merged.find_path("/aliases")?.prop(a)?;
+            let to = to.refs().first().copied().or(to.strs().next())?;
+            binding::target(&self.merged, to)
+        };
         let role = |p: &Property| {
             let to = p.refs().first().copied().or(p.strs().next())?;
-            let n = binding::target(&self.merged, to)?;
+            let to = to.split(':').next()?;
+            let n = binding::target(&self.merged, to).or_else(|| alias(to))?;
             let name = p.name.trim_start_matches("zephyr,");
             Some((name.to_string(), n.path.clone()))
         };
@@ -1313,5 +1335,16 @@ mod tests {
         p.check();
         let crc = p.checks.iter().find(|q| q.message.contains("zephyr,crc"));
         assert_eq!(crc.map(|q| q.severity), Some(Severity::Note));
+    }
+
+    /// `/chosen` gives a role through an alias, with the options after its colon left out.
+    #[test]
+    fn roles_through_aliases() {
+        let dts = "/dts-v1/;\n/ {\n\taliases { serial0 = \"/soc/serial@1\"; };\n\t\
+                   chosen { stdout-path = \"serial0:115200n8\"; };\n\tsoc { serial@1 { }; };\n};\n";
+        let (dir, p) = alone("roles", dts, &[]);
+        fs::remove_dir_all(&dir).unwrap();
+        let role = ("stdout-path".to_string(), "/soc/serial@1".to_string());
+        assert_eq!(p.roles(), [role]);
     }
 }

@@ -484,6 +484,47 @@ fn explain_into_a_closed_pipe() {
     assert!(o.status.success(), "{}", text(o.stderr));
 }
 
+/// `explain` without a log ends at once on an empty stdin or a socket nobody writes to, as an
+/// agent's shell leaves open, and says what it waits for; a file or a socket that sends a log is read.
+#[cfg(unix)]
+#[test]
+fn explain_without_a_log() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let config = std::env::temp_dir().join(format!("{NAME}-cli-test-no-config"));
+    let explain = |stdin: Stdio| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_dtective"));
+        c.args(["explain", "--build", "/no/such/dir", "--json"]);
+        c.env("DTECTIVE_CONFIG_DIR", &config).stdin(stdin);
+        c.output().unwrap()
+    };
+    let (socket, _open) = std::os::unix::net::UnixStream::pair().unwrap();
+    let empty = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("empty.log");
+    std::fs::write(&empty, "").unwrap();
+    let file = std::fs::File::open(&empty).unwrap();
+    for stdin in [
+        Stdio::null(),
+        Stdio::from(std::os::fd::OwnedFd::from(socket)),
+        file.into(),
+    ] {
+        let o = explain(stdin);
+        assert_eq!(o.status.code(), Some(2));
+        let err = text(o.stderr);
+        assert!(err.contains("explain waits for a build log"), "{err}");
+    }
+    let log = format!("{FIXTURES}/logs/f-bad-type.log");
+    let o = explain(std::fs::File::open(&log).unwrap().into());
+    assert!(o.status.success(), "{}", text(o.stderr));
+    assert!(text(o.stdout).contains("serial@40010000"));
+    // A socket that carries a log, as Node hands a child its stdin.
+    let (socket, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    writer.write_all(&std::fs::read(&log).unwrap()).unwrap();
+    writer.shutdown(std::net::Shutdown::Write).unwrap();
+    let o = explain(Stdio::from(std::os::fd::OwnedFd::from(socket)));
+    assert!(o.status.success(), "{}", text(o.stderr));
+    assert!(text(o.stdout).contains("serial@40010000"));
+}
+
 /// `explain --json` gives the decoded errors of the log.
 #[test]
 fn explain_as_json() {

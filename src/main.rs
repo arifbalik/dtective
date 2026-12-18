@@ -549,9 +549,34 @@ fn wrap(raw: Vec<OsString>) -> i32 {
     code
 }
 
+/// The start of the log stdin holds without `-`: nothing read yet from a pipe or a file with data,
+/// the first bytes of a socket that sends some within a second (Node hands a child a socket). A
+/// terminal, `/dev/null` or a socket that an agent's shell leaves open hold none.
+fn piped() -> Option<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::FileTypeExt;
+        let fd = std::io::stdin().as_fd().try_clone_to_owned().ok()?;
+        let meta = std::fs::File::from(fd.try_clone().ok()?).metadata().ok()?;
+        if meta.file_type().is_socket() {
+            let mut s = std::os::unix::net::UnixStream::from(fd);
+            let mut first = vec![0; 1 << 16];
+            let n = s.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+            let n = n.and_then(|()| s.read(&mut first));
+            let _ = s.set_read_timeout(None);
+            first.truncate(n.ok()?);
+            return (!first.is_empty()).then_some(first);
+        }
+        (meta.file_type().is_fifo() || (meta.is_file() && meta.len() > 0)).then(Vec::new)
+    }
+    #[cfg(not(unix))]
+    (!std::io::stdin().is_terminal()).then(Vec::new)
+}
+
 /// `explain [--build DIR] [FILE | -]`: decode the devicetree errors in a build log, checked against
 /// the build in DIR (default: the current directory). Reads stdin for `-`, or when no file is given
-/// and stdin is not a terminal. Finding errors is not a failure.
+/// and stdin is a pipe, a file or a socket that sends. Finding errors is not a failure.
 fn explain(a: Args) -> anyhow::Result<()> {
     let dir = a.build.unwrap_or(".".into());
     let (name, bytes) = match a.words.into_iter().next() {
@@ -560,9 +585,13 @@ fn explain(a: Args) -> anyhow::Result<()> {
             let bytes = std::fs::read(&f).with_context(|| dtective::slashed(&f))?;
             (dtective::slashed(&f), bytes)
         }
-        None if std::io::stdin().is_terminal() => bail!("explain needs a build log or a pipe"),
-        _ => {
-            let mut bytes = Vec::new();
+        word => {
+            let mut bytes = match word {
+                Some(_) => Vec::new(),
+                None => piped().context(
+                    "explain waits for a build log: name its file, pipe the build into it, or give -",
+                )?,
+            };
             std::io::stdin()
                 .read_to_end(&mut bytes)
                 .context("reading stdin")?;

@@ -48,7 +48,8 @@ pub struct Project {
     /// The tree's document.
     pub merged: Doc,
     /// A blob's phandles with the path of each one's node, and its `__symbols__` labels with
-    /// the path each names; empty for a tree read from source.
+    /// the path each names; empty for a tree read from source, but for the phandles of an old
+    /// dtc's annotated text, which prints them as numbers.
     pub phandles: HashMap<u32, String>,
     pub symbols: IndexMap<String, String>,
     /// The tree as the build put it together, every file's blocks in build order.
@@ -175,7 +176,22 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
             (Tree::Dts, text(source::parse(&t), t), None, None)
         }
         (Tree::Annotated, Context::Kernel(k)) => match dtc::annotated(path, &k.dir, &k.source) {
-            Ok(t) => (Tree::Annotated, text(dtc::read(&t, &k.dir), t), None, None),
+            Ok(t) => {
+                let mut b = text(dtc::read(&t, &k.dir), t);
+                if (b.doc.walk()).any(|n| n.props.iter().any(|p| !p.refs().is_empty())) {
+                    return Ok((Tree::Annotated, b, None, None));
+                }
+                // An old dtc, such as Linux 5.10's, prints phandles as numbers: they are written
+                // as references, as a blob's are, and the phandles kept.
+                let phandle =
+                    |n: &Node| binding::num(n, "phandle").or(binding::num(n, "linux,phandle"));
+                b.phandles = (b.doc.walk())
+                    .filter_map(|n| Some((u32::try_from(phandle(n)?).ok()?, n.path.clone())))
+                    .collect();
+                let (mut b, bindings) = refer(b, context);
+                b.doc = dtc::read(&b.text, &k.dir);
+                (Tree::Annotated, b, None, bindings)
+            }
             Err(e) => {
                 let (b, bindings) = blob().map_err(|b| anyhow::anyhow!("{e}; as a blob: {b:#}"))?;
                 (Tree::Blob, b, Some(e.to_string()), bindings)
@@ -536,9 +552,7 @@ impl Project {
         // A blob's text has its phandles as numbers, and so has the annotated text of an old dtc,
         // such as Linux 5.10's: dtc's checks take them for cells that should be references, so
         // such a tree is checked as its blob.
-        let numbers = self.tree == Tree::Blob
-            || (self.tree == Tree::Annotated)
-                && !(self.merged.walk()).any(|n| n.props.iter().any(|p| !p.refs().is_empty()));
+        let numbers = self.tree == Tree::Blob || !self.phandles.is_empty();
         Slow {
             text: self.merged_text.clone(),
             dtc,
@@ -1114,8 +1128,8 @@ mod tests {
     /// file from the build's `.<name>.dts.tmp`. A reload reads dtc's annotated text of it, here
     /// from a stand-in for the build's dtc that prints that file; without the file it falls back
     /// to the blob with why, keeping the blob's phandles, and it reads the annotated text again
-    /// on the next reload. dtc checks it with the flags of its `.cmd` file, and checks the blob
-    /// when the annotated text has phandles as numbers, as an old dtc prints them.
+    /// on the next reload. dtc checks it with the flags of its `.cmd` file; annotated text with
+    /// phandles as numbers, as an old dtc prints it, gets references and dtc checks the blob.
     #[cfg(unix)]
     #[test]
     fn kernel_tree() {
@@ -1161,11 +1175,16 @@ mod tests {
         fs::remove_file(&tmp).unwrap();
         p.reload().unwrap();
         let blob = (p.tree, p.no_origins.clone(), p.phandles.get(&7).cloned());
-        let numbers =
-            "/dts-v1/;\n/ {\n\tfrom-tmp { phandle = <0x01>; };\n\ty { p = <0x01>; };\n};\n";
+        let numbers = "/dts-v1/;\n/ {\n\tfrom-tmp {\n\t\tphandle = <0x01>;\n\t};\n\ty {\n\
+                       \t\tinterrupt-parent = <0x01>; /* b.dts:5:3-5:12 */\n\t};\n};\n";
         fs::write(&tmp, numbers).unwrap();
         p.reload().unwrap();
-        let again = (p.tree, p.phandles.len());
+        let y = p
+            .merged
+            .find_path("/y")
+            .and_then(|n| n.prop("interrupt-parent"));
+        let y = y.map(|y| (y.refs().join(" "), y.origin.as_ref().map(|o| o.line)));
+        let again = (p.tree, p.phandles.len(), y);
         let old = p.check().blob;
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!((p.tree_kind(), p.zephyr(), built), ("linux", false, true));
@@ -1180,7 +1199,8 @@ mod tests {
         assert_eq!((tree, phandle.as_deref()), (Tree::Blob, Some("/n")));
         let why = why.unwrap();
         assert!(why.ends_with(".b.dtb.dts.tmp is missing"), "{why}");
-        assert_eq!(again, (Tree::Annotated, 0));
+        let y = Some(("/from-tmp".to_string(), Some(5)));
+        assert_eq!(again, (Tree::Annotated, 1, y));
         assert_eq!(old, Some(dtb));
     }
 

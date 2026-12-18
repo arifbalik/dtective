@@ -195,6 +195,7 @@ impl Blob {
     /// board, else those the node has, as a live tree's from its build. `bindings` are the
     /// kernel's for the tree, which type further properties. A property whose cells do not all
     /// read as phandles and arguments stays numbers, since a wrong reference is worse than none.
+    /// A comment after a row it writes, as in dtc's annotated text, stays.
     pub fn refer(&mut self, build: Option<&Doc>, bindings: Option<&Bindings>) {
         let doc = &self.doc;
         let mut labels: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -261,6 +262,10 @@ impl Blob {
             let body = line.trim_start_matches('\t');
             text.push_str(&line[..line.len() - body.len()]);
             text.push_str(rows.get(&row).map_or(body, String::as_str));
+            // What follows the row's `{` or `;`, such as dtc's origin comment, stays.
+            if rows.contains_key(&row) {
+                text.push_str(body.find(['{', ';']).map_or("", |i| &body[i + 1..]));
+            }
             text.push('\n');
         }
         let doc = source::parse(&text);
@@ -273,10 +278,15 @@ impl Blob {
     /// The cells of `p` of `node` split as `shape` reads them, each phandle as the path of its
     /// node; `None` when they do not all read so, or when no cell is a phandle.
     fn split(&self, node: &Node, p: &Property, shape: &Shape) -> Option<Vec<Vec<Item>>> {
-        let [Piece::Cells { bits: 32, cells }] = &p.value[..] else {
-            return None;
-        };
-        let cells: Vec<u32> = (cells.iter())
+        // A blob's cells come in one `<>`, an old dtc's annotated text keeps the source's.
+        let cells: Vec<u32> = (p.value.iter())
+            .map(|v| match v {
+                Piece::Cells { bits: 32, cells } => Some(cells),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .flatten()
             .map(|c| match c {
                 Cell::Num(n) => u32::try_from(*n).ok(),
                 _ => None,

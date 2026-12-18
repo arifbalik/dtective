@@ -284,9 +284,9 @@ pub fn parse(src: &str) -> Doc {
     parser
         .set_language(&tree_sitter_devicetree::LANGUAGE.into())
         .expect("the bundled grammar matches the tree-sitter version");
-    // The grammar has no character literals nor `&{label/path}` references; parse with each one
-    // as an identifier or `&label` of the same length, so every byte offset still points into
-    // `src`, which all text is taken from.
+    // The grammar has no character literals, `&{label/path}` references, `0X` nor C number
+    // suffixes; parse with each one as an identifier, `&label`, `0x` or spaces of the same
+    // length, so every byte offset still points into `src`, which all text is taken from.
     let tree = parser
         .parse(mask(src).as_bytes(), None)
         .expect("no timeout or cancellation is set");
@@ -308,9 +308,12 @@ pub fn parse(src: &str) -> Doc {
 }
 
 /// `src` with every character literal outside strings and comments, e.g. `'D'` or `'\n'`, made
-/// underscores, and in each `&{label/path}` reference what follows the `&` too.
+/// underscores, and in each `&{label/path}` reference what follows the `&` too; in a number such
+/// as `0X10UL`, the `X` made lower case and a suffix dtc takes (`U`, `L`, `UL`, `LL` or `ULL`)
+/// made spaces.
 fn mask(src: &str) -> Cow<'_, str> {
-    if !src.contains('\'') && !src.contains("&{") {
+    let number = |w: &[u8]| w[0].is_ascii_digit() && b"ULX".contains(&w[1]);
+    if !src.contains('\'') && !src.contains("&{") && !src.as_bytes().windows(2).any(number) {
         return Cow::Borrowed(src);
     }
     let mut b = src.as_bytes().to_vec();
@@ -351,12 +354,38 @@ fn mask(src: &str) -> Cow<'_, str> {
                 });
             }
             end
+        } else if rest[0].is_ascii_digit() && !b[..i].last().is_some_and(|&c| name(c)) {
+            let len = rest.iter().take_while(|&&c| name(c)).count();
+            let digits = (rest[..len].iter())
+                .rposition(|c| !b"UL".contains(c))
+                .map_or(0, |d| d + 1);
+            let hex = rest.starts_with(b"0X") || rest.starts_with(b"0x");
+            let body = rest
+                .get(if hex { 2 } else { 0 }..digits)
+                .unwrap_or_default();
+            let digit = |c: &u8| c.is_ascii_digit() || hex && c.is_ascii_hexdigit();
+            let suffix = matches!(
+                &rest[digits..len],
+                b"" | b"U" | b"L" | b"UL" | b"LL" | b"ULL"
+            );
+            if suffix && !body.is_empty() && body.iter().all(digit) {
+                b[i + digits..i + len].fill(b' ');
+                if hex {
+                    b[i + 1] = b'x';
+                }
+            }
+            len
         } else {
             1
         };
         i += skip.max(1);
     }
     Cow::Owned(String::from_utf8(b).expect("only whole UTF-8 sequences became ASCII"))
+}
+
+/// A byte that may stand in a name, a label or a number.
+fn name(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b",._+?#@-".contains(&c)
 }
 
 /// `s` with whitespace runs as one space.
@@ -625,13 +654,13 @@ fn property(ts: TsNode, src: &str) -> Property {
         (Some(s), Some(e)) => src.get(s.start_byte()..e.end_byte()).unwrap_or(""),
         _ => "",
     };
-    let value = parts
-        .iter()
-        .filter_map(|p| {
+    // `/bits/` sizes the first array only, as dtc reads it.
+    let value = (parts.iter().enumerate())
+        .filter_map(|(i, p)| {
             let t = text(*p, src);
             Some(match p.kind() {
                 "integer_cells" => Piece::Cells {
-                    bits,
+                    bits: if i == 0 { bits } else { 32 },
                     cells: cells(*p, src),
                 },
                 "string_literal" => {
@@ -1153,6 +1182,38 @@ mod tests {
         );
         assert_eq!(p.refs(), ["x"]);
         assert_eq!(n.prop("q").unwrap().refs(), ["/a/b"]);
+    }
+
+    /// Numbers with C suffixes or an upper-case `0X` are one cell each, as the kernel's headers
+    /// write them, and `/bits/` sizes only the array it stands before, as dtc reads it.
+    #[test]
+    fn numbers_as_dtc_reads_them() {
+        let src = "/ { n { p = <0x8000U 1 102U 0X06000020 0x10UL (1U << 2)>;\n\
+                   q = /bits/ 8 <0x0 0x44>, <0x1 0x6b>; }; };";
+        let doc = parse(src);
+        assert!(doc.errors.is_empty(), "{:?}", doc.errors);
+        let n = doc.find_path("/n").unwrap();
+        let cells = [0x8000, 1, 102, 0x0600_0020, 0x10].map(Cell::Num);
+        let mut cells = cells.to_vec();
+        cells.push(Cell::Expr("(1U << 2)".into()));
+        assert_eq!(
+            n.prop("p").unwrap().value,
+            [Piece::Cells { bits: 32, cells }]
+        );
+        let q = [(8, 0, 0x44), (32, 1, 0x6b)]
+            .map(|(bits, a, b)| Piece::Cells {
+                bits,
+                cells: vec![Cell::Num(a), Cell::Num(b)],
+            })
+            .to_vec();
+        assert_eq!(n.prop("q").unwrap().value, q);
+        // dtc takes no lower-case suffix.
+        let doc = parse("/ { n { p = <1u>; }; };");
+        let one = [Piece::Cells {
+            bits: 32,
+            cells: vec![Cell::Num(1)],
+        }];
+        assert_ne!(doc.find_path("/n").unwrap().prop("p").unwrap().value, one);
     }
 
     /// Character literals in macro arguments, as Zephyr's pinctrl headers use them, parse; a

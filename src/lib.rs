@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod binding;
+pub mod blob;
 pub mod build;
 pub mod check;
 pub mod config;

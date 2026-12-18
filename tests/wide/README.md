@@ -73,3 +73,29 @@ The weekly `zephyr-tracking` workflow runs the hello and shell sets on Zephyr ma
 `tracking-boards.txt` and compares the summary with `tracking-summary.txt`. The expected file comes from Zephyr
 41dcb539e91 on a machine without esptool, like the full one. Zephyr's CI image has esptool, so the Espressif
 builds there go further than the expected file says until it is updated from the summary of a workflow run.
+
+## Linux
+
+`linux.sh` runs `node --all` and `problems` with `--json` on every dtb under `arch/*/boot/dts` of the kernel build
+directories it is given, and writes `summary.txt` with one section per build directory:
+
+- the kernel release and the version of the build's own dtc
+- the command runs that exited 0 (or 1 for `problems`, which means it found problems) and those that failed, and
+  the number of runs that panicked
+- facts by category: how each dtb was read, with its origins or from the blob and why, the panics and non-zero exits
+  by message, dtc's syntax errors and its other problems by group, and the dtbs whose tree differs from the blob in
+  its number of nodes or properties
+- the ten slowest dtbs and the time of all the runs
+
+The command line does not show the parse errors of dtc's annotated text, so the last count stands in for them: a
+parse error leaves nodes or properties out. The blob side is the dtb as the build's dtc prints it, and dtective's
+side is the properties in effect in each node's file rows. dtc adds `phandle` and the contents of `__symbols__` and
+the fixup nodes itself, so both sides leave them out.
+
+`linux.sh BUILD_DIR...` scans and writes the summary, `linux.sh scan BUILD_DIR...` only scans, and
+`linux.sh summary` writes the summary of the last scan again. It needs `jq`, a release build and kernel build
+directories made with `make dtbs`. `DTECTIVE_WIDE_OUT` (default `wide-linux` in the current directory),
+`DTECTIVE_WIDE_JOBS` and `DTECTIVE_BIN` work as above.
+
+`linux-summary.txt` is the summary of the last reviewed run, over Linux 7.3.9 built with `multi_v7_defconfig` and
+`defconfig` for arm64, and Linux 5.10.276 with `multi_v7_defconfig`, all with `LLVM=1`. Times vary between runs.

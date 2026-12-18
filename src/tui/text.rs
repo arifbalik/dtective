@@ -72,7 +72,7 @@ impl Ink {
 /// and the words to fill in muted, when on.
 pub fn help(ink: Ink, text: &str) -> String {
     let c = &ink.c;
-    let token = regex::Regex::new(r"\s+|[\[\]|●]|[^\s\[\]|●]+").unwrap();
+    let token = regex::Regex::new(r"\s+|[\[\]|●]|ssh:|[^\s\[\]|●]+").unwrap();
     let mut commands = false;
     let lines = text.lines().map(|l| {
         if !l.starts_with(' ') && l.ends_with(':') {

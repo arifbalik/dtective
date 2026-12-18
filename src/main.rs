@@ -19,6 +19,7 @@ use tui::text::Ink;
 fn help() -> String {
     format!(
         "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
+       {NAME} [--build DTB] ssh:HOST|/sys/firmware/fdt
        {NAME} node LABEL|PATH|--all [--prop NAME] [--build DIR] [--json | --format html|svg]
        {NAME} problems [--build DIR] [--json | --format github|html|svg]
        {NAME} pins [--build DIR] [--json | --format html|svg]
@@ -31,7 +32,8 @@ fn help() -> String {
 
 commands:
   (none)         open the explorer on a Zephyr build, an application with a build/ directory, a
-                 .dtb in a Linux kernel build, a .dtb alone or a devicetree file
+                 .dtb in a Linux kernel build, a .dtb alone or a devicetree file, or on the live
+                 tree of a running Linux system: /sys/firmware/fdt here, ssh:HOST over ssh
   node           a node's files, binding, Kconfig symbols, uses, problems and macros
   problems       every problem the checks find, only dtc's and pin conflicts on a .dtb; exits with
                  1 when one is an error
@@ -40,14 +42,16 @@ commands:
   find           the nodes whose name, label or compatible holds TEXT, that claim pin TEXT,
                  whose registers hold address TEXT (0x...), that sit on bus TEXT or take
                  interrupt TEXT (irq N); exits with 1 when it finds none
-  diff           the nodes, status, property values and problems that differ between two builds;
-                 exits with 1 when they differ
+  diff           the nodes, status, property values and problems that differ between two builds,
+                 or between a .dtb and a live tree; exits with 1 when they differ
   explain        the devicetree errors in a Zephyr build log, from stdin with - or when piped
   lsp            the language server for editors, on stdin and stdout, for Zephyr builds
   help           this text
 
 options:
-  --build DIR    the build, application directory, .dtb or devicetree file to read (default: .)
+  --build DIR    the build, application directory, .dtb, devicetree file or live tree to read
+                 (default: .); beside a live tree, the .dtb of its kernel build, for its bindings
+                 and drivers
   --log FILE     a build log for the Problems panel (default: the build's build.log)
   --at FILE:LINE open on the node, and the property, that this line of a source file writes
   --prop NAME    with node: also what the binding says of this property, and its macros

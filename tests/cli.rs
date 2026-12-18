@@ -81,8 +81,21 @@ fn help_and_usage_errors() {
     );
     assert!(help.starts_with(&first) && !help.contains('\x1b'), "{help}");
     for word in [
-        "node", "problems", "pins", "board", "diff", "explain", "--json", "--prop", "--log",
-        "--at", "--format", "--color",
+        "node",
+        "problems",
+        "pins",
+        "board",
+        "diff",
+        "explain",
+        "--json",
+        "--prop",
+        "--log",
+        "--at",
+        "--format",
+        "--color",
+        "ssh:HOST",
+        "/sys/firmware/fdt",
+        "[--build DTB]",
     ] {
         assert!(help.contains(word), "{word} missing in\n{help}");
     }

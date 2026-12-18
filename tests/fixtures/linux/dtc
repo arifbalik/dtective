@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for a kernel build's scripts/dtc/dtc in tests: prints the file named last, so the
+# preprocessed source a test writes is the annotated text, and checks find nothing.
+for last; do :; done
+exec cat "$last"

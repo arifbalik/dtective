@@ -1,5 +1,6 @@
 //! The command line on what is not a Zephyr build: a `.dtb`, a kernel build directory, and the
-//! `tree` every `--json` report starts with.
+//! `tree` every `--json` report starts with, with `no_origins` for a kernel tree read from its
+//! blob.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -75,5 +76,57 @@ fn not_zephyr() {
     let o = run(&["diff", "--json", &dts, &dts]);
     let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(json["tree"], serde_json::json!(["dts", "dts"]));
+
+    // A kernel tree without its preprocessed source is read from the blob: the text reports say
+    // why in one line, the --json reports in no_origins.
+    let st = PathBuf::from(&out).join("arch/arm/boot/dts/st");
+    std::fs::create_dir_all(&st).unwrap();
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/linux/blob/values.dtb"
+    );
+    std::fs::copy(fixture, st.join("b.dtb")).unwrap();
+    let b = st.join("b.dtb").to_str().unwrap().to_string();
+    let o = run(&["board", "--build", &b]);
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains(".b.dtb.dts.tmp is missing; the tree is read from the blob"));
+    let o = run(&["board", "--json", "--build", &b]);
+    let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert!(o.stderr.is_empty() && json["tree"] == "linux", "{json}");
+    let why = json["no_origins"].as_str().unwrap();
+    assert!(why.ends_with(".b.dtb.dts.tmp is missing"), "{why}");
+    let o = run(&["diff", "--json", &b, &b]);
+    let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert!(
+        o.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        json["no_origins"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("is missing")
+    );
+
+    // dtc's problems on a blob name no line in it, nor Zephyr.
+    if Command::new("dtc").arg("--version").output().is_ok() {
+        let c = PathBuf::from(&dtb).with_file_name("c.dtb");
+        std::fs::copy(fixture.replace("values", "conflict"), &c).unwrap();
+        let o = run(&["problems", "--json", "--build", c.to_str().unwrap()]);
+        let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        let row = &json["rows"][0];
+        assert_eq!(
+            (&row["line"], &row["place"]),
+            (&0.into(), &c.to_str().unwrap().replace('\\', "/").into())
+        );
+        assert!(
+            row["fix"]
+                .as_str()
+                .unwrap()
+                .ends_with("in the source of the tree")
+        );
+    }
     std::fs::remove_dir_all(PathBuf::from(dts).parent().unwrap()).unwrap();
 }

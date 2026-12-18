@@ -13,7 +13,7 @@ use crate::conflict::{self, Claim};
 use crate::explain::{self, Explained};
 use crate::kconfig::{self, Value, Why};
 use crate::kind::{self, Family};
-use crate::project::{Note, Project};
+use crate::project::{Note, Project, Tree};
 use crate::source::{Node, Origin, Property, squash};
 use crate::tooling::Run;
 use crate::usage::{How, Use};
@@ -1086,7 +1086,7 @@ pub struct ProblemRow {
     pub message: String,
     pub why: String,
     pub fix: String,
-    /// The file and 1-based line to edit, and how to name them.
+    /// The file and 1-based line to edit, and how to name them; line 0 in a blob.
     pub file: PathBuf,
     pub line: usize,
     pub place: String,
@@ -1133,15 +1133,18 @@ pub fn problems(p: &Project) -> Problems {
         Check::Boot,
     ] {
         for q in p.all_problems().filter(|q| q.kind == group) {
-            // The origin file when it is there, else the line in the merged text.
+            // The origin file when it is there, else the line in the merged text; a blob has no
+            // lines, so line 0.
             let origin = q.at.as_ref().filter(|_| p.root.is_some());
             let (file, line) = match origin.map(|o| (p.full(&o.file), o.line.max(1))) {
                 Some((f, l)) if f.is_file() => (f, l),
+                _ if p.tree == Tree::Blob => (p.dts.clone(), 0),
                 _ => (p.dts.clone(), q.row + 1),
             };
-            let place = match &q.at {
-                Some(o) => format!("{}:{}", crate::slashed(&o.file), o.line),
-                None => format!("{}:{line}", p.rel(&file)),
+            let place = match (&q.at, line) {
+                (Some(o), _) => format!("{}:{}", crate::slashed(&o.file), o.line),
+                (None, 0) => p.rel(&file),
+                (None, _) => format!("{}:{line}", p.rel(&file)),
             };
             let needle = (q.property.clone())
                 .or_else(|| p.merged.find_path(&q.node)?.labels.first().cloned())

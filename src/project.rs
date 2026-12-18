@@ -9,12 +9,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result, bail};
+use indexmap::IndexMap;
 
 use crate::binding::{self, Binding};
+use crate::blob::{self, Blob};
 use crate::build::{self, Build};
 use crate::check::{self, Check, Edit, Problem, Severity};
 use crate::config;
 use crate::conflict::{self, Claim};
+use crate::dtc;
 use crate::effect;
 use crate::explain::{self, Explained};
 use crate::kconfig;
@@ -42,6 +45,10 @@ pub struct Project {
     pub merged_text: String,
     /// The tree's document.
     pub merged: Doc,
+    /// A blob's phandles with the path of each one's node, and its `__symbols__` labels with
+    /// the path each names; empty for a tree read from source.
+    pub phandles: HashMap<u32, String>,
+    pub symbols: IndexMap<String, String>,
     /// The tree as the build put it together, every file's blocks in build order.
     pub built: Built,
     /// Binding files by compatible.
@@ -138,52 +145,44 @@ pub fn for_zephyr(arg: &Path) -> bool {
     !kernel::is_blob(arg) && abs.ancestors().all(|d| kernel::at(d).is_none())
 }
 
-/// The text of the tree at `path` read as `tree`, and its parse; a kernel tree whose annotated
-/// text cannot be read is read from its blob, with why.
+/// The tree at `path` read as `tree`: its text and parse, with a blob's phandles and labels; a
+/// kernel tree whose annotated text cannot be read is read from its blob, with why.
 fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
     let shown = || crate::slashed(path);
-    let blob = || blob(&fs::read(path).with_context(shown)?).with_context(shown);
+    let blob = || blob::read(&fs::read(path).with_context(shown)?).with_context(shown);
+    let text = |doc: Doc, text: String| Blob {
+        text,
+        doc,
+        ..Blob::default()
+    };
     Ok(match (tree, context) {
         (Tree::Dts, _) => {
-            let text = fs::read_to_string(path).with_context(shown)?;
-            (Tree::Dts, source::parse(&text), text, None)
+            let t = fs::read_to_string(path).with_context(shown)?;
+            (Tree::Dts, text(source::parse(&t), t), None)
         }
-        (Tree::Annotated, Context::Kernel(k)) => match annotated(path, k) {
-            Ok((text, doc)) => (Tree::Annotated, doc, text, None),
+        (Tree::Annotated, Context::Kernel(k)) => match dtc::annotated(path, &k.dir, &k.source) {
+            Ok(t) => (Tree::Annotated, text(dtc::read(&t, &k.dir), t), None),
             Err(e) => {
-                let (text, doc) = blob().map_err(|b| anyhow::anyhow!("{e:#}; as a blob: {b:#}"))?;
-                (Tree::Blob, doc, text, Some(format!("{e:#}")))
+                let b = blob().map_err(|b| anyhow::anyhow!("{e}; as a blob: {b:#}"))?;
+                (Tree::Blob, b, Some(e.to_string()))
             }
         },
-        _ => {
-            let (text, doc) = blob()?;
-            (Tree::Blob, doc, text, None)
-        }
+        _ => (Tree::Blob, blob()?, None),
     })
 }
 
-/// A tree as [`read`] gives it: how it was read, its parse and text, and why a kernel tree has no
-/// origins.
-type Read = (Tree, Doc, String, Option<String>);
-
-/// Seam for row 1a, replaced when its reader merges: the annotated text of `dtb` in kernel build
-/// `k` (dtc `-T -T` on the build's `.<name>.dtb.dts.tmp`), and its parse with every node's and
-/// property's origin.
-fn annotated(dtb: &Path, k: &Kernel) -> Result<(String, Doc)> {
-    let _ = (dtb, k);
-    bail!("the reader of dtc's annotated text is not merged yet")
-}
-
-/// Seam for row 1b, replaced when its reader merges: a flattened devicetree as source text, and
-/// its parse.
-fn blob(bytes: &[u8]) -> Result<(String, Doc)> {
-    let _ = bytes;
-    bail!("the devicetree blob reader is not merged yet")
-}
+/// A tree as [`read`] gives it: how it was read, the tree, and why a kernel tree has no origins.
+type Read = (Tree, Blob, Option<String>);
 
 /// What dtc and the build log need, owned, so that they can run on another thread.
 pub struct Slow {
     text: String,
+    /// The dtc to check `text` with and its warning flags.
+    dtc: (PathBuf, Vec<String>),
+    /// Whether the tree is Zephyr's, which dtc's problems name.
+    zephyr: bool,
+    /// The blob `text` was read from, which dtc checks in its place.
+    blob: Option<PathBuf>,
     log: Option<PathBuf>,
     dir: PathBuf,
     dts: PathBuf,
@@ -230,7 +229,7 @@ impl Project {
         // /sys/firmware/fdt, read as Tree::Blob with Context::Alone; `for_zephyr` says no to them.
         let arg = dunce::canonicalize(arg).with_context(|| crate::slashed(arg))?;
         let (tree, dts, context) = locate(&arg)?;
-        let (tree, merged, text, no_origins) = read(tree, &dts, &context)?;
+        let (tree, b, no_origins) = read(tree, &dts, &context)?;
         let build = match &context {
             Context::Zephyr(b) => Some(b),
             _ => None,
@@ -257,8 +256,10 @@ impl Project {
             binding_index: binding::Index::new(&binding_dirs),
             stale: build.map_or(0, |b| build::stale(b).len()),
             log: log.or(saved.filter(|l| l.is_file())),
-            merged,
-            merged_text: text,
+            merged: b.doc,
+            merged_text: b.text,
+            phandles: b.phandles,
+            symbols: b.symbols,
             built: Built::default(),
             base: cfg.base.clone(),
             tree,
@@ -313,10 +314,7 @@ impl Project {
     fn read_built(&mut self) {
         let pre = match &self.context {
             Context::Zephyr(b) => Some(b.dir.join("zephyr/zephyr.dts.pre")),
-            Context::Kernel(_) => (self.dts.file_name()).map(|n| {
-                let name = format!(".{}.dts.tmp", n.to_string_lossy());
-                self.dts.with_file_name(name)
-            }),
+            Context::Kernel(_) => Some(dtc::preprocessed(&self.dts)),
             Context::Alone => None,
         };
         self.built = match pre.and_then(|p| fs::read_to_string(p).ok()) {
@@ -346,9 +344,10 @@ impl Project {
             Context::Kernel(_) => Tree::Annotated,
             _ => self.tree,
         };
-        let changed = read(tree, &self.dts, &self.context).map(|(tree, doc, text, why)| {
-            let old = std::mem::replace(&mut self.merged, doc);
-            (self.tree, self.merged_text, self.no_origins) = (tree, text, why);
+        let changed = read(tree, &self.dts, &self.context).map(|(tree, b, why)| {
+            let old = std::mem::replace(&mut self.merged, b.doc);
+            (self.tree, self.merged_text, self.no_origins) = (tree, b.text, why);
+            (self.phandles, self.symbols) = (b.phandles, b.symbols);
             self.merged.changed(&old)
         });
         (self.kinds, self.cmake) = (OnceCell::new(), OnceCell::new());
@@ -409,8 +408,23 @@ impl Project {
                 .unwrap_or(Path::new("."))
                 .into(),
         };
+        // A kernel tree gets the dtc and warnings Kbuild gave it, a blob alone dtc's own.
+        let dtc = match &self.context {
+            Context::Kernel(k) => dtc::checker(&self.dts, &k.dir),
+            _ if self.zephyr() => ("dtc".into(), build::DTC_FLAGS.map(String::from).into()),
+            _ => ("dtc".into(), Vec::new()),
+        };
+        // A blob's text has its phandles as numbers, and so has the annotated text of an old dtc,
+        // such as Linux 5.10's: dtc's checks take them for cells that should be references, so
+        // such a tree is checked as its blob.
+        let numbers = self.tree == Tree::Blob
+            || (self.tree == Tree::Annotated)
+                && !(self.merged.walk()).any(|n| n.props.iter().any(|p| !p.refs().is_empty()));
         Slow {
             text: self.merged_text.clone(),
+            dtc,
+            zephyr: self.zephyr(),
+            blob: numbers.then(|| self.dts.clone()),
             log: (self.log.clone()).filter(|_| self.build().is_none() && self.zephyr()),
             dir,
             dts: self.dts.clone(),
@@ -867,7 +881,15 @@ impl Slow {
     pub fn run(self, mut send: impl FnMut(Done)) {
         let doc = source::parse(&self.text);
         send(Done::Dtc(
-            check::dtc(&doc, &self.text).map_err(|e| format!("{e:#}")),
+            check::dtc(
+                &doc,
+                &self.text,
+                self.blob.as_deref(),
+                &self.dtc.0,
+                &self.dtc.1,
+                self.zephyr,
+            )
+            .map_err(|e| format!("{e:#}")),
         ));
         let Some(log) = self.log else { return };
         // Without a build next to the log, the errors are checked against the open file.
@@ -906,8 +928,8 @@ mod tests {
     }
 
     /// A `.dtb` in a kernel build is that build's annotated tree, one alone a blob; the build
-    /// directory alone lists its devicetrees, and only source text is for Zephyr. The readers
-    /// are not merged yet, so opening a `.dtb` says which one is missing.
+    /// directory alone lists its devicetrees, and only source text is for Zephyr. A `.dtb` that
+    /// holds only the magic number does not open.
     #[test]
     fn locate_trees() {
         let dir =
@@ -934,14 +956,17 @@ mod tests {
         let want = format!("devicetrees:\n  {}", crate::slashed(&dtb));
         assert!(listed.to_string().ends_with(&want), "{listed}");
         assert_eq!(zephyr, [false, false, true, false]);
-        assert!(format!("{:#}", opened.unwrap()).contains("blob reader is not merged yet"));
+        assert!(format!("{:#}", opened.unwrap()).contains("not a valid devicetree blob"));
         assert_eq!((p.tree_kind(), p.zephyr()), ("dts", true));
     }
 
-    /// A tree in a kernel build is named `linux`, gets dtc's messages only, takes its built
-    /// file from the build's `.<name>.dts.tmp`, and a reload tries the annotated text again
-    /// after a fall back to the blob. The readers are not merged yet, so the tree is a
-    /// source file's, moved into a kernel build.
+    /// A tree in a kernel build is named `linux`, gets dtc's messages only and takes its built
+    /// file from the build's `.<name>.dts.tmp`. A reload reads dtc's annotated text of it, here
+    /// from a stand-in for the build's dtc that prints that file; without the file it falls back
+    /// to the blob with why, keeping the blob's phandles, and it reads the annotated text again
+    /// on the next reload. dtc checks it with the flags of its `.cmd` file, and checks the blob
+    /// when the annotated text has phandles as numbers, as an old dtc prints them.
+    #[cfg(unix)]
     #[test]
     fn kernel_tree() {
         let dts = "/dts-v1/;\n/ {\n a: a { status = \"disabled\"; };\n b { p = <&a>; };\n};\n";
@@ -951,26 +976,62 @@ mod tests {
             !p.checks.is_empty(),
             "a Zephyr check finds the disabled reference"
         );
-        let st = dir.join("out/arch/arm/boot/dts/st");
+        let (out, st) = (dir.join("out"), dir.join("out/arch/arm/boot/dts/st"));
         fs::create_dir_all(&st).unwrap();
-        let tmp = "/dts-v1/;\n/ {\n from-tmp { };\n};\n";
-        fs::write(st.join(".b.dtb.dts.tmp"), tmp).unwrap();
-        fs::write(st.join("b.dtb"), kernel::MAGIC).unwrap();
+        fs::create_dir_all(out.join("scripts/dtc")).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
+        let dtc = out.join("scripts/dtc/dtc");
+        std::os::unix::fs::symlink(fixtures.join("dtc"), &dtc).unwrap();
+        let (tmp, dtb) = (st.join(".b.dtb.dts.tmp"), st.join("b.dtb"));
+        let annotated = "/dts-v1/;\n/ { /* b.dts:1:3-6:1 */\n\tx: from-tmp { /* b.dts:3:2-3:20 */\n\
+                         \t};\n\ty { /* b.dts:4:2-5:3 */\n\t\tp = <&x>; /* b.dts:5:3-5:12 */\n\t};\n};\n";
+        fs::write(&tmp, annotated).unwrap();
+        fs::copy(fixtures.join("blob/values.dtb"), &dtb).unwrap();
+        let cmd = "savedcmd_b.dtb := cpp -o t b.dts ; ./scripts/dtc/dtc -o b.dtb -Wno-x t\n";
+        fs::write(st.join(".b.dtb.cmd"), cmd).unwrap();
         let k = Kernel {
-            dir: dir.join("out"),
+            dir: out.clone(),
             source: dir.clone(),
             arch: "arm".into(),
         };
-        (p.tree, p.context, p.dts) = (Tree::Blob, Context::Kernel(k), st.join("b.dtb"));
+        (p.tree, p.context, p.dts) = (Tree::Blob, Context::Kernel(k), dtb.clone());
         p.check();
         p.read_built();
         let built = p.built.doc.find_path("/from-tmp").is_some();
-        let reloaded = p.reload().unwrap_err();
+        let at = |p: &Project| {
+            let n = p.merged.find_path("/from-tmp");
+            let o = n.and_then(|n| n.origin.clone());
+            let kept = (p.phandles.len(), p.symbols.len());
+            (p.tree, p.no_origins.clone(), o, kept)
+        };
+        p.reload().unwrap();
+        let annotated = at(&p);
+        let slow = p.check();
+        let checked = (slow.dtc, slow.blob);
+        fs::remove_file(&tmp).unwrap();
+        p.reload().unwrap();
+        let blob = (p.tree, p.no_origins.clone(), p.phandles.get(&7).cloned());
+        let numbers =
+            "/dts-v1/;\n/ {\n\tfrom-tmp { phandle = <0x01>; };\n\ty { p = <0x01>; };\n};\n";
+        fs::write(&tmp, numbers).unwrap();
+        p.reload().unwrap();
+        let again = (p.tree, p.phandles.len());
+        let old = p.check().blob;
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!((p.tree_kind(), p.zephyr(), built), ("linux", false, true));
         assert!(p.checks.is_empty(), "{:?}", p.checks);
-        let want = "annotated text is not merged yet; as a blob: ";
-        assert!(reloaded.contains(want), "{reloaded}");
+        let origin = source::Origin {
+            file: out.join("b.dts"),
+            line: 3,
+        };
+        assert_eq!(annotated, (Tree::Annotated, None, Some(origin), (0, 0)));
+        assert_eq!(checked, ((dtc, vec!["-Wno-x".to_string()]), None));
+        let (tree, why, phandle) = blob;
+        assert_eq!((tree, phandle.as_deref()), (Tree::Blob, Some("/n")));
+        let why = why.unwrap();
+        assert!(why.ends_with(".b.dtb.dts.tmp is missing"), "{why}");
+        assert_eq!(again, (Tree::Annotated, 0));
+        assert_eq!(old, Some(dtb));
     }
 
     /// A sensor on an SPI controller has the SPI variant of its binding, as the checks pick it.

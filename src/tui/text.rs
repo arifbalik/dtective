@@ -188,9 +188,13 @@ pub fn github(p: &Project, r: &Problems) -> String {
             .map_or(p.rel(&q.file), dtective::slashed);
         let text = format!("{}\n{}", q.message, q.fix);
         let (file, title) = (prop(&file), prop(&format!("{NAME} {}", q.group)));
+        // Line 0 is a blob's: the annotation goes on the file.
+        let line = match q.line {
+            0 => String::new(),
+            n => format!(",line={n}"),
+        };
         format!(
-            "::{level} file={file},line={},title={title}::{}\n",
-            q.line,
+            "::{level} file={file}{line},title={title}::{}\n",
             data(text.trim_end())
         )
     };

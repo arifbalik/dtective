@@ -376,17 +376,12 @@ impl Built {
     /// `text` read with its `# <line> "<file>"` markers; a text without them is all `file`.
     pub fn new(text: &str, file: &Path) -> Self {
         let mut marks = vec![(0, file.to_path_buf(), 1)];
-        let lines = text.lines().enumerate().map(|(r, l)| {
-            let mark = (l.strip_prefix("# "))
-                .and_then(|m| m.split_once(" \""))
-                .and_then(|(n, f)| Some((n.parse().ok()?, quoted(f)?)));
-            match mark {
-                Some((line, f)) => {
-                    marks.push((r + 1, PathBuf::from(f), line));
-                    ""
-                }
-                None => l,
+        let lines = text.lines().enumerate().map(|(r, l)| match marker(l) {
+            Some((line, f)) => {
+                marks.push((r + 1, PathBuf::from(f), line));
+                ""
             }
+            None => l,
         });
         let text = lines.collect::<Vec<_>>().join("\n");
         Built {
@@ -692,9 +687,15 @@ fn ref_name(t: &str) -> String {
         .to_string()
 }
 
+/// A line marker `# <line> "<file>" [flags]`: the line of the next row and its file.
+pub fn marker(l: &str) -> Option<(usize, String)> {
+    let (n, f) = l.strip_prefix("# ")?.split_once(" \"")?;
+    Some((n.parse().ok()?, quoted(f)?))
+}
+
 /// The text of a line marker's file name up to its closing quote, without the `\` the
 /// preprocessor puts before each `\` and `"`, as in a Windows path.
-fn quoted(s: &str) -> Option<String> {
+pub fn quoted(s: &str) -> Option<String> {
     let mut out = String::new();
     let mut chars = s.chars();
     while let Some(c) = chars.next() {

@@ -414,14 +414,17 @@ impl Project {
     }
 
     /// The preprocessed source: a Zephyr build's `zephyr.dts.pre`, a kernel build's
-    /// `.<name>.dtb.dts.tmp`, else the merged text as the one file.
+    /// `.<name>.dtb.dts.tmp` with the files dtc's `/include/` reads, else the merged text as the
+    /// one file.
     fn read_built(&mut self) {
+        let read = |p: PathBuf| fs::read_to_string(p).ok();
         let pre = match &self.context {
-            Context::Zephyr(b) => Some(b.dir.join("zephyr/zephyr.dts.pre")),
-            Context::Kernel(_) => Some(dtc::preprocessed(&self.dts)),
+            Context::Zephyr(b) => read(b.dir.join("zephyr/zephyr.dts.pre")),
+            Context::Kernel(k) => read(dtc::preprocessed(&self.dts))
+                .map(|t| dtc::include(&t, &self.dts, &k.dir, &k.source)),
             Context::Alone => None,
         };
-        self.built = match pre.and_then(|p| fs::read_to_string(p).ok()) {
+        self.built = match pre {
             Some(t) => Built::new(&t, &self.dts),
             None => Built::new(&self.merged_text, &self.dts),
         };

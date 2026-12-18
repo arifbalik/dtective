@@ -428,26 +428,35 @@ impl Built {
     /// first, which defines it, and every later one that sets or deletes a property.
     pub fn layers(&self, merged: &Doc, path: &str) -> Vec<Layer> {
         let mut out = Vec::new();
-        // Labels by the path of the block that gives them, for a node deleted from the tree.
-        let mut labels: HashMap<&str, String> = HashMap::new();
-        // The path a `&label` or `&{/path}` names.
-        let resolve = |r: &str, labels: &HashMap<&str, String>| match r.strip_prefix('&') {
+        // Each label's nodes at this point of the build, by path, in the order the blocks give it.
+        let mut labels: HashMap<&str, Vec<String>> = HashMap::new();
+        // The path a `&label` or `&{/path}` names: the first node that has the label at this
+        // point, as dtc resolves it, not one that takes the label after a deletion.
+        let resolve = |r: &str, labels: &HashMap<&str, Vec<String>>| match r.strip_prefix('&') {
             Some(r) if r.starts_with('{') => Some(r.trim_matches(['{', '}']).to_string()),
-            Some(l) => {
-                (merged.find_label(l).map(|n| n.path.clone())).or_else(|| labels.get(l).cloned())
-            }
+            Some(l) => (labels.get(l).and_then(|p| p.first()).cloned())
+                .or_else(|| merged.find_label(l).map(|n| n.path.clone())),
             None => None,
         };
-        // A deletion of the node or a node above it drops the blocks before it.
-        let delete = |out: &mut Vec<Layer>, gone: Option<String>| {
-            if gone.is_some_and(|g| path == g || path.starts_with(&format!("{g}/"))) {
+        // A deletion of the node or a node above it drops the blocks before it, and the labels
+        // of the nodes it deletes.
+        let delete = |out: &mut Vec<Layer>, labels: &mut HashMap<_, Vec<String>>, gone| {
+            let Some(g): Option<String> = gone else {
+                return;
+            };
+            let under = |p: &str| {
+                (p.strip_prefix(g.as_str())).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+            };
+            if under(path) {
                 out.clear();
             }
+            labels.values_mut().for_each(|p| p.retain(|p| !under(p)));
         };
         let mut top_deleted = self.doc.deleted_nodes.iter().peekable();
         for top in &self.doc.nodes {
             while let Some((_, r)) = top_deleted.next_if(|(row, _)| *row < top.row) {
-                delete(&mut out, resolve(r, &labels));
+                let gone = resolve(r, &labels);
+                delete(&mut out, &mut labels, gone);
             }
             // The path a top block stands for: `/`, or the node its `&label` or `&{/path}` names.
             let base = match top.path.strip_prefix('&') {
@@ -462,11 +471,11 @@ impl Built {
                 stack.extend(n.children.iter().rev());
                 let full = format!("{base}{}", &n.path[top.path.len()..]).replace("//", "/");
                 for l in &n.labels {
-                    labels.insert(l, full.clone());
+                    labels.entry(l).or_default().push(full.clone());
                 }
                 for (_, d) in &n.deleted_nodes {
-                    let gone = resolve(d, &labels).or_else(|| Some(format!("{full}/{d}")));
-                    delete(&mut out, gone.map(|g| g.replace("//", "/")));
+                    let gone = resolve(d, &labels).unwrap_or_else(|| format!("{full}/{d}"));
+                    delete(&mut out, &mut labels, Some(gone.replace("//", "/")));
                 }
                 let writes = !n.props.is_empty() || !n.deleted.is_empty();
                 if full != path || !(out.is_empty() || writes) {
@@ -1222,6 +1231,25 @@ mod tests {
             let seen: Vec<_> = layers.iter().map(|l| l.file.to_str().unwrap()).collect();
             assert_eq!(seen, ["/b/app.overlay"], "{delete}");
         }
+        // A `&label` block before the deletion writes the old node, not the new one that takes
+        // the label after it.
+        let board = "# 1 \"/b/soc.dtsi\" 1\n/ {\n mem {\n  m: m@1 {\n   reg = <1>;\n  };\n };\n};\n\
+                     # 1 \"/b/modem.dtsi\" 1\n&m {\n status = \"okay\";\n};\n\
+                     # 1 \"/b/board.dts\" 1\n/ {\n mem {\n  /delete-node/ m@1;\n  \
+                     m: m@2 {\n   reg = <2>;\n  };\n };\n};\n";
+        let merged = parse("/ { mem { m: m@2 { reg = <2>; }; }; };");
+        let built = Built::new(board, Path::new("a.dts"));
+        let layers = built.layers(&merged, "/mem/m@2");
+        let seen: Vec<_> = layers.iter().map(|l| l.file.to_str().unwrap()).collect();
+        assert_eq!(seen, ["/b/board.dts"]);
+        // A label two nodes have, one of them deleted before the `&label` block: the block writes
+        // the one left.
+        let pmics = "/ {\n k: a@1 {\n  reg = <1>;\n };\n p: p {\n  k: a@2 {\n   reg = <2>;\n  };\n \
+                     };\n};\n/delete-node/ &p;\n&k {\n x;\n};\n";
+        let merged = parse("/ { k: a@1 { reg = <1>; x; }; };");
+        let layers = Built::new(pmics, Path::new("a.dts")).layers(&merged, "/a@1");
+        let lines: Vec<_> = layers.iter().map(|l| l.line).collect();
+        assert_eq!(lines, [2, 12]);
     }
 
     /// dtc drops a `name` property that repeats the node's name, so it is no layer's write when

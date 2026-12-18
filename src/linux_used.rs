@@ -634,6 +634,7 @@ mod tests {
             devices: vec![serial],
             deferred: Some(Vec::new()),
             config: Some("CONFIG_ACME_UART=m\n".into()),
+            pins: Default::default(),
         };
         let l = crate::live::Live {
             source: "ssh:board".into(),

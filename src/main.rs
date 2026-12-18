@@ -21,9 +21,9 @@ fn help() -> String {
         "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
        {NAME} [--build DTB] ssh:HOST|/sys/firmware/fdt
        {NAME} node LABEL|PATH|--all [--prop NAME] [--build DIR] [--json | --format html|svg]
-       {NAME} problems [--build DIR] [--json | --format github|html|svg]
-       {NAME} pins [--build DIR] [--json | --format html|svg]
-       {NAME} board [--build DIR] [--json | --format html|svg]
+       {NAME} problems [--build DIR | ssh:HOST] [--json | --format github|html|svg]
+       {NAME} pins [--build DIR | ssh:HOST] [--json | --format html|svg]
+       {NAME} board [--build DIR | ssh:HOST] [--json | --format html|svg]
        {NAME} find TEXT [--build DIR] [--json | --format html|svg]
        {NAME} diff BUILD-A BUILD-B [--json | --format html|svg]
        {NAME} explain [--build DIR] [--json | --format html|svg] [BUILD-LOG | -]
@@ -173,6 +173,15 @@ fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
         &[]
     };
     let takes = [takes, format].concat();
+    // A command that reads one tree takes a live one as its word: `pins ssh:HOST`.
+    if let [w] = &a.words[..]
+        && *words.end() == 0
+        && a.build.is_none()
+        && takes.contains(&"--build")
+        && dtective::live::source(Path::new(w)).is_some()
+    {
+        a.build = a.words.pop().map(PathBuf::from);
+    }
     if a.json && (a.github || a.export.is_some()) {
         bail!("{cmd} takes --json or --format, not both");
     }
@@ -415,6 +424,11 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             let p = load(&a, false)?;
             let r = report::pins(&p, &|_| true);
             if a.json {
+                if let Some(on) = report::no_debugfs(&p) {
+                    eprintln!(
+                        "{NAME}: /sys/kernel/debug cannot be read{on}: pins show as the tree claims them"
+                    );
+                }
                 for note in report::pin_notes(&p) {
                     eprintln!("{NAME}: {note}");
                 }

@@ -14,14 +14,29 @@ const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/linu
 /// controller deferred, the crc with a device and no driver; the blob only root may read when
 /// `denied`.
 fn system(root: &Path, dtb: &str, denied: bool) {
+    devices(
+        root,
+        &[
+            ("1000.serial", "/soc/serial@1000", "acme-uart"),
+            ("2000.i2c", "/soc/i2c@2000", "acme-i2c"),
+            ("2000.i2c/i2c-0/0-005d", "/soc/i2c@2000/touch@5d", ""),
+            ("3000.crc", "/soc/crc@3000", ""),
+        ],
+    );
+    fs::create_dir_all(root.join("sys/kernel/debug")).unwrap();
+    let deferred = "0-005d\tacme-touch: waiting for regulator\n";
+    fs::write(root.join("sys/kernel/debug/devices_deferred"), deferred).unwrap();
+    let fdt = root.join("sys/firmware/fdt");
+    fs::copy(Path::new(FIXTURES).join(dtb), &fdt).unwrap();
+    if denied {
+        fs::set_permissions(&fdt, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+}
+
+/// Devices under `root`'s platform bus, each a directory, a node and a driver or none.
+fn devices(root: &Path, devices: &[(&str, &str, &str)]) {
     let base = "firmware/devicetree/base";
-    let devices = [
-        ("1000.serial", "/soc/serial@1000", "acme-uart"),
-        ("2000.i2c", "/soc/i2c@2000", "acme-i2c"),
-        ("2000.i2c/i2c-0/0-005d", "/soc/i2c@2000/touch@5d", ""),
-        ("3000.crc", "/soc/crc@3000", ""),
-    ];
-    for (dir, node, driver) in devices {
+    for &(dir, node, driver) in devices {
         let dir = root.join("sys/devices/platform/soc").join(dir);
         fs::create_dir_all(&dir).unwrap();
         fs::create_dir_all(root.join(format!("sys/{base}{node}"))).unwrap();
@@ -33,14 +48,34 @@ fn system(root: &Path, dtb: &str, denied: bool) {
             symlink(to, dir.join("driver")).unwrap();
         }
     }
-    fs::create_dir_all(root.join("sys/kernel/debug")).unwrap();
-    let deferred = "0-005d\tacme-touch: waiting for regulator\n";
-    fs::write(root.join("sys/kernel/debug/devices_deferred"), deferred).unwrap();
-    let fdt = root.join("sys/firmware/fdt");
-    fs::copy(Path::new(FIXTURES).join(dtb), &fdt).unwrap();
-    if denied {
-        fs::set_permissions(&fdt, fs::Permissions::from_mode(0o000)).unwrap();
-    }
+}
+
+/// The pins fixture's system: the pin controller with its GPIO banks, the uart bound and the
+/// camera without a driver, and debugfs saying what holds the pins.
+fn pins(root: &Path) {
+    system(root, "pins.dtb", false);
+    let ctl = "soc:pinctrl@50002000";
+    devices(
+        root,
+        &[
+            (ctl, "/soc/pinctrl@50002000", "stm32mp135-pinctrl"),
+            (
+                "soc:pinctrl@50002000/gpiochip0",
+                "/soc/pinctrl@50002000/gpio@50002000",
+                "",
+            ),
+            ("40010000.serial", "/soc/serial@40010000", "stm32-usart"),
+            ("5a000000.dcmipp", "/soc/dcmipp@5a000000", ""),
+        ],
+    );
+    let dir = root.join("sys/kernel/debug/pinctrl").join(ctl);
+    fs::create_dir_all(&dir).unwrap();
+    let mux = "pin 9 (PA9): UNCLAIMED\npin 13 (PA13): GPIO GPIOA:525\npin 48 (PD0): UNCLAIMED\n\
+               pin 54 (PD6): device 40010000.serial function af8 group PD6\n";
+    fs::write(dir.join("pinmux-pins"), mux).unwrap();
+    let gpio = "gpiochip0: 16 GPIOs, parent: platform/soc:pinctrl@50002000, GPIOA:\n \
+                gpio-13  (PA13                |red:status          ) out hi ACTIVE LOW\n";
+    fs::write(root.join("sys/kernel/debug/gpio"), gpio).unwrap();
 }
 
 /// A scratch folder with a stand-in `ssh` in `bin`: it takes `-- HOST sh -s` only, and runs the
@@ -52,11 +87,12 @@ fn scratch() -> PathBuf {
     system(&dir.join("board"), "board.dtb", false);
     system(&dir.join("booted"), "booted.dtb", false);
     system(&dir.join("user"), "board.dtb", true);
+    pins(&dir.join("pins"));
     fs::create_dir_all(dir.join("bin")).unwrap();
     let ssh = dir.join("bin/ssh");
     let script = format!(
         "#!/bin/sh\n[ \"$1 $3 $4 $#\" = '-- sh -s 4' ] || {{ echo \"bad arguments: $*\" >&2; exit 255; }}\n\
-         case $2 in root@*|board) r=board ;; booted) r=booted ;; *@*) r=user ;; esac\n\
+         case $2 in root@*|board) r=board ;; booted) r=booted ;; pins) r=pins ;; *@*) r=user ;; esac\n\
          exec sh -s '{}'/$r\n",
         dir.display()
     );
@@ -77,7 +113,8 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 }
 
 /// A node's report says what the kernel made of it; a user that is not root gets one line and
-/// exit 1; diff against the board names what the bootloader changed; pins are the tree's.
+/// exit 1; diff against the board names what the bootloader changed; pins say what the kernel
+/// holds them with.
 #[test]
 fn live_tree_over_ssh() {
     let dir = scratch();
@@ -121,13 +158,19 @@ fn live_tree_over_ssh() {
     let err = String::from_utf8(o.stderr).unwrap();
     assert!(err.contains("diff with a live tree takes a .dtb"), "{err}");
 
-    // The pins are the tree's until the kernel's pin map is read.
-    let o = run(&dir, &["pins", "--build", "ssh:board"]);
+    let o = run(&dir, &["pins", "ssh:pins"]);
     let text = String::from_utf8(o.stdout).unwrap();
     assert!(
-        text.contains("\nlive pins not read yet: tree only\n"),
+        text.starts_with("4 pins used · 1 conflict · 2 differ from the kernel\n"),
         "{text}"
     );
+    assert!(
+        text.contains(
+            "  ○ dcmipp@5a000000  2 pins UNCLAIMED  PA9 PD0  5a000000.dcmipp has no driver\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("\n  PA13 ✗ led-red · button-user                                  red:status out hi ACTIVE LOW\n"), "{text}");
     assert_eq!(o.status.code(), Some(0));
     fs::remove_dir_all(&dir).unwrap();
 }

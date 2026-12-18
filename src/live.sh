@@ -22,6 +22,17 @@ if t=$(cat "$R/sys/kernel/debug/devices_deferred" 2>/dev/null); then
 else
 	echo '@deferred unreadable'
 fi
+# Each pin controller's pins, then the GPIO lines with their consumers.
+find "$R/sys/kernel/debug/pinctrl" -name pinmux-pins 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
+	d=${f%/*}
+	echo "@pinmux ${d##*/}"
+	t=$(cat "$f" 2>/dev/null)
+	printf '%s\n' "$t"
+done
+if t=$(cat "$R/sys/kernel/debug/gpio" 2>/dev/null); then
+	echo @gpio
+	printf '%s\n' "$t"
+fi
 if t=$(gzip -dc 2>/dev/null <"$R/proc/config.gz" || zcat 2>/dev/null <"$R/proc/config.gz"); then
 	echo @config
 	printf '%s\n' "$t"

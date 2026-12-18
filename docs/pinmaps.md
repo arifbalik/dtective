@@ -74,8 +74,17 @@ the lines that hold the fields, and a test checks that the header still holds th
 The kernel packs its pinctrl cells differently from Zephyr, so dtective reads a kernel tree with rows of its own,
 `KERNEL` in `src/pin.rs`, and never with the Zephyr rows in `LAYOUTS`. What was opened picks the table: a `.dtb` in a
 kernel build, a blob alone or a live tree reads as a kernel tree, and a Zephyr build or a source file as a Zephyr one.
-On a live tree dtective shows the pins the tree claims, since it does not read the kernel's pin map yet, and a line
-under the Pins heading says so: `live pins not read yet: tree only`.
+
+On a live tree dtective also reads what the kernel says holds each pin: the `pinmux-pins` file of every pin controller
+under `/sys/kernel/debug/pinctrl`, and `/sys/kernel/debug/gpio` for the GPIO lines a consumer requested. A pin is tied
+to the tree's claims by its pin controller's node and its name, and a GPIO line by its controller's node and its line,
+so no vendor needs a table of its own. A pin the tree gives to an enabled node is marked ○ when nothing holds it. A pin
+is marked ▲ when the kernel holds it for a device whose default state does not set it, or for a GPIO consumer while no
+node claims it. dtective cannot read the tree's claims on a pin controller whose cells it does not decode, so that
+controller's pins show by the kernel's name and get no mark. Some GPIO drivers, Qualcomm's and Marvell's among them,
+print their lines in a format of their own. dtective cannot tell what holds a line of such a chip, so its pins show as
+not known, with no mark. When debugfs cannot be read, the Pins part shows the tree's claims and a line under its
+heading says so.
 
 On kernel trees dtective decodes the STM32 pin controllers. The kernel's `STM32_PINMUX` in
 `include/dt-bindings/pinctrl/stm32-pinfunc.h` puts `PIN_NO(port, line)`, port * 16 + line, above an eight bit mode,

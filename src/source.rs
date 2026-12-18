@@ -284,10 +284,11 @@ pub fn parse(src: &str) -> Doc {
     parser
         .set_language(&tree_sitter_devicetree::LANGUAGE.into())
         .expect("the bundled grammar matches the tree-sitter version");
-    // The grammar has no character literals; parse with each one as an identifier of the same
-    // length, so every byte offset still points into `src`, which all text is taken from.
+    // The grammar has no character literals nor `&{label/path}` references; parse with each one
+    // as an identifier or `&label` of the same length, so every byte offset still points into
+    // `src`, which all text is taken from.
     let tree = parser
-        .parse(mask_chars(src).as_bytes(), None)
+        .parse(mask(src).as_bytes(), None)
         .expect("no timeout or cancellation is set");
     let root = tree.root_node();
 
@@ -307,9 +308,9 @@ pub fn parse(src: &str) -> Doc {
 }
 
 /// `src` with every character literal outside strings and comments, e.g. `'D'` or `'\n'`, made
-/// underscores.
-fn mask_chars(src: &str) -> Cow<'_, str> {
-    if !src.contains('\'') {
+/// underscores, and in each `&{label/path}` reference what follows the `&` too.
+fn mask(src: &str) -> Cow<'_, str> {
+    if !src.contains('\'') && !src.contains("&{") {
         return Cow::Borrowed(src);
     }
     let mut b = src.as_bytes().to_vec();
@@ -339,6 +340,17 @@ fn mask_chars(src: &str) -> Cow<'_, str> {
                 b[i..i + body + 2].fill(b'_');
             }
             body + 2
+        } else if rest.starts_with(b"&{") && rest.get(2) != Some(&b'/') {
+            let path = |c: &u8| c.is_ascii_alphanumeric() || b",._+@/-".contains(c);
+            let end = 2 + rest[2..].iter().take_while(|c| path(c)).count();
+            if rest.get(end) == Some(&b'}') {
+                b[i + 1..=i + end].iter_mut().for_each(|c| {
+                    if !c.is_ascii_alphanumeric() {
+                        *c = b'_';
+                    }
+                });
+            }
+            end
         } else {
             1
         };
@@ -430,13 +442,21 @@ impl Built {
         let mut out = Vec::new();
         // Each label's nodes at this point of the build, by path, in the order the blocks give it.
         let mut labels: HashMap<&str, Vec<String>> = HashMap::new();
-        // The path a `&label` or `&{/path}` names: the first node that has the label at this
-        // point, as dtc resolves it, not one that takes the label after a deletion.
-        let resolve = |r: &str, labels: &HashMap<&str, Vec<String>>| match r.strip_prefix('&') {
-            Some(r) if r.starts_with('{') => Some(r.trim_matches(['{', '}']).to_string()),
-            Some(l) => (labels.get(l).and_then(|p| p.first()).cloned())
-                .or_else(|| merged.find_label(l).map(|n| n.path.clone())),
-            None => None,
+        // The path a `&label`, `&{/path}` or `&{label/path}` names: a label stands for the first
+        // node that has it at this point, as dtc resolves it, not one that takes the label after
+        // a deletion.
+        let resolve = |r: &str, labels: &HashMap<&str, Vec<String>>| {
+            let r = r.strip_prefix('&')?.trim_matches(['{', '}']);
+            if r.starts_with('/') {
+                return Some(r.to_string());
+            }
+            let (l, rest) = r.split_once('/').unwrap_or((r, ""));
+            let node = (labels.get(l).and_then(|p| p.first()).cloned())
+                .or_else(|| merged.find_label(l).map(|n| n.path.clone()))?;
+            Some(match rest {
+                "" => node,
+                _ => format!("{node}/{rest}").replace("//", "/"),
+            })
         };
         // A deletion of the node or a node above it drops the blocks before it, and the labels
         // of the nodes it deletes.
@@ -1166,7 +1186,7 @@ mod tests {
                    \t};\n};\n# 3 \"/b/board.dts\" 2\n&u {\n\tstatus = \"okay\";\n};\n\
                    / {\n\tsoc {\n\t\tother {};\n\t};\n};\n# 1 \"/b/app.overlay\" 1\n\
                    &{/soc/serial@1} {\n\tspeed = <9>;\n\tc { x; };\n};\n\
-                   &u {\n\t/delete-property/ speed;\n};\n";
+                   &u {\n\t/delete-property/ speed;\n};\n&{u/c} {\n\ty;\n};\n";
         let merged = parse("/ { soc { u: serial@1 { }; }; };");
         let built = Built::new(pre, Path::new("zephyr.dts"));
         assert!(built.doc.errors.is_empty(), "{:?}", built.doc.errors);
@@ -1197,7 +1217,10 @@ mod tests {
         assert_eq!(layers[2].props[0].origin, Some(at("/b/app.overlay", 2)));
         let soc = built.layers(&merged, "/soc");
         assert_eq!(soc.len(), 1, "{soc:#?}");
-        assert_eq!(built.layers(&merged, "/soc/serial@1/c")[0].line, 3);
+        // `&{label/path}` names a node below the label's.
+        let c = built.layers(&merged, "/soc/serial@1/c");
+        assert_eq!(c.iter().map(|l| l.line).collect::<Vec<_>>(), [3, 8]);
+        assert_eq!(c[1].props[0].name, "y");
         // A Windows path comes with its backslashes doubled.
         let win = Built::new(
             "# 1 \"C:\\\\zp\\\\a \\\"b\\\".dts\" 1\n/ { };\n",

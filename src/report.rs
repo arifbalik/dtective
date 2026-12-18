@@ -750,6 +750,9 @@ pub struct Context {
     /// On a live tree, what the kernel made of the node: its first section.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub driver: Vec<crate::live::Seen>,
+    /// On a live tree without a kernel build, the modules that would drive the node.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<crate::live::Module>,
 }
 
 /// A dependency chain that keeps the node from being ready at boot, and its fix.
@@ -839,6 +842,7 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
         sections: Vec::new(),
         kernel: false,
         driver: p.live.as_ref().map(|l| l.seen(n)).unwrap_or_default(),
+        modules: p.live.as_ref().map(|l| l.modules(n)).unwrap_or_default(),
     };
     // A live tree without a kernel build says what the kernel made of the node, and only that.
     if p.live_alone().is_some() {

@@ -18,7 +18,7 @@ pub(super) fn context_lines(
 ) -> (Vec<Line<'static>>, Vec<link::Open>, Range<usize>) {
     let mut out = Vec::new();
     if !x.driver.is_empty() {
-        out.extend(super::live::driver_lines(c, &x.driver));
+        out.extend(super::live::driver_lines(c, &x.driver, &x.modules));
     }
     // Only a live tree's driver section, or nothing at all: no legend.
     if x.sections.is_empty() && x.summary.is_none() && x.notes.is_empty() && x.not_ready.is_empty()

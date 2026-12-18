@@ -118,6 +118,56 @@ pub struct Snapshot {
     pub config: Option<String>,
     /// What debugfs says holds each pin; empty when it could not be read.
     pub pins: Pins,
+    /// The running kernel's module files.
+    pub modules: Modules,
+}
+
+/// The running kernel's module files in `/lib/modules/<release>` and the loaded modules.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Modules {
+    /// The kernel release; empty when the walk did not say.
+    pub release: String,
+    /// Each `of:` alias of modules.alias and modules.builtin.modinfo with its module; `None`
+    /// when modules.alias could not be read.
+    pub aliases: Option<Vec<(String, String)>>,
+    /// The built-in modules, each with its source file when modinfo gives it.
+    pub builtin: HashMap<String, Option<String>>,
+    pub loaded: Vec<String>,
+}
+
+/// A module that would drive a node, as the system's module files say.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Module {
+    pub state: ModState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The source file of a built-in module.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The line in words: `module stm32_dcmipp, not loaded`.
+    #[serde(skip)]
+    pub words: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModState {
+    Loaded,
+    NotLoaded,
+    BuiltIn,
+    /// No module on the system matches the node's compatibles.
+    NoMatch,
+}
+
+/// Whether `text` matches the glob `pat` of `*` and `?`, as modprobe matches an alias.
+fn glob(pat: &[u8], text: &[u8]) -> bool {
+    match pat.split_first() {
+        None => text.is_empty(),
+        Some((b'*', rest)) => (0..=text.len()).any(|i| glob(rest, &text[i..])),
+        Some((&c, rest)) => text
+            .split_first()
+            .is_some_and(|(&t, more)| (c == b'?' || c == t) && glob(rest, more)),
+    }
 }
 
 /// The pins of every pin controller and the requested GPIO lines, as debugfs gives them.
@@ -448,6 +498,87 @@ impl Live {
         }
     }
 
+    /// The modules that would drive node `n`, as the system's module files say, without a kernel
+    /// build beside the tree: those whose `of:` alias matches the first compatible any matches,
+    /// the way modprobe matches the kernel's modalias for the node; for a device without a driver
+    /// and no match, one line that says so when modinfo gives built-in code `of:` aliases.
+    pub fn modules(&self, n: &Node) -> Vec<Module> {
+        let (Some(state), None, m) = (self.mark(n), &self.build, &self.snap.modules) else {
+            return Vec::new();
+        };
+        let Some(aliases) = &m.aliases else {
+            return Vec::new();
+        };
+        // `of:N<name>T<type>C<compatible>`, spaces made `_`, as of_modalias() writes it with one
+        // compatible; the `C` after it is for the aliases that end in `C*`.
+        let name = n.name.split('@').next().unwrap_or_default();
+        let kind = n.prop("device_type").and_then(|p| p.strs().next());
+        let head = format!("of:N{name}T{}", kind.unwrap_or("(null)"));
+        let mut out: Vec<Module> = Vec::new();
+        for c in n.compatibles() {
+            let alias = format!("{head}C{}", c.replace(' ', "_"));
+            let more = format!("{alias}C");
+            let hits = aliases.iter().filter(|(a, _)| {
+                glob(a.as_bytes(), alias.as_bytes()) || glob(a.as_bytes(), more.as_bytes())
+            });
+            for (_, name) in hits {
+                if out.iter().any(|o| o.name.as_ref() == Some(name)) {
+                    continue;
+                }
+                let (state, file) = match m.builtin.get(name) {
+                    Some(file) => (ModState::BuiltIn, file.clone()),
+                    None if m.loaded.contains(name) => (ModState::Loaded, None),
+                    None => (ModState::NotLoaded, None),
+                };
+                let words = match (state, &file) {
+                    (ModState::BuiltIn, f) => format!("built in, {}", f.as_ref().unwrap_or(name)),
+                    (ModState::Loaded, _) => format!("module {name}, loaded"),
+                    _ => format!("module {name}, not loaded"),
+                };
+                let name = Some(name.clone());
+                out.push(Module {
+                    state,
+                    name,
+                    file,
+                    words,
+                });
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        // Kernels whose modinfo gives built-in code no `of:` alias could drive the node unseen.
+        let builtin_aliases = aliases.iter().any(|(_, name)| m.builtin.contains_key(name));
+        if builtin_aliases && matches!(state, Mark::NoDriver | Mark::Unknown) {
+            let on = self.host().unwrap_or("this system");
+            let words = format!(
+                "no module on {on} matches {}",
+                n.compatibles().collect::<Vec<_>>().join(" or ")
+            );
+            out.push(Module {
+                state: ModState::NoMatch,
+                name: None,
+                file: None,
+                words,
+            });
+        }
+        out
+    }
+
+    /// The status line's own line on a live tree whose module files cannot be read, without a
+    /// kernel build beside it.
+    pub fn modules_note(&self) -> Option<String> {
+        let m = &self.snap.modules;
+        if self.build.is_some() || m.aliases.is_some() || m.release.is_empty() {
+            return None;
+        }
+        let on = self.host().map(|h| format!(" on {h}")).unwrap_or_default();
+        Some(format!(
+            "/lib/modules/{} cannot be read{on}: drivers are named only when bound",
+            m.release
+        ))
+    }
+
     /// The nodes whose state the snapshot `was` gave otherwise, by name, each with the state
     /// before and now.
     pub fn moved(&self, was: &Snapshot, doc: &Doc) -> Vec<(String, Mark, Mark)> {
@@ -724,6 +855,27 @@ pub fn walk(root: &Path) -> Vec<u8> {
         gunzip(&root.join("proc/config.gz")),
         "@config absent",
     );
+    let v = fs::read_to_string(root.join("proc/sys/kernel/osrelease")).unwrap_or_default();
+    let v = v.trim_end_matches('\n');
+    let d = root.join("lib/modules").join(v);
+    match fs::read(d.join("modules.alias")) {
+        Ok(alias) => {
+            let read = |f: PathBuf| fs::read(f).unwrap_or_default();
+            out.extend(format!("@modules {v}\n").bytes().chain(alias));
+            out.extend(
+                b"\n@builtin\n"
+                    .iter()
+                    .chain(&read(d.join("modules.builtin.modinfo"))),
+            );
+            out.extend(b"\n@loaded\n");
+            let loaded = String::from_utf8_lossy(&read(root.join("proc/modules"))).into_owned();
+            for l in loaded.lines() {
+                out.extend(l.split_whitespace().next().unwrap_or_default().bytes());
+                out.push(b'\n');
+            }
+        }
+        Err(_) => out.extend(format!("@modules {v} unreadable\n").bytes()),
+    }
     match fs::read(root.join("sys/firmware/fdt")) {
         Ok(fdt) => out.extend([b"@fdt\n".as_slice(), &fdt].concat()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => out.extend(b"@fdt absent\n"),
@@ -764,6 +916,7 @@ pub fn parse(out: &[u8], read_at: SystemTime) -> Result<Snapshot> {
         deferred: None,
         config: None,
         pins: Pins::default(),
+        modules: Modules::default(),
     };
     let (mut section, mut chip) = ("", Chip::default());
     for line in String::from_utf8_lossy(text).lines() {
@@ -771,6 +924,14 @@ pub fn parse(out: &[u8], read_at: SystemTime) -> Result<Snapshot> {
             match head {
                 "deferred" => snap.deferred = Some(Vec::new()),
                 "config" => snap.config = Some(String::new()),
+                h if h.starts_with("modules ") => {
+                    let v = &h["modules ".len()..];
+                    let (v, read) = v
+                        .strip_suffix(" unreadable")
+                        .map_or((v, true), |v| (v, false));
+                    snap.modules.release = v.into();
+                    snap.modules.aliases = read.then(Vec::new);
+                }
                 "fdt denied" => bail!(DENIED),
                 "fdt absent" => bail!(
                     "the target has no /sys/firmware/fdt: its kernel did not boot from a devicetree"
@@ -794,6 +955,40 @@ pub fn parse(out: &[u8], read_at: SystemTime) -> Result<Snapshot> {
                 snap.pins.unread.push(chip.clone());
             }
             continue;
+        }
+        let m = &mut snap.modules;
+        match (section, &mut m.aliases) {
+            // `alias of:N*T*Cst,stm32-uart stm32_usart`
+            (s, Some(list)) if s.starts_with("modules ") => {
+                let alias = line
+                    .strip_prefix("alias of:")
+                    .and_then(|l| l.rsplit_once(' '));
+                list.extend(alias.map(|(a, m)| (format!("of:{a}"), m.to_string())));
+            }
+            // NUL-separated `stm32_usart.alias=of:N*T*Cst,stm32-uart`, `stm32_usart.file=...`
+            ("builtin", Some(list)) => {
+                for entry in line.split('\0') {
+                    let Some((name, (key, value))) = entry
+                        .split_once('.')
+                        .and_then(|(n, kv)| Some((n.to_string(), kv.split_once('=')?)))
+                    else {
+                        continue;
+                    };
+                    let file = m.builtin.entry(name.clone()).or_default();
+                    match key {
+                        "file" => *file = Some(value.into()),
+                        "alias" if value.starts_with("of:") => list.push((value.into(), name)),
+                        _ => {}
+                    }
+                }
+            }
+            ("loaded", _) => m.loaded.extend(
+                line.split(' ')
+                    .next()
+                    .filter(|n| !n.is_empty())
+                    .map(String::from),
+            ),
+            _ => {}
         }
         let mut fields = line.splitn(3, '\t').map(str::to_owned);
         let given = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
@@ -1060,6 +1255,23 @@ mod tests {
             .output()
             .unwrap();
         fs::write(root.join("proc/config.gz"), gz.stdout).unwrap();
+        // The module files of release 6.1.0-acme: an alias file with other buses' lines, the
+        // built-in modules' modinfo, NUL-separated with no newline at its end, and one loaded.
+        fs::create_dir_all(root.join("proc/sys/kernel")).unwrap();
+        fs::write(root.join("proc/sys/kernel/osrelease"), "6.1.0-acme\n").unwrap();
+        fs::write(
+            root.join("proc/modules"),
+            "acme_spi 16384 0 - Live 0xbf000000\n",
+        )
+        .unwrap();
+        let lib = root.join("lib/modules/6.1.0-acme");
+        fs::create_dir_all(&lib).unwrap();
+        let alias = "# Aliases extracted from modules themselves.\nalias of:N*T*Cacme,spi acme_spi\n\
+                     alias of:N*T*Cacme,spiC* acme_spi\nalias platform:acme-spi acme_spi\n";
+        fs::write(lib.join("modules.alias"), alias).unwrap();
+        let builtin = "uart.file=drivers/tty/serial/uart\0uart.license=GPL\0\
+                       uart.alias=of:N*T*Cacme,uart\0uart.alias=platform:uart";
+        fs::write(lib.join("modules.builtin.modinfo"), builtin).unwrap();
         root
     }
 
@@ -1132,6 +1344,25 @@ mod tests {
         let ctls: Vec<&str> = snap.pins.mux.iter().map(|m| m.ctl.as_str()).collect();
         assert_eq!(ctls, ["soc:pinctrl-z", "soc:pinctrl"]);
         assert_eq!(snap.pins.gpio[0].consumer, "red:status");
+        let m = &snap.modules;
+        assert_eq!(m.release, "6.1.0-acme");
+        let aliases: Vec<(&str, &str)> = (m.aliases.iter().flatten())
+            .map(|(a, m)| (a.as_str(), m.as_str()))
+            .collect();
+        assert_eq!(
+            aliases,
+            [
+                ("of:N*T*Cacme,spi", "acme_spi"),
+                ("of:N*T*Cacme,spiC*", "acme_spi"),
+                ("of:N*T*Cacme,uart", "uart")
+            ]
+        );
+        let file = m.builtin.get("uart").cloned().flatten();
+        assert_eq!(file.as_deref(), Some("drivers/tty/serial/uart"));
+        assert_eq!(
+            (m.builtin.len(), &*m.loaded),
+            (1, &["acme_spi".to_string()][..])
+        );
 
         // Without debugfs or config.gz, and with a blob only root may read.
         fs::remove_dir_all(root.join("sys/kernel/debug/pinctrl")).unwrap();
@@ -1139,6 +1370,7 @@ mod tests {
 
         fs::remove_file(root.join("sys/kernel/debug/devices_deferred")).unwrap();
         fs::remove_file(root.join("proc/config.gz")).unwrap();
+        fs::remove_file(root.join("lib/modules/6.1.0-acme/modules.alias")).unwrap();
         let out = walk(&root);
         for shell in shells() {
             assert_eq!(run_sh(shell, &root), out, "{shell:?}");
@@ -1151,6 +1383,10 @@ mod tests {
             State::Bound(vec!["stm32f7-i2c"])
         );
         assert_eq!(snap.config, None);
+        assert_eq!(
+            (&*snap.modules.release, &snap.modules.aliases),
+            ("6.1.0-acme", &None)
+        );
         let fdt = root.join("sys/firmware/fdt");
         fs::set_permissions(&fdt, fs::Permissions::from_mode(0o000)).unwrap();
         // Root reads the file whatever its mode; the check only holds for other users.
@@ -1330,6 +1566,7 @@ mod tests {
             }),
             config: Some("CONFIG_ACME_UART=y\n".into()),
             pins: Default::default(),
+            modules: Default::default(),
         };
         let (source, labels) = ("ssh:root@board".into(), HashMap::new());
         Live {
@@ -1413,6 +1650,88 @@ mod tests {
             t.len() == 8 && t.chars().filter(|&c| c == ':').count() == 2,
             "{t}"
         );
+    }
+
+    /// The modules each node's compatibles match by alias, the way modprobe matches them: built
+    /// in, loaded, not loaded, or none for a device without a driver; nothing beside a build,
+    /// and one status line when the files cannot be read.
+    #[test]
+    fn modules_by_alias() {
+        let mut l = board(true);
+        let alias = |a: &str, m: &str| (a.to_string(), m.to_string());
+        l.snap.modules = Modules {
+            release: "6.1.0".into(),
+            aliases: Some(vec![
+                alias("of:N*T*Cacme,uart", "uart"),
+                alias("of:N*T*Cacme,uar", "not_this"),
+                alias("of:N*T*Cacme,touchC*", "touch"),
+                alias("of:N*T*Cacme,tou?h", "other"),
+                alias("of:N*Tmemory*Cacme,i2c", "not_this"),
+                alias("of:NconnectorT*", "by_name"),
+                alias("of:NconT*", "not_this"),
+                alias("of:N*T*Cusb-c-connector", "tcpm"),
+            ]),
+            builtin: [("uart".into(), Some("drivers/tty/acme".into()))].into(),
+            loaded: vec!["touch".into()],
+        };
+        let doc = l.blob().unwrap().doc;
+        let words = |l: &Live, p: &str| -> Vec<String> {
+            let m = l.modules(doc.find_path(p).unwrap());
+            m.into_iter().map(|m| m.words).collect()
+        };
+        let cases: [(&str, &[&str]); 5] = [
+            // `of:N*T*Cacme,uar` is no prefix match.
+            ("/soc/serial@1000", &["built in, drivers/tty/acme"]),
+            (
+                "/soc/i2c@2000/touch@5d",
+                &["module touch, loaded", "module other, not loaded"],
+            ),
+            ("/soc/i2c@2000", &[]),
+            ("/soc/crc@3000", &["no module on board matches acme,crc"]),
+            (
+                "/soc/connector",
+                &["module by_name, not loaded", "module tcpm, not loaded"],
+            ),
+        ];
+        for (p, want) in cases {
+            assert_eq!(words(&l, p), want, "{p}");
+        }
+        // The first compatible with a match wins: the crc with a fallback, then before it.
+        let crc_as = |compatibles: &[&str]| -> Vec<String> {
+            let mut crc = doc.find_path("/soc/crc@3000").unwrap().clone();
+            let p = crc.props.iter_mut().find(|p| p.name == "compatible");
+            p.unwrap().value = (compatibles.iter())
+                .map(|s| crate::source::Piece::Str(s.to_string()))
+                .collect();
+            l.modules(&crc).into_iter().map(|m| m.words).collect()
+        };
+        assert_eq!(
+            crc_as(&["acme,crc", "acme,uart"]),
+            ["built in, drivers/tty/acme"]
+        );
+        assert_eq!(
+            crc_as(&["acme,uart", "acme,touch"]),
+            ["built in, drivers/tty/acme"]
+        );
+        assert_eq!(l.modules_note(), None);
+        let json = serde_json::to_string(&l.modules(doc.find_path("/soc/crc@3000").unwrap()));
+        assert_eq!(json.unwrap(), r#"[{"state":"no_match"}]"#);
+        let json = serde_json::to_string(&l.modules(doc.find_path("/soc/serial@1000").unwrap()));
+        let want = r#"[{"state":"built_in","name":"uart","file":"drivers/tty/acme"}]"#;
+        assert_eq!(json.unwrap(), want);
+        l.snap.modules.aliases = None;
+        assert_eq!(words(&l, "/soc/crc@3000"), Vec::<String>::new());
+        let note = "/lib/modules/6.1.0 cannot be read on board: drivers are named only when bound";
+        assert_eq!(l.modules_note().as_deref(), Some(note));
+        l.build = Some("board.dtb".into());
+        assert_eq!(l.modules_note(), None);
+        l.snap.modules.aliases = Some(vec![alias("of:N*T*Cacme,uart", "uart")]);
+        assert_eq!(words(&l, "/soc/serial@1000"), Vec::<String>::new());
+        // Without a build but with no built-in `of:` alias, as on older kernels, no line says that
+        // nothing matches: built-in code may drive the crc.
+        (l.build, l.snap.modules.builtin) = (None, HashMap::new());
+        assert_eq!(words(&l, "/soc/crc@3000"), Vec::<String>::new());
+        assert!(!glob(b"of:N*T*Ca", b"of:NxT(null)Cab") && glob(b"*", b""));
     }
 
     /// `--build` beside a live tree: the tree is the board's blob, with the build's labels on

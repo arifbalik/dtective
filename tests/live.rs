@@ -78,6 +78,25 @@ fn pins(root: &Path) {
     fs::write(root.join("sys/kernel/debug/gpio"), gpio).unwrap();
 }
 
+/// The module files of the board's kernel: the uart's driver built in, the touch controller's a
+/// module that is loaded, nothing for the crc.
+fn modules(root: &Path) {
+    let lib = root.join("lib/modules/6.1.0");
+    fs::create_dir_all(&lib).unwrap();
+    fs::create_dir_all(root.join("proc/sys/kernel")).unwrap();
+    fs::write(root.join("proc/sys/kernel/osrelease"), "6.1.0\n").unwrap();
+    let alias = "alias of:N*T*Cacme,touch acme_touch\nalias of:N*T*Cacme,touchC* acme_touch\n";
+    fs::write(lib.join("modules.alias"), alias).unwrap();
+    let builtin =
+        "acme_uart.file=drivers/tty/serial/acme-uart\0acme_uart.alias=of:N*T*Cacme,uart\0";
+    fs::write(lib.join("modules.builtin.modinfo"), builtin).unwrap();
+    fs::write(
+        root.join("proc/modules"),
+        "acme_touch 16384 0 - Live 0xbf000000\n",
+    )
+    .unwrap();
+}
+
 /// A scratch folder with a stand-in `ssh` in `bin`: it takes `-- HOST sh -s` only, and runs the
 /// walk over `user` for a host with a user other than root, `booted` for host `booted`, else
 /// `board`; `name` keeps each test's folder apart.
@@ -85,6 +104,7 @@ fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("{NAME}-live-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     system(&dir.join("board"), "board.dtb", false);
+    modules(&dir.join("board"));
     system(&dir.join("booted"), "booted.dtb", false);
     system(&dir.join("user"), "board.dtb", true);
     pins(&dir.join("pins"));
@@ -124,6 +144,8 @@ fn live_tree_over_ssh() {
     let want = serde_json::json!([{"state": "deferred", "device": "0-005d",
         "reason": "acme-touch: waiting for regulator"}]);
     assert_eq!(json["context"]["driver"], want, "{json}");
+    let want = serde_json::json!([{"state": "loaded", "name": "acme_touch"}]);
+    assert_eq!(json["context"]["modules"], want, "{json}");
     assert_eq!(
         json["kconfig"]["note"]["text"],
         "which symbol builds this node needs --build <dtb>"
@@ -131,9 +153,16 @@ fn live_tree_over_ssh() {
     let o = run(&dir, &["node", "/soc/serial@1000", "--build", "ssh:board"]);
     let text = String::from_utf8(o.stdout).unwrap();
     assert!(
-        text.contains("\ndriver\n  ● acme-uart bound to 1000.serial\n"),
+        text.contains(
+            "\ndriver\n  ● acme-uart bound to 1000.serial\n    built in, drivers/tty/serial/acme-uart\n"
+        ),
         "{text}"
     );
+    // The board's module files name the driver of a node that has none.
+    let o = run(&dir, &["node", "/soc/crc@3000", "--build", "ssh:board"]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    let want = "  ○ no driver bound to 3000.crc\n    no module on board matches acme,crc\n";
+    assert!(text.contains(want), "{text}");
 
     let user = dir.join("user/sys/firmware/fdt");
     // Root reads the blob whatever its mode; the check only holds for other users.

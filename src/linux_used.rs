@@ -673,6 +673,7 @@ mod tests {
             deferred: Some(Vec::new()),
             config: Some("CONFIG_ACME_UART=m\n".into()),
             pins: Default::default(),
+            modules: Default::default(),
         };
         let l = crate::live::Live {
             source: "ssh:board".into(),

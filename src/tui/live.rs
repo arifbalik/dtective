@@ -1,7 +1,7 @@
 //! A live tree in the explorer: the snapshot's time in the title, `r` reading it again, the
 //! state mark after each node's name and the `driver` section of Context.
 
-use dtective::live::{self, Mark, Seen};
+use dtective::live::{self, Mark, Module, Seen};
 use dtective::project::Tree;
 use dtective::source::Node;
 use ratatui::style::Stylize;
@@ -21,8 +21,8 @@ fn mark(c: &Colors, m: Mark) -> Span<'static> {
     }
 }
 
-/// The `driver` section's lines, under its title.
-pub(super) fn driver_lines(c: &Colors, seen: &[Seen]) -> Vec<Line<'static>> {
+/// The `driver` section's lines, under its title, then the modules that would drive the node.
+pub(super) fn driver_lines(c: &Colors, seen: &[Seen], modules: &[Module]) -> Vec<Line<'static>> {
     let mut out = vec![super::dim(c, "driver")];
     for s in seen {
         if s.state == Mark::NoDevice {
@@ -39,6 +39,11 @@ pub(super) fn driver_lines(c: &Colors, seen: &[Seen]) -> Vec<Line<'static>> {
             out.push(Line::from(format!("    {r}").fg(c.warning)));
         }
     }
+    out.extend(
+        modules
+            .iter()
+            .map(|m| super::dim(c, format!("    {}", m.words))),
+    );
     out
 }
 
@@ -67,12 +72,14 @@ impl App {
         Line::from(sp)
     }
 
-    /// The status line's own line on a live tree whose debugfs cannot be read.
+    /// The status line's own line on a live tree whose debugfs or module files cannot be read.
     pub(super) fn live_note(&self) -> Option<String> {
-        let on = dtective::report::no_debugfs(&self.p)?;
-        Some(format!(
-            "/sys/kernel/debug cannot be read{on}: deferred probes show as ?, pins as the tree claims them"
-        ))
+        let debugfs = dtective::report::no_debugfs(&self.p).map(|on| {
+            format!("/sys/kernel/debug cannot be read{on}: deferred probes show as ?, pins as the tree claims them")
+        });
+        let modules = self.p.live.as_ref().and_then(|l| l.modules_note());
+        let notes: Vec<String> = debugfs.into_iter().chain(modules).collect();
+        (!notes.is_empty()).then(|| notes.join(" · "))
     }
 
     /// The Sources banner of a tree read from a blob, which has no origins: the blob and where it
@@ -124,7 +131,7 @@ pub(super) mod tests {
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
-    use dtective::live::{Deferred, Device, Live, Snapshot};
+    use dtective::live::{Deferred, Device, Live, Modules, Snapshot};
     use dtective::project::Project;
     use ratatui::crossterm::event::KeyCode as K;
 
@@ -167,6 +174,7 @@ pub(super) mod tests {
             }),
             config: Some("CONFIG_ACME_UART=y\n".into()),
             pins: Default::default(),
+            modules: modules(debugfs),
         };
         let source = "ssh:root@board".into();
         p.live = Some(Live {
@@ -181,6 +189,28 @@ pub(super) mod tests {
         let at = app.p.merged.path_at(n.row);
         app.reveal(at);
         app
+    }
+
+    /// The board's module files: the uart's driver built in, the touch controller's module
+    /// loaded, the connector's not; unreadable when not `read`.
+    fn modules(read: bool) -> Modules {
+        let alias = |a: &str, m: &str| (format!("of:N*T*C{a}"), m.to_string());
+        Modules {
+            release: "7.2.13".into(),
+            aliases: read.then(|| {
+                vec![
+                    alias("acme,uart", "acme_uart"),
+                    alias("acme,touchC*", "acme_touch"),
+                    alias("usb-c-connector", "tcpm"),
+                ]
+            }),
+            builtin: [(
+                "acme_uart".into(),
+                Some("drivers/tty/serial/acme-uart".into()),
+            )]
+            .into(),
+            loaded: vec!["acme_touch".into()],
+        }
     }
 
     /// The pins fixture as the live tree of `ssh:root@board`, in the Board view with every row

@@ -43,6 +43,22 @@ if t=$(gzip -dc 2>/dev/null <"$R/proc/config.gz" || zcat 2>/dev/null <"$R/proc/c
 else
 	echo '@config absent'
 fi
+# The running kernel's module files, whole, and the names of the loaded modules alone: the other
+# fields, such as the use count, change from one read to the next.
+v=$(cat "$R/proc/sys/kernel/osrelease" 2>/dev/null)
+d=$R/lib/modules/$v
+if [ -r "$d/modules.alias" ]; then
+	echo "@modules $v"
+	cat "$d/modules.alias"
+	echo
+	echo @builtin
+	cat "$d/modules.builtin.modinfo" 2>/dev/null
+	echo
+	echo @loaded
+	cat "$R/proc/modules" 2>/dev/null | while read -r n _; do printf '%s\n' "$n"; done
+else
+	echo "@modules $v unreadable"
+fi
 f=$R/sys/firmware/fdt
 if [ -r "$f" ]; then
 	echo @fdt

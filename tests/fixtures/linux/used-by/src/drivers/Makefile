@@ -5,3 +5,4 @@ obj-y			+= tty/
 obj-$(CONFIG_ACME_DMA)	+= dma/
 obj-$(CONFIG_SPI)	+= spi/
 obj-$(CONFIG_NET)	+= net/
+obj-y			+= mmc/

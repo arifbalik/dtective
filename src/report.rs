@@ -13,6 +13,7 @@ use crate::conflict::{self, Claim};
 use crate::explain::{self, Explained};
 use crate::kconfig::{self, Value, Why};
 use crate::kind::{self, Family};
+use crate::linux_binding::Shown;
 use crate::project::{Note, Project, Tree};
 use crate::source::{Node, Origin, Property, squash};
 use crate::tooling::Run;
@@ -225,6 +226,9 @@ pub fn binding_of(p: &Project, nodes: &[&Node], prop: Option<&str>) -> Binding {
         optional: Vec::new(),
         property: None,
     };
+    if !p.zephyr() {
+        return kernel_binding(p, nodes, prop, out);
+    }
     let Some(b) = p.node_binding(n) else {
         // The root's compatibles name the board and SoC, which never have a binding.
         out.none = (n.path != "/").then(|| no_binding(n, nodes.len()));
@@ -248,21 +252,52 @@ pub fn binding_of(p: &Project, nodes: &[&Node], prop: Option<&str>) -> Binding {
             false => out.optional.push(name.clone()),
         }
     }
-    out.property = prop.and_then(|c| {
-        let spec = b.properties.get(c)?;
-        Some(PropertyInfo {
-            name: c.into(),
-            from: spec.from.clone(),
-            choices: spec
-                .choices
-                .iter()
-                .flatten()
-                .map(|v| v.to_string())
-                .collect(),
-            about: spec.description.as_deref().map(sentence),
-        })
-    });
+    out.property = prop.and_then(|c| property_info(&b, c));
     (out.file, out.missing) = (Some(b.path), b.missing);
+    out
+}
+
+/// What binding `b` says of property `name`.
+fn property_info(b: &crate::binding::Binding, name: &str) -> Option<PropertyInfo> {
+    let spec = b.properties.get(name)?;
+    Some(PropertyInfo {
+        name: name.into(),
+        from: spec.from.clone(),
+        choices: spec
+            .choices
+            .iter()
+            .flatten()
+            .map(|v| v.to_string())
+            .collect(),
+        about: spec.description.as_deref().map(sentence),
+    })
+}
+
+/// [`binding_of`] on a tree that is not Zephyr's: the kernel schema, with the files it refers to
+/// and what it says of `prop`, a legacy `.txt` file, else why there is none; nothing without a
+/// kernel tree. The schemas spread a device's properties over files, so none are listed, and
+/// references into the dtschema package go unsaid.
+fn kernel_binding(p: &Project, nodes: &[&Node], prop: Option<&str>, mut out: Binding) -> Binding {
+    let Some(linux) = p.linux_bindings() else {
+        return out;
+    };
+    let (n, above) = nodes.split_last().expect("a node");
+    match linux.of(n, above) {
+        Some(Shown::Schema(f)) => {
+            let b = &f.binding;
+            let include = |rel: &String| Include {
+                name: rel.rsplit('/').next().unwrap_or(rel).into(),
+                file: Some(linux.root.join(rel)),
+            };
+            out.includes = b.includes.iter().map(include).collect();
+            out.property = prop.and_then(|c| property_info(b, c));
+            out.file = Some(b.path.clone());
+        }
+        Some(Shown::Legacy(path)) => out.file = Some(path.to_owned()),
+        // Depth 1, since a kernel schema describes a node without a compatible inside its
+        // parent's schema, not in a child-binding.
+        None => out.none = (n.path != "/").then(|| no_binding(n, 1)),
+    }
     out
 }
 
@@ -2158,5 +2193,99 @@ mod tests {
             checked[1..],
             ["checks beyond dtc's own messages are Zephyr only"]
         );
+    }
+
+    /// A kernel tree's Files names the schema with the files it refers to, without property
+    /// lists or the dtschema files it cannot reach, a child schema under its parent, a legacy
+    /// file for a vendor's compatible, else why there is none; a blob alone names nothing.
+    #[test]
+    fn kernel_bindings() {
+        let dir = std::env::temp_dir().join(format!("{}-kernel-bindings", crate::NAME));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("k.dts");
+        let text = "/dts-v1/;\n/ {\n\tu { compatible = \"st,stm32h7-uart\"; };\n\
+                    \tt { compatible = \"st,stm32-timers\";\n\
+                    \t\tpwm { compatible = \"st,stm32-pwm\"; };\n\t};\n\
+                    \tt2 { compatible = \"st,stm32-timers\";\n\
+                    \t\tmid { pwm { compatible = \"st,stm32-pwm\"; }; };\n\t};\n\
+                    \tx { compatible = \"acme,widget\", \"st,stm32h7-uart\"; };\n\
+                    \tw { compatible = \"acme,none\", \"acme,widget\"; };\n\
+                    \tl { compatible = \"legacy\"; };\n\tplain { };\n};\n";
+        std::fs::write(&file, text).unwrap();
+        let cfg = crate::config::Zephyr::default();
+        let mut p = Project::open(&file, None, &cfg).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
+        let source = fixtures.join("linux_binding");
+        p.tree = Tree::Annotated;
+        p.context = crate::project::Context::Kernel(crate::kernel::Kernel {
+            dir: dir.clone(),
+            source: source.clone(),
+            arch: "arm".into(),
+        });
+        let of = |path: &str, prop: Option<&str>| {
+            let chain = p
+                .merged
+                .chain(&p.merged.path_at(p.merged.find_path(path).unwrap().row));
+            binding_of(&p, &chain, prop)
+        };
+        let name = |b: &Binding| {
+            let f = b
+                .file
+                .as_ref()
+                .map(|f| f.file_name().unwrap().to_string_lossy());
+            (f.unwrap_or_default().to_string(), b.none.clone())
+        };
+        let uart = of("/u", Some("dma-names"));
+        assert_eq!(name(&uart).0, "st,stm32-uart.yaml");
+        let bindings = dunce::canonicalize(source.join("Documentation/devicetree/bindings"));
+        let serial = bindings.unwrap().join("serial/serial.yaml");
+        let inc: Vec<_> = uart
+            .includes
+            .iter()
+            .map(|i| (&*i.name, i.file.as_ref()))
+            .collect();
+        assert_eq!(inc, [("serial.yaml", Some(&serial))]);
+        assert!(uart.missing.is_empty() && uart.required.is_empty() && uart.optional.is_empty());
+        let dma = uart.property.unwrap();
+        assert_eq!(
+            (dma.name.as_str(), dma.choices),
+            ("dma-names", vec!["rx".into(), "tx".into()])
+        );
+        assert_eq!(name(&of("/t/pwm", None)).0, "st,stm32-timers.yaml");
+        assert_eq!(name(&of("/w", None)).0, "acme-widget.txt");
+        // A child schema counts under the nearest node above with compatibles, and the first
+        // compatible with a binding wins, even a legacy one.
+        assert_eq!(name(&of("/t2/mid/pwm", None)).0, "st,stm32-timers.yaml");
+        assert_eq!(name(&of("/x", None)).0, "acme-widget.txt");
+        let dcd = of("/u", Some("dcd-gpios")).property.unwrap();
+        assert_eq!(dcd.from.as_deref(), Some("serial.yaml"));
+        let none = |s: &str| (String::new(), Some(s.to_string()));
+        assert_eq!(name(&of("/l", None)), none("no binding found for legacy"));
+        assert_eq!(name(&of("/plain", None)), none("no binding: no compatible"));
+        assert_eq!(name(&of("/", None)), (String::new(), None));
+
+        // A kernel source tree without bindings names none.
+        let mut q = Project::open(&file, None, &cfg).unwrap();
+        q.tree = Tree::Annotated;
+        q.context = crate::project::Context::Kernel(crate::kernel::Kernel {
+            dir: dir.clone(),
+            source: dir.clone(),
+            arch: "arm".into(),
+        });
+        let u = q.merged.path_at(q.merged.find_path("/u").unwrap().row);
+        let b = binding_of(&q, &q.merged.chain(&u), None);
+        assert!(b.file.is_none() && b.none.is_none(), "{:?}", b.none);
+
+        let blob = fixtures.join("blob/zephyr.dtb");
+        let p = Project::open(&blob, None, &cfg).unwrap();
+        let n = p
+            .merged
+            .walk()
+            .find(|n| n.path != "/" && n.compatibles().next().is_some())
+            .unwrap();
+        let chain = p.merged.chain(&p.merged.path_at(n.row));
+        let b = binding_of(&p, &chain, None);
+        assert!(b.file.is_none() && b.none.is_none(), "{:?}", b.none);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

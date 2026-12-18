@@ -295,6 +295,34 @@ fn first(app: &App, f: impl Fn(&App, &Node) -> bool) -> Option<String> {
         .map(|n| n.path.clone())
 }
 
+/// Files on the STM32MP135F-DK tree of the kernel build `DTECTIVE_LINUX_BUILD`, else
+/// `~/Work/linux-build/arm-multi_v7`: the kernel schemas.
+fn kernel_files(g: &mut Gallery, w: u16) {
+    g.section("Files · MP135 kernel build (stm32mp135f-dk.dtb)");
+    let build = std::env::var_os("DTECTIVE_LINUX_BUILD").filter(|v| !v.is_empty());
+    let home =
+        || Some(PathBuf::from(std::env::var_os("HOME")?).join("Work/linux-build/arm-multi_v7"));
+    let dtb = build.map(PathBuf::from).or_else(home).unwrap_or_default();
+    let dtb = dtb.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
+    let Ok(mut app) = App::open(&dtb, None, Config::default()) else {
+        return g.note(
+            "Files · MP135 kernel build".into(),
+            format!("no {}", dtb.display()),
+        );
+    };
+    let cases = [
+        ("one include", "ethernet1".into(), None),
+        ("two includes", "sdmmc1".into(), None),
+        ("no include", "dcmipp".into(), None),
+        ("cursor on a property", "ethernet1".into(), Some("snps,pbl")),
+        ("no binding: simple-bus", "/soc".into(), None),
+        ("no binding: no compatible", "/chosen".into(), None),
+        ("no binding found", "/options/u-boot".into(), None),
+        ("root", "/".into(), Some("model")),
+    ];
+    info(g, &mut app, B::Files, &cases, w);
+}
+
 #[test]
 #[ignore = "writes target/gallery.html; run with `cargo test gallery::gallery -- --ignored`"]
 fn gallery() {
@@ -372,6 +400,7 @@ fn gallery() {
         ("faults.dts, required missing", "usart1".into(), None),
     ];
     info(&mut g, &mut faults, B::Files, &cases, w);
+    kernel_files(&mut g, w);
     g.section("Files · nRF54H20 (big/nrf54h20dk-all)");
     match scanned(&dtective::build_dir(NRF)) {
         Some(mut app) => {

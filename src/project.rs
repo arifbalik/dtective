@@ -23,6 +23,7 @@ use crate::explain::{self, Explained};
 use crate::kconfig;
 use crate::kernel::{self, Kernel};
 use crate::kind;
+use crate::linux_binding;
 use crate::source::{self, Built, Doc, Node, Property, squash};
 use crate::usage::{self, How, Index, Use};
 
@@ -76,6 +77,8 @@ pub struct Project {
     cmake: OnceCell<BTreeMap<String, String>>,
     /// Source files read for their blocks and values as written; `None` when one does not read.
     written: RefCell<HashMap<PathBuf, Option<(String, Doc)>>>,
+    /// The kernel bindings of the tree's compatibles, read when first asked for.
+    linux: OnceCell<linux_binding::Bindings>,
 }
 
 /// Where a tree comes from.
@@ -290,6 +293,7 @@ impl Project {
             functions: OnceCell::new(),
             cmake: OnceCell::new(),
             written: RefCell::default(),
+            linux: OnceCell::new(),
         };
         p.read_built();
         p.watch.add(p.inputs());
@@ -365,6 +369,7 @@ impl Project {
         (self.kinds, self.cmake) = (OnceCell::new(), OnceCell::new());
         self.binding_index = binding::Index::new(&self.binding_dirs);
         self.bindings = OnceCell::new();
+        self.linux = OnceCell::new();
         self.read_built();
         changed.map_err(|e| format!("{e:#}"))
     }
@@ -654,6 +659,19 @@ impl Project {
     /// The binding of `n` as [`binding::shown`] gives it, as the checks use it.
     pub fn node_binding(&self, n: &Node) -> Option<Binding> {
         binding::shown(n, &self.merged, &|c| self.all(c))
+    }
+
+    /// The kernel bindings of the tree's compatibles, from the kernel source tree; `None` for a
+    /// tree without one or a source tree without a bindings directory.
+    pub fn linux_bindings(&self) -> Option<&linux_binding::Bindings> {
+        let Context::Kernel(k) = &self.context else {
+            return None;
+        };
+        let b = self.linux.get_or_init(|| {
+            let all: Vec<&str> = self.merged.walk().flat_map(Node::compatibles).collect();
+            linux_binding::scan(&k.source, &all)
+        });
+        (!b.root.as_os_str().is_empty()).then_some(b)
     }
 
     /// Every node's kind, by path.

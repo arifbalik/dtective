@@ -472,7 +472,12 @@ impl Built {
                 if full != path || !(out.is_empty() || writes) {
                     continue;
                 }
+                // dtc drops a `name` property, which must repeat the node's name.
+                let named = merged
+                    .find_path(path)
+                    .is_some_and(|m| m.prop("name").is_some());
                 let mut props = n.props.clone();
+                props.retain(|p| named || p.name != "name");
                 for p in &mut props {
                     p.origin = Some(self.at(p.row));
                 }
@@ -1217,6 +1222,24 @@ mod tests {
             let seen: Vec<_> = layers.iter().map(|l| l.file.to_str().unwrap()).collect();
             assert_eq!(seen, ["/b/app.overlay"], "{delete}");
         }
+    }
+
+    /// dtc drops a `name` property that repeats the node's name, so it is no layer's write when
+    /// the merged tree has none; a tree that keeps it, as Zephyr's does, keeps the write.
+    #[test]
+    fn layers_without_a_name_property_dtc_dropped() {
+        let built = Built::new(
+            "/ { memory@0 { name = \"memory\"; reg = <0>; }; };",
+            Path::new("a.dts"),
+        );
+        let names = |merged: &str| {
+            let layers = built.layers(&parse(merged), "/memory@0");
+            let props = layers[0].props.iter().map(|p| p.name.clone());
+            props.collect::<Vec<_>>()
+        };
+        assert_eq!(names("/ { memory@0 { reg = <0>; }; };"), ["reg"]);
+        let kept = "/ { memory@0 { name = \"memory\"; reg = <0>; }; };";
+        assert_eq!(names(kept), ["name", "reg"]);
     }
 
     /// The MP135 build: uart4 from the SoC file, then the board's `&uart4`.

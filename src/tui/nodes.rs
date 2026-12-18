@@ -266,7 +266,7 @@ impl App {
         let f = self.nodes.filters;
         if f.devices {
             match &self.p.index {
-                _ if self.p.build.is_none() => {
+                _ if self.p.build().is_none() => {
                     return Some("no build: devices come from a build directory".into());
                 }
                 None => return Some("scanning the build…".into()),

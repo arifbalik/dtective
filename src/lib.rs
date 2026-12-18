@@ -12,6 +12,7 @@ pub mod effect;
 pub mod explain;
 pub mod fix;
 pub mod kconfig;
+pub mod kernel;
 pub mod kind;
 pub mod pin;
 pub mod project;

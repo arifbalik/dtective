@@ -580,7 +580,7 @@ pub fn kconfig(p: &Project, n: &Node) -> Kconfig {
         })
         .collect();
     let who = who(n).to_string();
-    let conf = p.build.as_ref().and_then(|b| b.conf_file.as_ref());
+    let conf = p.build().and_then(|b| b.conf_file.as_ref());
     let conf = conf
         .and_then(|c| c.file_name())
         .map(|c| c.to_string_lossy());
@@ -751,7 +751,7 @@ pub enum Mark {
 pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
     let mut notes = Vec::new();
     match &p.index {
-        None if p.build.is_some() => notes.push(Note::new("scanning the build…")),
+        None if p.build().is_some() => notes.push(Note::new("scanning the build…")),
         Some(Err(e)) => notes.push(Note {
             text: e.clone(),
             error: true,
@@ -761,7 +761,7 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
         )),
         _ => {}
     }
-    if p.kconfig.is_none() && p.build.is_some() {
+    if p.kconfig.is_none() && p.build().is_some() {
         notes.push(Note::new("Reading the Kconfig files."));
     }
     let mine = |q: &&Problem| q.kind == Check::Boot && q.node == n.path;
@@ -787,10 +787,10 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
             How::Requires(_) | How::RequiredBy(_) | How::Image { .. }
         )
     };
-    let scanned = p.index.is_some() || p.build.is_none();
+    let scanned = p.index.is_some() || p.build().is_none();
     if scanned && uses.iter().all(|u| graph(&u)) {
         c.summary = Some(
-            match (&p.build, uses.is_empty()) {
+            match (p.build(), uses.is_empty()) {
                 (None, _) => {
                     "No other node refers to this one. Open a build directory to see the \
                      drivers, code and Kconfig lines that use it."
@@ -930,7 +930,7 @@ fn tooling(p: &Project, uses: &[Use]) -> Vec<Section> {
     };
     // A file of the build by its path in the build directory.
     let in_build = |u: &Use| {
-        let b = (p.build.as_ref()).and_then(|b| u.file.strip_prefix(&b.dir).ok());
+        let b = p.build().and_then(|b| u.file.strip_prefix(&b.dir).ok());
         let f = b.map_or_else(|| p.rel(&u.file), crate::slashed);
         format!("{f}:{}", u.line.unwrap_or(1))
     };
@@ -990,7 +990,7 @@ fn tooling(p: &Project, uses: &[Use]) -> Vec<Section> {
     out.push(s);
 
     // Test files by their path from above the application directory.
-    let app = p.build.as_ref().and_then(|b| b.app_dir.parent());
+    let app = p.build().and_then(|b| b.app_dir.parent());
     let in_app = |f: &Path| {
         let r = app.and_then(|a| f.strip_prefix(a).ok());
         r.map_or_else(|| p.rel(f), crate::slashed)

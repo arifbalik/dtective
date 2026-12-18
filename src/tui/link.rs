@@ -452,7 +452,7 @@ impl App {
     /// the build log.
     fn generated(&self) -> Vec<(String, PathBuf, usize)> {
         let mut files = vec![self.p.dts.clone()];
-        if let Some(b) = &self.p.build {
+        if let Some(b) = self.p.build() {
             let generated = "zephyr/include/generated/zephyr/devicetree_generated.h";
             files.extend([b.dir.join("zephyr/.config"), b.dir.join(generated)]);
         }
@@ -573,6 +573,7 @@ mod tests {
     use super::super::tests::{FIXTURE, area, draw, key as press, text, tsc, uart4};
     use super::*;
     use dtective::build::Build;
+    use dtective::project::Context;
     use ratatui::crossterm::event::{
         Event, KeyModifiers as M, MouseButton, MouseEvent, MouseEventKind as Mk,
     };
@@ -954,7 +955,7 @@ mod tests {
             binding_dirs: Vec::new(),
             west_root: Some("/ws".into()),
         };
-        app.p.build = Some(build("/ws/apps/blinky"));
+        app.p.context = Context::Zephyr(build("/ws/apps/blinky"));
         let t = title(&mut app);
         assert!(
             t.ends_with(" blinky · stm32mp135f_dk · zephyr/build "),

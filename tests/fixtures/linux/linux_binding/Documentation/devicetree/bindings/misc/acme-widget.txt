@@ -1,0 +1,4 @@
+Written for dtective's tests, not taken from the kernel: a legacy text binding.
+
+Required properties:
+- compatible: "acme,widget"

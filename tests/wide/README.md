@@ -76,21 +76,22 @@ builds there go further than the expected file says until it is updated from the
 
 ## Linux
 
-`linux.sh` runs `node --all` and `problems` with `--json` on every dtb under `arch/*/boot/dts` of the kernel build
-directories it is given, and writes `summary.txt` with one section per build directory:
+`linux.sh` runs `node --all`, `problems` and `pins` with `--json` on every dtb under `arch/*/boot/dts` of the kernel
+build directories it is given, and writes `summary.txt` with one section per build directory:
 
 - the kernel release and the version of the build's own dtc
 - the command runs that exited 0 (or 1 for `problems`, which means it found problems) and those that failed, and
   the number of runs that panicked
 - facts by category: how each dtb was read, with its origins or from the blob and why, the panics and non-zero exits
-  by message, dtc's syntax errors and its other problems by group, and the dtbs whose tree differs from the blob in
-  its number of nodes or properties
+  by message, dtc's syntax errors, the other problems (dtc's and pin conflicts) by group, the dtbs that use no
+  pin, and the dtbs whose tree differs from the blob in its number of nodes or properties
 - the ten slowest dtbs and the time of all the runs
 
 The command line does not show the parse errors of dtc's annotated text, so the last count stands in for them: a
 parse error leaves nodes or properties out. The blob side is the dtb as the build's dtc prints it, and dtective's
 side is the properties in effect in each node's file rows. dtc adds `phandle` and the contents of `__symbols__` and
-the fixup nodes itself, so both sides leave them out.
+the fixup nodes itself, so both sides leave them out. A tree read from the blob has no file rows, so only its nodes
+are compared.
 
 `linux.sh BUILD_DIR...` scans and writes the summary, `linux.sh scan BUILD_DIR...` only scans, and
 `linux.sh summary` writes the summary of the last scan again. It needs `jq`, a release build and kernel build

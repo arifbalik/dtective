@@ -716,7 +716,8 @@ what holds each pin in the kernel, and mark a pin where the kernel and the tree 
 `ssh:HOST` in place of a build reads the tree of a running system with the system's `ssh`, and `/sys/firmware/fdt`
 reads the system dtective runs on, such as a board with the 32-bit Arm binary from [install.md](install.md). Only root
 may read `/sys/firmware/fdt`, so the host is usually `root@HOST`. One walk reads the blob, the device the kernel made
-for each node and its driver, the deferred probe list and the pin map from debugfs, and `/proc/config.gz`.
+for each node and its driver, the deferred probe list and the pin map from debugfs, `/proc/config.gz`, and the
+kernel's module files in `/lib/modules`, which name the module that would drive each node.
 
 ```sh
 dtective ssh:root@mp135
@@ -743,6 +744,18 @@ and matches each phandle of the live tree by the node it points at:
 dtective ssh:root@mp135 --build arch/arm/boot/dts/st/stm32mp135f-dk.dtb
 dtective diff arch/arm/boot/dts/st/stm32mp135f-dk.dtb ssh:root@mp135
 ```
+
+### Building a kernel for the live tree
+
+How much the live tree shows depends on how the kernel and the image on the system were built:
+
+| Build with | With it | Without it |
+|------|------|------|
+| `CONFIG_IKCONFIG` and `CONFIG_IKCONFIG_PROC`, for `/proc/config.gz` | With `--build`, Kconfig gives each symbol's value in the running kernel. | Kconfig gives the values in the build's `.config`. |
+| The dtb built with symbols: `DTC_FLAGS=-@ make dtbs`, or `KERNEL_DTC_FLAGS = "-@"` in Yocto | Nodes go by the labels in the blob's `__symbols__`. | Nodes go by path, unless `--build` gives the labels. |
+| `CONFIG_DEBUG_FS`, with debugfs mounted on `/sys/kernel/debug` | Deferred probes show with the kernel's reason, and pins with what holds them, from `devices_deferred`, `pinctrl/*/pinmux-pins` and `gpio`. | A device without a driver is `?`, and pins show as the tree claims them. |
+| The modules installed with `make modules_install`, whose depmod writes `modules.alias` beside `modules.builtin.modinfo` in `/lib/modules/<release>` | Without `--build`, Context names the module that would drive a node and says whether it is loaded or built in. If `modules.builtin.modinfo` lists the `of:` aliases of built-in code, Context also says when no module matches a device that has no driver. | The explorer's status line says that drivers are named only when bound. |
+| A root login over ssh, as only root may read `/sys/firmware/fdt` | dtective reads the tree. | dtective stops and asks for `ssh:root@HOST`. |
 
 ### Zephyr only
 

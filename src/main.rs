@@ -350,7 +350,8 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             }
         }
         "node" => {
-            let p = load(&a, true)?;
+            let mut p = load(&a, true)?;
+            dtective::linux_used::load(&mut p);
             let (prop, problems) = (a.prop.as_deref(), report::problems(&p));
             if a.all {
                 let r: Vec<_> = (p.merged.walk())

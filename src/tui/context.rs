@@ -37,6 +37,7 @@ pub(super) fn context_lines(
         Mark::Text => "~".bold(),
         Mark::Node => "&".fg(c.ok),
         Mark::NotRun => "○".fg(c.muted),
+        Mark::None => "".into(),
     };
     let mut skipped = false;
     for s in &x.sections {
@@ -51,10 +52,15 @@ pub(super) fn context_lines(
             let pad = if g.dir.is_some() { "    " } else { "  " };
             for i in &g.items {
                 let line = match (s.tooling, i.mark) {
+                    (false, Mark::None) => Line::from(vec![
+                        format!("  {}  ", i.what).into(),
+                        i.note.clone().fg(c.muted),
+                    ]),
                     (false, m) => Line::from(vec![
                         "    ".into(),
                         mark(m),
                         format!(" {}  ", i.what).into(),
+                        i.parts.join(" · ").into(),
                         fit(&i.note, 64).fg(c.muted),
                     ]),
                     (true, Mark::NotRun) => {
@@ -89,6 +95,14 @@ pub(super) fn context_lines(
         mark(Mark::Node),
         " node".fg(c.muted),
     ];
+    // A kernel tree's Context names no nodes, and shows no legend while it has nothing.
+    if x.kernel {
+        if x.sections.is_empty() {
+            return (out, opens, 0..0);
+        }
+        legend.truncate(3);
+        legend.push(" text match".fg(c.muted));
+    }
     if skipped {
         legend.push("  ○ not run".fg(c.muted));
     }

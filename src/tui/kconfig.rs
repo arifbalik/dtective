@@ -8,7 +8,7 @@ use dtective::report::{self, Driver};
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 
-use super::{App, dim, note};
+use super::{App, dim, note, used_by};
 
 impl App {
     /// `?` in the Kconfig block: the symbols naming the node's `DT_HAS` symbols, each as its
@@ -16,6 +16,9 @@ impl App {
     pub(super) fn kconfig_entry(c: &Colors, k: &report::Kconfig) -> Vec<Line<'static>> {
         if let Some(n) = &k.note {
             return vec![note(c, n)];
+        }
+        if let Some(x) = &k.kernel {
+            return used_by::entries(c, x);
         }
         let mut out = Vec::new();
         for l in &k.entries {
@@ -33,14 +36,8 @@ impl App {
                 out.push(dim(c, "  no Kconfig symbol of this build depends on it"));
             }
             for e in &l.symbols {
-                let s = &e.symbol;
-                out.extend([Line::default(), symbol(c, &s.name, &s.value)]);
-                out.extend(s.prompt.iter().map(|p| dim(c, format!("  \"{p}\""))));
-                out.push(dim(c, format!("  {}", s.place)));
-                out.extend(e.attrs.iter().map(|a| match &a.place {
-                    Some(at) => dim(c, format!("  {}  ({at})", a.text)),
-                    None => dim(c, format!("  {}", a.text)),
-                }));
+                out.push(Line::default());
+                out.extend(entry_lines(c, e));
             }
         }
         if !k.why.is_empty() {
@@ -58,6 +55,19 @@ impl App {
     }
 }
 
+/// A Kconfig entry: its value, prompt and place, then its lines.
+pub(super) fn entry_lines(c: &Colors, e: &report::FullEntry) -> Vec<Line<'static>> {
+    let s = &e.symbol;
+    let mut out = vec![symbol(c, &s.name, &s.value)];
+    out.extend(s.prompt.iter().map(|p| dim(c, format!("  \"{p}\""))));
+    out.push(dim(c, format!("  {}", s.place)));
+    out.extend(e.attrs.iter().map(|a| match &a.place {
+        Some(at) => dim(c, format!("  {}  ({at})", a.text)),
+        None => dim(c, format!("  {}", a.text)),
+    }));
+    out
+}
+
 /// The Kconfig block, one line per symbol: the drivers the node needs, or why none is built and
 /// the line to add; the symbols the devicetree switches for it; and the `DT_HAS` symbols it
 /// comes from. Also the Kconfig line each underlined symbol leads to.
@@ -69,6 +79,9 @@ pub(super) fn kconfig_lines(
     use kconfig::Via;
     if let Some(n) = &k.note {
         return (vec![note(c, n)], Vec::new());
+    }
+    if let Some(x) = &k.kernel {
+        return used_by::kconfig_lines(c, x, false);
     }
     let (mut out, mut jumps) = (Vec::new(), Vec::new());
     let mut name = |s: &str, f: &Path, l: usize| {
@@ -272,6 +285,9 @@ pub(super) fn kconfig_lines(
 
 /// The Kconfig files `k` names: where its symbols are defined and where its conditions are.
 pub(super) fn kconfig_files(k: &report::Kconfig) -> Vec<PathBuf> {
+    if let Some(x) = &k.kernel {
+        return used_by::files(x);
+    }
     let mut out = Vec::new();
     for d in &k.drivers {
         match d {

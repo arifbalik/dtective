@@ -224,6 +224,61 @@ fn info(g: &mut Gallery, app: &mut App, b: B, cases: &[(&str, String, Option<&st
     }
 }
 
+/// The Kconfig and Context blocks of a kernel build's nodes, `w` wide, once the whole tree is
+/// searched for each, and the whole screen: the MP135F-DK dtb of `DTECTIVE_LINUX_BUILD`, else of
+/// `~/Work/linux-build/arm-multi_v7`.
+fn kernel(g: &mut Gallery, w: u16) {
+    let dir = dtective::kernel::linux_build();
+    let dtb = dir.map(|d| d.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb"));
+    let app = dtb
+        .filter(|d| d.is_file())
+        .and_then(|d| App::open(&d, None, Config::default()).ok());
+    let Some(mut app) = app else {
+        return g.note(
+            "kernel build".into(),
+            "no kernel build with stm32mp135f-dk.dtb",
+        );
+    };
+    settle(&mut app);
+    let searching = |app: &App| {
+        let n = app.selected();
+        n.is_some_and(|n| {
+            app.context_report(n)
+                .notes
+                .iter()
+                .any(|n| n.text.starts_with("searching"))
+        })
+    };
+    let cases = [
+        ("built in, a fallback and a text match", "ethernet1"),
+        ("module", "dcmipp"),
+        ("okay node, symbol not set", "goodix"),
+        ("no driver", "crc1"),
+        ("AMBA device, by its peripheral id", "sdmmc1"),
+        (
+            "AMBA device without a peripheral id",
+            "/soc/bus@50080000/etm@500dc000",
+        ),
+        ("no compatible", "/chosen"),
+    ];
+    for (case, key) in cases {
+        cursor(&mut app, key, None);
+        let start = Instant::now();
+        while searching(&app) && start.elapsed() < std::time::Duration::from_secs(60) {
+            app.landed();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for b in [B::Kconfig, B::Context] {
+            info(g, &mut app, b, &[(case, key.into(), None)], w);
+        }
+    }
+    cursor(&mut app, "ethernet1", None);
+    g.tile(
+        "whole screen · ethernet1 · 220x55".into(),
+        draw(&mut app, 220, 55),
+    );
+}
+
 /// Each Nodes view `w` by `h`, the tree also with each filter on and Kind and Board with okay
 /// only, node `key` selected before each, then Board with its first pin picked and its users in
 /// Context: the whole screen, or the Nodes block alone.
@@ -567,6 +622,9 @@ fn gallery() {
         &[("file opened alone", "uart4".into(), None)],
         w,
     );
+
+    g.section("Kconfig and Context · kernel build (stm32mp135f-dk.dtb)");
+    kernel(&mut g, w);
 
     // 5. Problems panel and the build error popup.
     g.section("Problems");

@@ -462,6 +462,9 @@ pub struct Kconfig {
     pub entries: Vec<Entries>,
     /// Why the node gets no device, besides a status that is not okay.
     pub why: Vec<String>,
+    /// A kernel tree's drivers in place of the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<crate::linux_used::Kconfig>,
 }
 
 /// A Kconfig symbol where it is defined, with its prompt and `.config` value.
@@ -564,6 +567,9 @@ pub struct Attr {
 
 /// The node's Kconfig link.
 pub fn kconfig(p: &Project, n: &Node) -> Kconfig {
+    if let Some(k) = crate::linux_used::kconfig(p, n) {
+        return k;
+    }
     let index = match p.kconfig_for(n) {
         Ok(i) => i,
         Err(note) => {
@@ -695,6 +701,7 @@ pub fn kconfig(p: &Project, n: &Node) -> Kconfig {
         symbols: r.links.iter().map(dt_has).collect(),
         entries,
         why,
+        kernel: None,
     }
 }
 
@@ -735,6 +742,9 @@ pub struct Context {
     /// What the node lacks, when nothing but its dependencies uses it.
     pub summary: Option<String>,
     pub sections: Vec<Section>,
+    /// A kernel tree's driver story: no sections from other uses, a shorter legend.
+    #[serde(skip)]
+    pub kernel: bool,
 }
 
 /// A dependency chain that keeps the node from being ready at boot, and its fix.
@@ -785,6 +795,8 @@ pub enum Mark {
     Node,
     /// `○` a use that does not apply: a CMake call that does not run, a disabled image.
     NotRun,
+    /// No mark: a compatible no driver matches, with why in the note.
+    None,
 }
 
 /// Node `n`'s Context, from what uses it.
@@ -820,6 +832,7 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
         not_ready,
         summary: None,
         sections: Vec::new(),
+        kernel: false,
     };
     let graph = |u: &&Use| {
         matches!(
@@ -827,7 +840,11 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
             How::Requires(_) | How::RequiredBy(_) | How::Image { .. }
         )
     };
-    let scanned = p.index.is_some() || p.build().is_none();
+    let kernel = crate::linux_used::context(p, n, uses, &mut c);
+    if c.kernel {
+        return c;
+    }
+    let scanned = !kernel && (p.index.is_some() || p.build().is_none());
     if scanned && uses.iter().all(|u| graph(&u)) {
         c.summary = Some(
             match (p.build(), uses.is_empty()) {
@@ -950,7 +967,7 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
 
 /// `item` added to the last of `groups` when it has the same directory, else to a new one; an
 /// item with no directory joins the last group.
-fn add(groups: &mut Vec<Group>, dir: Option<String>, item: Item) {
+pub(crate) fn add(groups: &mut Vec<Group>, dir: Option<String>, item: Item) {
     match groups.last_mut() {
         Some(g) if dir.is_none() || g.dir == dir => g.items.push(item),
         _ => groups.push(Group {

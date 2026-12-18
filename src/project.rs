@@ -79,6 +79,8 @@ pub struct Project {
     written: RefCell<HashMap<PathBuf, Option<(String, Doc)>>>,
     /// The kernel bindings of the tree's compatibles, read when first asked for.
     linux: OnceCell<linux_binding::Bindings>,
+    /// A kernel build's compiled drivers: `None` until scanned.
+    pub drivers: Option<Result<std::sync::Arc<crate::linux_used::Drivers>, String>>,
 }
 
 /// Where a tree comes from.
@@ -211,6 +213,7 @@ pub enum Done {
     Log(Result<Vec<Explained>, String>),
     Index(Result<Index, String>),
     Kconfig(Result<kconfig::Index, String>),
+    Drivers(Result<std::sync::Arc<crate::linux_used::Drivers>, String>),
 }
 
 /// What the build scans need, owned, so that they can run on other threads.
@@ -294,6 +297,7 @@ impl Project {
             cmake: OnceCell::new(),
             written: RefCell::default(),
             linux: OnceCell::new(),
+            drivers: None,
         };
         p.read_built();
         p.watch.add(p.inputs());
@@ -537,6 +541,7 @@ impl Project {
                 self.recheck_ready();
                 self.explain_log();
             }
+            Done::Drivers(r) => self.drivers = Some(r),
         }
     }
 

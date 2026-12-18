@@ -137,12 +137,28 @@ pub fn node(ink: Ink, p: &Project, r: &NodeReport, prop: Option<&str>) -> String
     };
     // The full Kconfig entries, as the `?` popup shows them, when there are any.
     let k = &r.kconfig;
-    let entries = (!k.entries.is_empty() || !k.why.is_empty()).then(|| App::kconfig_entry(c, k));
+    let defined = k
+        .kernel
+        .iter()
+        .flat_map(|x| &x.symbols)
+        .any(|s| s.entry.is_some());
+    let entries =
+        (!k.entries.is_empty() || !k.why.is_empty() || defined).then(|| App::kconfig_entry(c, k));
+    // A kernel tree's Makefile line beside its place, no block for a node without a driver,
+    let kconfig = match &k.kernel {
+        Some(x) => Some(super::used_by::kconfig_lines(c, x, true).0).filter(|l| !l.is_empty()),
+        None => Some(kconfig_lines(c, k).0),
+    };
+    // and no legend after a kernel tree's Context.
+    let mut context = context_lines(c, &r.context).0;
+    if r.context.kernel && !r.context.sections.is_empty() {
+        context.pop();
+    }
     let blocks = [
         ("Files", Some(files.into_iter().map(|r| r.0).collect())),
-        ("Kconfig", Some(kconfig_lines(c, k).0)),
+        ("Kconfig", kconfig),
         ("Kconfig entries", entries),
-        ("Context", Some(context_lines(c, &r.context).0)),
+        ("Context", Some(context)),
         (
             "Problems",
             Some(problem_list(c, &problems, WIDTH.into(), None).0),

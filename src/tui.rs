@@ -14,6 +14,7 @@ mod nodes;
 mod palette;
 mod problems;
 pub mod text;
+mod used_by;
 mod viewer;
 
 use std::cell::RefCell;
@@ -212,7 +213,7 @@ impl App {
     /// Take what the background scans and checks have done, and start the scans a reload asked
     /// for; true when anything came.
     fn landed(&mut self) -> bool {
-        let checked = |p: &Project| (p.dtc.is_some(), p.explained.is_some());
+        let checked = |p: &Project| (p.dtc.is_some(), p.explained.is_some(), p.drivers.is_some());
         let before = checked(&self.p);
         self.poll_checks();
         let mut new = checked(&self.p) != before;
@@ -220,6 +221,10 @@ impl App {
         let kconfig = joined(&mut self.kloading).map(Done::Kconfig);
         for d in index.into_iter().chain(kconfig) {
             self.p.take(d);
+            self.refresh();
+            new = true;
+        }
+        if dtective::linux_used::landed(&self.p) {
             self.refresh();
             new = true;
         }
@@ -756,7 +761,22 @@ impl App {
                 " · ".fg(c.muted),
                 format!("{} ", last(Path::new(&self.p.rel(&b.dir)), 2)).into(),
             ]),
-            None => Line::default(),
+            // The dtb's name, the kernel release and the build dir.
+            None => match &self.p.context {
+                dtective::project::Context::Kernel(k) => Line::from(vec![
+                    self.p
+                        .dts
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .bold(),
+                    " · ".fg(c.muted),
+                    dtective::linux_used::release(k).into(),
+                    " · ".fg(c.muted),
+                    format!("{} ", last(&k.dir, 1)).into(),
+                ]),
+                _ => Line::default(),
+            },
         };
         let fits = what.width() <= usize::from(right.width);
         f.render_widget(if fits { what.right_aligned() } else { what }, right);
@@ -1718,6 +1738,48 @@ mod tests {
     }
 
     /// Wait for dtc and the build log, which run in the background.
+    /// On a kernel build, the explorer redraws when the compiled drivers land and again when the
+    /// search for the selected node lands, with no key pressed.
+    #[test]
+    fn kernel_scans_land_without_a_key() {
+        let dtb = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/used-by/build/arch/arm/boot/dts/acme.dtb"
+        );
+        let mut app = App::open(Path::new(dtb), None, Config::default()).unwrap();
+        let row = app.p.find("/card@3000").unwrap().row;
+        app.focus = B::Sources;
+        app.goto_row(row);
+        let shown = |app: &App| {
+            let x = app.context_report(app.selected().unwrap());
+            let items = x
+                .sections
+                .iter()
+                .flat_map(|s| &s.groups)
+                .flat_map(|g| &g.items);
+            let notes = x.notes.iter().map(|n| n.text.clone());
+            notes
+                .chain(items.map(|i| i.what.clone()))
+                .collect::<Vec<_>>()
+        };
+        let (start, mut seen) = (std::time::Instant::now(), vec![shown(&app)]);
+        while seen.len() < 3 && start.elapsed() < Duration::from_secs(60) {
+            let new = app.landed();
+            let now = shown(&app);
+            if Some(&now) != seen.last() {
+                assert!(new, "no redraw for {now:?}");
+                seen.push(now);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let want = [
+            vec!["scanning the build…"],
+            vec!["searching the kernel tree…"],
+            vec!["mmc-core.c:23"],
+        ];
+        assert_eq!(seen, want);
+    }
+
     pub(super) fn settle(app: &mut App) {
         let start = std::time::Instant::now();
         while app.problems.running.is_some() && start.elapsed() < Duration::from_secs(60) {

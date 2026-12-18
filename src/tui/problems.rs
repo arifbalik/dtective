@@ -37,6 +37,10 @@ impl App {
     pub(super) fn check(&mut self) {
         let slow = self.p.check();
         let (tx, rx) = mpsc::channel();
+        if let Some(s) = dtective::linux_used::scan(&self.p) {
+            let tx = tx.clone();
+            std::thread::spawn(move || drop(tx.send(s.run(true))));
+        }
         std::thread::spawn(move || slow.run(|d| drop(tx.send(d))));
         self.problems.running = Some(rx);
         self.refresh();

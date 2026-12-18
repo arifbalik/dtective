@@ -226,7 +226,7 @@ pub fn github(p: &Project, r: &Problems) -> String {
 }
 
 /// The pins two enabled nodes set up at run time, each user on a line with the line that claims
-/// the pin, then every pin in port order with its users.
+/// the pin, then every pin in port order with its users, when there are any.
 pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
     let (c, kinds) = (&ink.c, p.kinds());
     let family = |n: &str| kinds.get(n).map(|k| k.family);
@@ -240,9 +240,8 @@ pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
             c.muted
         }),
     ])];
-    if !p.zephyr() {
-        let undecoded = dtective::pin::undecoded(&p.merged).into_iter();
-        lines.extend(undecoded.map(|u| dtective::pin::not_decoded(u).fg(c.muted).into()));
+    for note in report::pin_notes(p) {
+        lines.push(note.fg(c.muted).into());
     }
     // A node once per pin, by a claim in the conflict; one that holds the pin only in another
     // pinctrl state takes no part.
@@ -257,10 +256,14 @@ pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
     let wf = all.iter().map(|u| u.what.len()).max().unwrap_or(0);
     let wp = all.iter().filter_map(|u| prop(u)).map(|p| p.len()).max();
     if n > 0 {
+        let settled = match p.zephyr() {
+            true => ": two enabled nodes set up the same pin, the one set up last wins",
+            false => ": two enabled nodes request the same pin, the second request fails",
+        };
         lines.push(Line::default());
         lines.push(Line::from(vec![
             "Conflicts".fg(c.error).bold(),
-            ": two enabled nodes set up the same pin, the one set up last wins".fg(c.error),
+            settled.fg(c.error),
         ]));
     }
     for r in bad {
@@ -277,6 +280,9 @@ pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
             sp.push(at.fg(c.muted));
             lines.push(Line::from(sp));
         }
+    }
+    if rows.is_empty() {
+        return ink.text(lines);
     }
     let w = rows.iter().map(|r| r.pin.len()).max().unwrap_or(0);
     lines.push(Line::default());

@@ -513,7 +513,7 @@ impl Project {
     pub fn check(&mut self) -> Slow {
         let found = match self.zephyr() {
             true => self.zephyr_checks(),
-            false => conflict::pins(&self.merged, &self.claims()),
+            false => conflict::pins(&self.merged, &self.claims(), true),
         };
         (self.checks, self.dtc, self.explained) = (found, None, None);
         let dir = match self.build() {

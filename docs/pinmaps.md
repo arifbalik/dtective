@@ -73,7 +73,9 @@ the lines that hold the fields, and a test checks that the header still holds th
 
 The kernel packs its pinctrl cells differently from Zephyr, so dtective reads a kernel tree with rows of its own,
 `KERNEL` in `src/pin.rs`, and never with the Zephyr rows in `LAYOUTS`. What was opened picks the table: a `.dtb` in a
-kernel build or a blob alone reads as a kernel tree, and a Zephyr build or a source file as a Zephyr one.
+kernel build, a blob alone or a live tree reads as a kernel tree, and a Zephyr build or a source file as a Zephyr one.
+On a live tree dtective shows the pins the tree claims, since it does not read the kernel's pin map yet, and a line
+under the Pins heading says so: `live pins not read yet: tree only`.
 
 On kernel trees dtective decodes the STM32 pin controllers. The kernel's `STM32_PINMUX` in
 `include/dt-bindings/pinctrl/stm32-pinfunc.h` puts `PIN_NO(port, line)`, port * 16 + line, above an eight bit mode,
@@ -91,7 +93,9 @@ line goes to standard error.
 
 Only the default pinctrl state claims pins on a kernel tree: sleep, idle and other states are left out. Disabled nodes
 still show their pins, dimmed, and stay out of conflicts, as on Zephyr. A node's pinctrl and GPIO on the same pin are
-not a conflict either, and two fixed regulators may share an enable GPIO, as the kernel lets them.
+not a conflict either, and the kernel lets regulators share an enable GPIO with each other or with a hog. On Zephyr
+the driver that sets a pin up last takes it, while the kernel refuses a second request for a pin, so a conflict on a
+kernel tree says that.
 
 ## Checking the headers
 

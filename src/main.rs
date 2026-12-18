@@ -410,9 +410,9 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
         "pins" => {
             let p = load(&a, false)?;
             let r = report::pins(&p, &|_| true);
-            if a.json && !p.zephyr() {
-                for c in dtective::pin::undecoded(&p.merged) {
-                    eprintln!("{NAME}: {}", dtective::pin::not_decoded(c));
+            if a.json {
+                for note in report::pin_notes(&p) {
+                    eprintln!("{NAME}: {note}");
                 }
             }
             let json: Vec<_> = r.iter().map(|r| tagged(&p, r)).collect();

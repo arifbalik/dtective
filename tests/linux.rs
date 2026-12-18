@@ -142,3 +142,28 @@ fn not_zephyr() {
     }
     std::fs::remove_dir_all(PathBuf::from(dts).parent().unwrap()).unwrap();
 }
+
+/// On the MP135F-DK kernel tree `pins` lists the pins and says how the kernel settles a conflict,
+/// `problems` says so in its why, and the text `board` has no Pins part, as on Zephyr.
+#[test]
+fn kernel_pins() {
+    let Some(build) = dtective::kernel::linux_build() else {
+        return;
+    };
+    let dtb = build.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
+    let dtb = dtb.to_str().unwrap();
+    let out = |args: &[&str]| String::from_utf8(run(args).stdout).unwrap();
+    let pins = out(&["pins", "--build", dtb]);
+    let settled = "Conflicts: two enabled nodes request the same pin, the second request fails\n";
+    assert!(pins.contains(settled), "{pins}");
+    let json: serde_json::Value =
+        serde_json::from_str(&out(&["pins", "--json", "--build", dtb])).unwrap();
+    assert!(json.as_array().unwrap().len() > 50, "{json}");
+    let problems = out(&["problems", "--build", dtb]);
+    assert!(
+        problems.contains("the second request for it fails, -EBUSY for a GPIO."),
+        "{problems}"
+    );
+    let board = out(&["board", "--build", dtb]);
+    assert!(!board.contains("Pins"), "{board}");
+}

@@ -77,7 +77,7 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 }
 
 /// A node's report says what the kernel made of it; a user that is not root gets one line and
-/// exit 1; diff against the board names what the bootloader changed; the Zephyr commands stop.
+/// exit 1; diff against the board names what the bootloader changed; pins are the tree's.
 #[test]
 fn live_tree_over_ssh() {
     let dir = scratch();
@@ -121,9 +121,13 @@ fn live_tree_over_ssh() {
     let err = String::from_utf8(o.stderr).unwrap();
     assert!(err.contains("diff with a live tree takes a .dtb"), "{err}");
 
+    // The pins are the tree's until the kernel's pin map is read.
     let o = run(&dir, &["pins", "--build", "ssh:board"]);
-    let err = String::from_utf8(o.stderr).unwrap();
-    assert!(err.contains("pins is Zephyr only; on a blob use"), "{err}");
-    assert_eq!(o.status.code(), Some(2));
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        text.contains("\nlive pins not read yet: tree only\n"),
+        "{text}"
+    );
+    assert_eq!(o.status.code(), Some(0));
     fs::remove_dir_all(&dir).unwrap();
 }

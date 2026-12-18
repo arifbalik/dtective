@@ -1001,15 +1001,12 @@ pub(super) fn board_rows(
         .collect();
     let bad: Vec<_> = pins.iter().filter(|r| r.conflict).collect();
     kids.extend(bad.iter().map(|r| pin(r)));
-    // A kernel tree's pin controllers whose cells are not read yet, one line each, first.
-    let undecoded = match p.zephyr() {
-        true => Vec::new(),
-        false => dtective::pin::undecoded(&p.merged),
-    };
-    let notes = undecoded
+    // What a tree that is not Zephyr's leaves out of its pins, one line each, first; with no
+    // pins, as the text board gives none, there is no Pins part.
+    let notes = report::pin_notes(p)
         .into_iter()
-        .map(|u| row(dtective::pin::not_decoded(u).fg(c.muted).into(), To::None));
-    kids.splice(0..0, notes);
+        .filter(|_| !pins.is_empty());
+    kids.splice(0..0, notes.map(|n| row(n.fg(c.muted).into(), To::None)));
     let mut line = vec![
         "Pins".fg(c.gpio).bold(),
         format!(" · {} used", pins.len()).fg(c.muted),

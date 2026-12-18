@@ -1264,7 +1264,7 @@ pub fn problems(p: &Project) -> Problems {
             edit: None,
         });
     }
-    // Only dtc checks a kernel's tree or a blob.
+    // Only dtc and the pin conflict check read a kernel's tree or a blob.
     let mut checked = match (p.zephyr(), p.has_bindings()) {
         (false, _) => Vec::new(),
         (true, true) => vec!["bindings, references".to_string()],
@@ -1276,7 +1276,7 @@ pub fn problems(p: &Project) -> Problems {
         Some(Err(e)) => format!("dtc failed: {e}"),
     });
     if !p.zephyr() {
-        checked.push("checks beyond dtc's own messages are Zephyr only".into());
+        checked.extend(["pin conflicts", "the other checks are Zephyr only"].map(String::from));
     }
     if let Some(log) = &p.log {
         let log = p.rel(log);
@@ -1354,6 +1354,23 @@ pub struct PinUser {
     /// The claim is one of a conflict.
     #[serde(skip)]
     pub conflict: bool,
+}
+
+/// The lines under the Pins heading of a tree that is not Zephyr's: that a live tree's pins are
+/// the tree's, its kernel's pin map not read yet, and each pin controller whose cells are not.
+pub fn pin_notes(p: &Project) -> Vec<String> {
+    let mut out = Vec::new();
+    if p.live.is_some() {
+        out.push("live pins not read yet: tree only".to_string());
+    }
+    if !p.zephyr() {
+        out.extend(
+            crate::pin::undecoded(&p.merged)
+                .into_iter()
+                .map(crate::pin::not_decoded),
+        );
+    }
+    out
 }
 
 /// The pins in port order with the claims `keep` keeps; the conflicts are among all claims.
@@ -2231,7 +2248,7 @@ mod tests {
 
     /// The MP135F-DK kernel tree: kinds from the kernel's schema folders, the I2C buses with
     /// their devices, the console `/chosen` names through an alias, no merged node at a line of
-    /// the blob, and only dtc's messages checked.
+    /// the blob, and only dtc's messages and pin conflicts checked.
     #[test]
     fn the_mp135_kernel_tree() {
         let Some(build) = crate::kernel::linux_build() else {
@@ -2257,7 +2274,7 @@ mod tests {
         assert!(checked[0].starts_with("dtc"), "{checked:?}");
         assert_eq!(
             checked[1..],
-            ["checks beyond dtc's own messages are Zephyr only"]
+            ["pin conflicts", "the other checks are Zephyr only"]
         );
     }
 

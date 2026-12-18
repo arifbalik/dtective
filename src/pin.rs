@@ -1116,27 +1116,40 @@ mod tests {
         assert_eq!(shown(false), ["pio 1 a gpios", "pio 2 b gpios"]);
     }
 
-    /// Two of the kernel's fixed regulators may share an enable GPIO; a key and an LED may not.
+    /// The kernel's regulators may share an enable GPIO, whatever their driver names it, also
+    /// with a hog; a key and an LED may not, nor regulators on Zephyr.
     #[test]
     fn kernel_regulators_share_an_enable_gpio() {
-        let src = r#"/ { gpio1: gpio@1 { gpio-controller; #gpio-cells = <2>; };
+        let src = r#"/ { gpio1: gpio@1 { gpio-controller; #gpio-cells = <2>;
+                h { gpio-hog; gpios = <5 0>; }; };
             a { compatible = "regulator-fixed"; gpio = <&gpio1 3 0>; };
-            b { compatible = "regulator-fixed"; gpio = <&gpio1 3 0>; };
+            b { compatible = "regulator-gpio"; enable-gpios = <&gpio1 3 0>; };
+            pmic { ldo { regulator-name = "c"; maxim,ena-gpios = <&gpio1 3 0>; }; };
+            d { compatible = "regulator-fixed"; gpios = <&gpio1 5 0>; };
             keys { compatible = "gpio-keys"; key { gpios = <&gpio1 4 0>; }; };
             leds { compatible = "gpio-leds"; led { gpios = <&gpio1 4 0>; }; }; };"#;
         let doc = parse(src);
-        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true);
-        let shared = crate::conflict::shared(&doc, &all);
-        let found: Vec<_> = shared
-            .iter()
-            .map(|(a, b, why)| (a.who(), b.who(), *why))
-            .collect();
+        let found = |linux| {
+            let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, linux);
+            let shared = crate::conflict::shared(&doc, &all);
+            (shared.iter())
+                .map(|(a, b, why)| format!("{} {} {}", a.who(), b.who(), why.unwrap_or("-")))
+                .collect::<Vec<_>>()
+        };
+        let share = "regulators share an enable GPIO";
         assert_eq!(
-            found,
+            found(true),
             [
-                ("a", "b", Some("regulators share an enable GPIO")),
-                ("key", "led", None)
+                format!("a b {share}"),
+                format!("a ldo {share}"),
+                "key led -".into(),
+                "h d a regulator shares a hog's line".into(),
             ]
+        );
+        assert!(
+            found(false).iter().all(|f| f.ends_with(" -")),
+            "{:?}",
+            found(false)
         );
     }
 

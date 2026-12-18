@@ -22,6 +22,8 @@ pub struct Claim<'a> {
     pub state: Option<String>,
     /// The pin's function in that state, such as `TX`, when known.
     pub function: Option<String>,
+    /// The claim is read from a kernel tree.
+    pub linux: bool,
 }
 
 impl Claim<'_> {
@@ -65,6 +67,7 @@ pub fn claims<'a>(
                 prop,
                 state,
                 function,
+                linux,
             })
         };
         for p in &node.props {
@@ -274,8 +277,8 @@ pub fn conflicts<'a, 'c>(
 /// may offer one LED both as a GPIO LED and as a PWM LED for an application to use one of the
 /// two, so a gpio-leds child and the PWM controller a pwm-leds child drives may share a pin.
 /// NEORV32's GPIO has an input port and an output port under the same numbers (gpio_neorv32.c),
-/// so a gpio-keys child reads an input that a gpio-leds child does not drive. The kernel's fixed
-/// regulators may share one enable GPIO.
+/// so a gpio-keys child reads an input that a gpio-leds child does not drive. The kernel's
+/// regulators may share one enable GPIO, also with a hog.
 pub fn shared<'a, 'c>(
     doc: &'a Doc,
     claims: &'c [Claim<'a>],
@@ -295,12 +298,20 @@ pub fn shared<'a, 'c>(
         }
         _ => false,
     };
-    // The kernel's fixed regulator asks for its `gpio` as one others may share
-    // (GPIOD_FLAGS_BIT_NONEXCLUSIVE in fixed.c); Zephyr's reads enable-gpios instead.
+    // The kernel's regulators ask for their enable GPIO as one others may share
+    // (GPIOD_FLAGS_BIT_NONEXCLUSIVE), and the regulator core shares it among them: fixed.c reads
+    // `gpio`, other drivers such as enable-gpios, maxim,ena-gpios or samsung,ext-control-gpios.
+    // A hog holds its line from the start, and such a request still gets it.
     let enable = |c: &Claim| {
-        let fixed = c.node.compatibles().any(|y| y == "regulator-fixed");
-        fixed && matches!(c.prop.name.as_str(), "gpio" | "gpios")
+        let n = c.node;
+        let regulator =
+            n.prop("regulator-name").is_some() || n.compatibles().any(|y| y.contains("regulator"));
+        let fixed = n.compatibles().any(|y| y == "regulator-fixed");
+        let name = c.prop.name.as_str();
+        let named = name.contains("ena") || name.contains("ext-control");
+        c.linux && regulator && (named || fixed && matches!(name, "gpio" | "gpios"))
     };
+    let hog = |c: &Claim| c.linux && c.node.prop("gpio-hog").is_some();
     let used = claims.iter().filter(|c| c.enabled && c.runtime());
     let mut all = pairs(used.map(|c| (&c.pin, c)), |c| c.node);
     // A pinctrl state that makes the pin a GPIO sets it up for the node that uses it as one.
@@ -313,6 +324,7 @@ pub fn shared<'a, 'c>(
             Some("a key reads the input port, an LED drives the output port")
         }
         _ if enable(a) && enable(b) => Some("regulators share an enable GPIO"),
+        _ if hog(a) && enable(b) || enable(a) && hog(b) => Some("a regulator shares a hog's line"),
         _ => None,
     };
     all.into_iter().map(|(a, b)| (a, b, why(a, b))).collect()
@@ -322,7 +334,7 @@ pub fn shared<'a, 'c>(
 /// registers, a shared interrupt or DMA channel. `binding_of` gives a node's binding, for the
 /// names of interrupt and DMA cells.
 pub fn problems(doc: &Doc, binding_of: &dyn Fn(&Node) -> Option<Binding>) -> Vec<Problem> {
-    let mut out = pins(doc, &claims(doc, &HashMap::new(), &|_| None, false));
+    let mut out = pins(doc, &claims(doc, &HashMap::new(), &|_| None, false), false);
     let all = nodes(doc);
     let live: Vec<(&[&Node], &Node)> = (all.iter())
         .filter(|(_, okay)| *okay)
@@ -483,27 +495,42 @@ pub fn problems(doc: &Doc, binding_of: &dyn Fn(&Node) -> Option<Binding>) -> Vec
     out
 }
 
-/// The pins two enabled nodes of `doc` use while they run, among `claims`, as problems.
-pub fn pins(doc: &Doc, claims: &[Claim]) -> Vec<Problem> {
+/// The pins two enabled nodes of `doc` use while they run, among `claims`, as problems; `linux`
+/// words them as the kernel settles them.
+pub fn pins(doc: &Doc, claims: &[Claim], linux: bool) -> Vec<Problem> {
+    let settled = if linux {
+        "A pin has one owner at a time: the second request for it fails, -EBUSY for a GPIO."
+    } else {
+        "A pin carries one function at a time: the driver that sets it up last takes it \
+         from the other."
+    };
+    // A blob or a live tree has no origins: its places go unsaid, as dtc's problems word them.
+    let at = |c: &Claim, word: &str| match (&c.prop.origin, linux) {
+        (None, true) => String::new(),
+        (o, _) => format!("{word}{}", place(o.as_ref())),
+    };
     let mut out = Vec::new();
     for (a, b) in conflicts(doc, claims) {
         let pin = &a.pin;
-        let (pa, pb) = (place(a.prop.origin.as_ref()), place(b.prop.origin.as_ref()));
+        let (pa, pb) = (at(a, " at "), at(b, " at "));
+        let fix = match at(b, ", at ") {
+            f if f.is_empty() => ", in the source of the tree".to_string(),
+            f => f,
+        };
         out.push(problem(
             Severity::Error,
             b.node,
             b.prop,
             format!("{pin} is also {}'s pin ({})", a.who(), a.what()),
             format!(
-                "{} takes {pin} in {} at {pa}, and {} takes it in {} at {pb}. A pin carries one \
-                 function at a time: the driver that sets it up last takes it from the other.",
+                "{} takes {pin} in {}{pa}, and {} takes it in {}{pb}. {settled}",
                 a.who(),
                 a.prop.name,
                 b.who(),
                 b.prop.name,
             ),
             format!(
-                "move {} to a free pin or disable one of the two, at {pb}",
+                "move {} to a free pin or disable one of the two{fix}",
                 b.who()
             ),
         ));
@@ -636,6 +663,38 @@ mod tests {
         );
         let sleep = all.iter().filter(|c| c.state.as_deref() == Some("sleep"));
         assert!(sleep.clone().count() == 1 && sleep.clone().all(|c| !c.runtime()));
+    }
+
+    /// A pin conflict says how Zephyr or the kernel settles it; a kernel tree without origins
+    /// names no place.
+    #[test]
+    fn conflict_wording() {
+        let doc = parse(
+            r#"/ { gpio: gpio@1 { gpio-controller; #gpio-cells = <2>; };
+                leds { compatible = "gpio-leds"; a { gpios = <&gpio 4 0>; };
+                    b { gpios = <&gpio 4 0>; }; }; };"#,
+        );
+        let why = |linux| {
+            let found = pins(
+                &doc,
+                &claims(&doc, &HashMap::new(), &|_| None, linux),
+                linux,
+            );
+            let p = &found[0];
+            format!("{} | {}", p.why, p.fix)
+        };
+        assert_eq!(
+            why(false),
+            "a takes gpio 4 in gpios at the source, and b takes it in gpios at the source. A pin \
+             carries one function at a time: the driver that sets it up last takes it from the \
+             other. | move b to a free pin or disable one of the two, at the source"
+        );
+        assert_eq!(
+            why(true),
+            "a takes gpio 4 in gpios, and b takes it in gpios. A pin has one owner at a time: the \
+             second request for it fails, -EBUSY for a GPIO. | move b to a free pin or disable \
+             one of the two, in the source of the tree"
+        );
     }
 
     /// A NEORV32 key and LED on one GPIO number use its input and its output port, a pin shared

@@ -8,6 +8,7 @@ use std::ptr;
 use serde::Serialize;
 
 pub use crate::api::{api, macros};
+use crate::blob;
 use crate::check::{Check, Edit, Problem, Severity};
 use crate::conflict::{self, Claim};
 use crate::explain::{self, Explained};
@@ -1751,9 +1752,13 @@ impl Diff {
 /// Build `b` against build `a`: the values come from the merged tree of each build, the problems
 /// from the problems report.
 pub fn diff(a: &Project, b: &Project) -> Diff {
+    // Kernel trees and blobs compare values as bytes, references by node, without the `phandle`
+    // properties dtc numbers on its own.
+    let linux = !a.zephyr() || !b.zephyr();
     let nodes = |p: &Project| {
         let node = |n: &Node| {
-            let props = (n.props.iter().filter(|q| q.name != "status"))
+            let dtc = |q: &&Property| linux && matches!(&*q.name, "phandle" | "linux,phandle");
+            let props = (n.props.iter().filter(|q| q.name != "status" && !dtc(q)))
                 .map(|q| (q.name.clone(), squash(&q.raw)));
             (
                 n.path.clone(),
@@ -1768,6 +1773,14 @@ pub fn diff(a: &Project, b: &Project) -> Diff {
                 (Some((_, x)), Some((_, y))) => changes(x, y),
                 _ => Vec::new(),
             };
+            let same = |name: &String| {
+                let (x, y) = (a.merged.find_path(&path), b.merged.find_path(&path));
+                match (x.and_then(|n| n.prop(name)), y.and_then(|n| n.prop(name))) {
+                    (Some(x), Some(y)) => linux && blob::same_value(x, &a.merged, y, &b.merged),
+                    _ => false,
+                }
+            };
+            let props: Vec<_> = props.into_iter().filter(|(n, _, _)| !same(n)).collect();
             NodeDiff {
                 path,
                 old: x.map(|x| x.0),
@@ -1843,6 +1856,30 @@ mod tests {
             (reg.old.as_deref(), reg.new.as_deref()),
             (Some("<0x50>"), Some("<0x51>"))
         );
+    }
+
+    /// A kernel tree read with its origins and the same dtb read as a blob hold the same values,
+    /// whatever phandle numbers, labels and grouping each shows; two boards differ in their
+    /// values, never in the `phandle` numbers dtc gave each.
+    #[test]
+    fn diff_of_kernel_trees() {
+        let Some(build) = crate::kernel::linux_build() else {
+            return;
+        };
+        let dts = build.join("arch/arm/boot/dts/st");
+        let cfg = crate::config::Zephyr::default();
+        let a = Project::open(&dts.join("stm32mp135f-dk.dtb"), None, &cfg).unwrap();
+        let mut b = Project::open(&dts.join("stm32mp135f-dk.dtb"), None, &cfg).unwrap();
+        let mut blob = blob::read(&std::fs::read(&b.dts).unwrap()).unwrap();
+        blob.refer(None, None);
+        (b.merged, b.tree) = (blob.doc, Tree::Blob);
+        let paths = |d: &Diff| d.nodes.iter().map(|n| n.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&diff(&a, &b)), Vec::<String>::new());
+        let b = Project::open(&dts.join("stm32mp157c-dk2.dtb"), None, &cfg).unwrap();
+        let d = diff(&a, &b);
+        let props = d.nodes.iter().flat_map(|n| &n.props);
+        assert!(props.clone().count() > 0);
+        assert!(props.clone().all(|p| p.name != "phandle"));
     }
 
     /// Find reads an address with leading zeros as a prefix and counts a region that holds it

@@ -154,7 +154,18 @@ pub fn for_zephyr(arg: &Path) -> bool {
 /// kernel tree whose annotated text cannot be read is read from its blob, with why.
 fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
     let shown = || crate::slashed(path);
-    let blob = || blob::read(&fs::read(path).with_context(shown)?).with_context(shown);
+    let blob = || {
+        let mut b = blob::read(&fs::read(path).with_context(shown)?).with_context(shown)?;
+        let bindings = match context {
+            Context::Kernel(k) => {
+                let all: Vec<&str> = b.doc.walk().flat_map(Node::compatibles).collect();
+                Some(crate::linux_binding::scan(&k.source, &all))
+            }
+            _ => None,
+        };
+        b.refer(None, bindings.as_ref());
+        anyhow::Ok(b)
+    };
     let text = |doc: Doc, text: String| Blob {
         text,
         doc,

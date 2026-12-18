@@ -166,7 +166,7 @@ fn live_tree_over_ssh() {
     );
     assert!(
         text.contains(
-            "  ○ dcmipp@5a000000  2 pins UNCLAIMED  PA9 PD0  5a000000.dcmipp has no driver\n"
+            "  ○ dcmipp@5a000000  2 pins UNCLAIMED  PA9 PD0  no driver bound to 5a000000.dcmipp\n"
         ),
         "{text}"
     );

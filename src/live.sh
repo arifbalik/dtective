@@ -9,6 +9,10 @@ find "$R/sys/devices" -name of_node -type l 2>/dev/null | while IFS= read -r f; 
 	p=${p#*/firmware/devicetree/base}
 	# A device under one of the same node, such as a UART's serial core port, is that one's.
 	q=$(readlink "${d%/*}/of_node" 2>/dev/null) && [ "${q#*/firmware/devicetree/base}" = "$p" ] && continue
+	# Neither is a class device, such as an MDIO bus or a regulator, nor a cpu: no driver binds them.
+	if s=$(readlink "$d/subsystem"); then
+		[ -d "$d/subsystem/drivers" ] && [ "${s%/bus/cpu}" = "$s" ] || continue
+	fi
 	v=
 	if [ -L "$d/driver" ]; then
 		v=$(readlink "$d/driver")

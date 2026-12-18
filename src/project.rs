@@ -478,6 +478,7 @@ impl Project {
             self.merged.changed(&old)
         });
         (self.kinds, self.cmake) = (OnceCell::new(), OnceCell::new());
+        self.boot();
         self.binding_index = binding::Index::new(&self.binding_dirs);
         self.bindings = OnceCell::new();
         self.read_built();
@@ -650,8 +651,18 @@ impl Project {
                 self.recheck_ready();
                 self.explain_log();
             }
-            Done::Drivers(r) => self.drivers = Some(r),
+            Done::Drivers(r) => {
+                self.drivers = Some(r);
+                self.boot();
+            }
             Done::Bindings(b) => (self.linux, self.kinds) = (OnceCell::from(b), OnceCell::new()),
+        }
+    }
+
+    /// Mark the live tree's nodes that its kernel build's code sets up at boot.
+    fn boot(&mut self) {
+        if let (Some(Ok(d)), Some(l)) = (&self.drivers, &mut self.live) {
+            l.boot = d.set_up_at_boot(&self.merged);
         }
     }
 

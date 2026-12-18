@@ -13,7 +13,7 @@ use crate::tui::config::Colors;
 /// The mark of a state and its colour.
 fn mark(c: &Colors, m: Mark) -> Span<'static> {
     match m {
-        Mark::Bound => "●".fg(c.ok),
+        Mark::Bound | Mark::SetUpAtBoot => "●".fg(c.ok),
         Mark::NoDriver => "○".fg(c.warning),
         Mark::Deferred => "◐".fg(c.warning),
         Mark::NoDevice => "·".fg(c.muted),
@@ -174,6 +174,7 @@ pub(super) mod tests {
             snap,
             labels: Default::default(),
             build: None,
+            boot: Default::default(),
         });
         let mut app = App::with(p, Config::default());
         let n = app.p.merged.find_path("/soc/i2c@2000/touch@5d").unwrap();
@@ -262,6 +263,7 @@ pub(super) mod tests {
             snap,
             labels: Default::default(),
             build: None,
+            boot: Default::default(),
         });
         let mut app = App::with(p, Config::default());
         app.focus = crate::tui::config::Block::Nodes;
@@ -337,7 +339,7 @@ pub(super) mod tests {
                 "PD0",
                 &[
                     "  ○ pin 48 (PD0): UNCLAIMED",
-                    "    5a000000.dcmipp has no driver",
+                    "    no driver bound to 5a000000.dcmipp",
                 ],
             ),
             (
@@ -370,7 +372,7 @@ pub(super) mod tests {
              kernel pin 13 (PA13): GPIO GPIOA:525 · red:status out hi ACTIVE LOW\n\
              \n\
              Kernel differs: what /sys/kernel/debug on board says holds the pin\n  \
-             ○ dcmipp@5a000000  1 pin UNCLAIMED  PD0  5a000000.dcmipp has no driver\n  \
+             ○ dcmipp@5a000000  1 pin UNCLAIMED  PD0  no driver bound to 5a000000.dcmipp\n  \
              ▲ PA9  tree dcmipp@5a000000 AF13 · kernel device 4c000000.serial function af7  \
              4c000000.serial is serial@4c000000, which the tree connects to PA9 and has disabled\n  \
              ▲ PD3  tree nothing · kernel GPIO GPIOD:563 · gpioset out hi  \
@@ -533,7 +535,7 @@ pub(super) mod tests {
             &all,
             &[
                 "touch@5d ?  acme,touch",
-                "? 0-005d has no driver; deferred or not is",
+                "? no driver bound to 0-005d; deferred or not",
                 " /sys/kernel/debug cannot be read on board: deferred probes show as ?, pins as the tree claims them",
             ],
         );

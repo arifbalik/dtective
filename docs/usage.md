@@ -726,10 +726,10 @@ A mark after each node's name says what the kernel made of it:
 
 | Mark | State |
 |------|-------|
-| ● | A driver is bound to the node's device. |
-| ○ | The node has a device and no driver holds it. |
+| ● | A driver is bound to the node's device. With `--build`, it also marks a node that kernel code set up at boot without a driver, such as the timer through a `*_OF_DECLARE` table, or a syscon no driver matches. |
+| ○ | The node has a device and no driver holds it. Without `--build`, dtective cannot see code that sets a node up at boot, so Context only says that no driver is bound. |
 | ◐ | The device waits in deferred probe, with the kernel's reason in Context. |
-| · | The kernel made no device for the node. |
+| · | The kernel made no device a driver could bind for the node. A cpu or a class device, such as an MDIO bus or a regulator, does not count. |
 | ? | No driver holds the device, and without debugfs dtective cannot tell whether it waits. |
 
 The title bar gives the host and the time of the read. `r` reads the tree again, and the status line gives the new

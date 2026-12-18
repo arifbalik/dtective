@@ -219,6 +219,9 @@ impl Snapshot {
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
     Bound,
+    /// No driver holds the device, as a timer's, because code of the `--build` kernel set the
+    /// node up at boot: a `*_OF_DECLARE` table, or syscon for a `syscon` node.
+    SetUpAtBoot,
     NoDriver,
     Deferred,
     NoDevice,
@@ -230,6 +233,7 @@ impl Mark {
     pub fn word(self) -> &'static str {
         match self {
             Mark::Bound => "bound",
+            Mark::SetUpAtBoot => "set up at boot",
             Mark::NoDriver => "no driver",
             Mark::Deferred => "deferred",
             Mark::NoDevice => "no device",
@@ -257,23 +261,36 @@ pub struct Seen {
     pub state: Mark,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// The bound driver, or the `*_OF_DECLARE` macro or syscon that set the node up at boot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub driver: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// A kernel build gives the tree its drivers. Without one, a device no driver holds may
+    /// still be set up by code: it only has no driver bound.
+    #[serde(skip)]
+    pub build: bool,
 }
 
 impl Seen {
     /// The line in words, with `who` naming a node without a device: `5a000000.dcmipp has no
-    /// driver`.
+    /// driver`, or without a kernel build `no driver bound to 5a000000.dcmipp`.
     pub fn words(&self, who: &str) -> String {
         let device = self.device.as_deref().unwrap_or(who);
+        let (driver, none) = (
+            self.driver.as_deref().unwrap_or(""),
+            match self.build {
+                true => format!("{device} has no driver"),
+                false => format!("no driver bound to {device}"),
+            },
+        );
         match self.state {
-            Mark::Bound => format!("{} bound to {device}", self.driver.as_deref().unwrap_or("")),
-            Mark::NoDriver => format!("{device} has no driver"),
+            Mark::Bound => format!("{driver} bound to {device}"),
+            Mark::SetUpAtBoot => format!("{device} set up at boot by {driver}"),
+            Mark::NoDriver => none,
             Mark::Deferred => format!("{device} deferred"),
             Mark::NoDevice => format!("{who} has no device"),
-            Mark::Unknown => format!("{device} has no driver; deferred or not is unknown"),
+            Mark::Unknown => format!("{none}; deferred or not is unknown"),
         }
     }
 }
@@ -328,6 +345,9 @@ pub struct Live {
     pub labels: HashMap<String, Vec<String>>,
     /// The dtb `--build` named, whose kernel build gives the tree its context.
     pub build: Option<PathBuf>,
+    /// The nodes the build's code sets up at boot, by path, each with what sets it up; filled
+    /// once the build's drivers are read.
+    pub boot: HashMap<String, String>,
 }
 
 impl Live {
@@ -340,6 +360,7 @@ impl Live {
             snap,
             labels,
             build: None,
+            boot: HashMap::new(),
         })
     }
 
@@ -380,7 +401,10 @@ impl Live {
     /// The node's state when the tree marks it: an okay node with a compatible, but the root.
     pub fn mark(&self, n: &Node) -> Option<Mark> {
         let shown = n.path != "/" && n.okay() && n.compatibles().next().is_some();
-        shown.then(|| self.snap.state(&n.path).mark())
+        shown.then(|| match self.snap.state(&n.path).mark() {
+            Mark::NoDriver | Mark::Unknown if self.boot.contains_key(&n.path) => Mark::SetUpAtBoot,
+            m => m,
+        })
     }
 
     /// The `driver` lines of node `n`: one per driver bound to a device of it, else one for the
@@ -396,6 +420,7 @@ impl Live {
             device: device.map(|d| d.name.clone()),
             driver,
             reason,
+            build: self.build.is_some(),
         };
         match state {
             Mark::Bound => {
@@ -414,6 +439,11 @@ impl Live {
                     .unzip();
                 vec![line(d, None, w.and_then(|w| w.reason.clone()))]
             }
+            Mark::SetUpAtBoot => vec![line(
+                devices.first().copied(),
+                self.boot.get(&n.path).cloned(),
+                None,
+            )],
             _ => vec![line(devices.first().copied(), None, None)],
         }
     }
@@ -634,6 +664,13 @@ pub fn walk(root: &Path) -> Vec<u8> {
                 .and_then(|up| node_of(&up.join("of_node")))
                 .as_ref()
                 == Some(&node)
+            {
+                return None;
+            }
+            // Neither is a class device, such as an MDIO bus or a regulator, nor a cpu: no
+            // driver binds them.
+            if let Some(s) = link(&dir.join("subsystem"))
+                && (!dir.join("subsystem/drivers").is_dir() || s.ends_with("/bus/cpu"))
             {
                 return None;
             }
@@ -954,6 +991,37 @@ mod tests {
                 .unwrap();
             }
         }
+        // A class device and a cpu are left out; one on a bus stays, even with none of the
+        // bus's drivers loaded.
+        for (dir, node, subsystem) in [
+            (
+                "platform/soc/1000.serial/mdio_bus/stmmac-0",
+                "/soc/Serial@1000/mdio",
+                "class/mdio_bus",
+            ),
+            ("system/cpu/cpu0", "/cpus/cpu@0", "bus/cpu"),
+            (
+                "platform/soc/50000000.usb",
+                "/soc/usb@50000000",
+                "bus/platform",
+            ),
+            (
+                "platform/soc/1000.serial/serial0/serial0-0",
+                "/soc/Serial@1000/bt",
+                "bus/serial",
+            ),
+        ] {
+            let dir = root.join("sys/devices").join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::create_dir_all(root.join(format!("sys/{base}{node}"))).unwrap();
+            fs::create_dir_all(root.join("sys").join(subsystem)).unwrap();
+            let up = "../".repeat(dir.strip_prefix(root.join("sys")).unwrap().iter().count());
+            symlink(format!("{up}{base}{node}"), dir.join("of_node")).ok();
+            symlink(format!("{up}{subsystem}"), dir.join("subsystem")).unwrap();
+        }
+        for bus in ["cpu", "serial"] {
+            fs::create_dir_all(root.join(format!("sys/bus/{bus}/drivers"))).unwrap();
+        }
         // A device without of_node and one whose of_node is not a link are left out.
         fs::create_dir_all(root.join("sys/devices/virtual/misc/nodt")).unwrap();
         fs::write(root.join("sys/devices/virtual/misc/nodt/of_node"), "").unwrap();
@@ -1040,7 +1108,7 @@ mod tests {
         let snap = parse(&out, at).unwrap();
         assert_eq!(snap.read_at, at);
         assert_eq!(snap.fdt, FDT);
-        assert_eq!(snap.devices.len(), 7, "{:?}", snap.devices);
+        assert_eq!(snap.devices.len(), 8, "{:?}", snap.devices);
         assert_eq!(
             snap.config.as_deref(),
             Some("CONFIG_I2C_STM32F7=y\n\n# CONFIG_FOO is not set\n")
@@ -1058,6 +1126,9 @@ mod tests {
         );
         assert_eq!(snap.state("/soc/usb@50000000"), State::NoDriver);
         assert_eq!(snap.state("/soc/timer"), State::NoDevice);
+        assert_eq!(snap.state("/cpus/cpu@0"), State::NoDevice);
+        assert_eq!(snap.state("/soc/Serial@1000/mdio"), State::NoDevice);
+        assert_eq!(snap.state("/soc/Serial@1000/bt"), State::NoDriver);
         let ctls: Vec<&str> = snap.pins.mux.iter().map(|m| m.ctl.as_str()).collect();
         assert_eq!(ctls, ["soc:pinctrl-z", "soc:pinctrl"]);
         assert_eq!(snap.pins.gpio[0].consumer, "red:status");
@@ -1266,6 +1337,7 @@ mod tests {
             snap,
             labels,
             build: None,
+            boot: HashMap::new(),
         }
     }
 
@@ -1286,6 +1358,7 @@ mod tests {
             device: device.map(String::from),
             driver: driver.map(String::from),
             reason: reason.map(String::from),
+            build: false,
         };
         let touch = "/soc/i2c@2000/touch@5d";
         let why = "acme-touch: waiting for regulator";
@@ -1305,6 +1378,11 @@ mod tests {
             assert_eq!(mark(p), Some(want.state), "{p}");
             assert_eq!(l.seen(node(p)), [want], "{p}");
         }
+        // Without a kernel build, code may set the node up: no driver is bound, as far as known.
+        let crc = &mut l.seen(node("/soc/crc@3000"))[0];
+        assert_eq!(crc.words(""), "no driver bound to 3000.crc");
+        crc.build = true;
+        assert_eq!(crc.words(""), "3000.crc has no driver");
         let blind = board(false);
         let unknown = seen(Mark::Unknown, Some("0-005d"), None, None);
         assert_eq!(blind.seen(node(touch)), [unknown]);

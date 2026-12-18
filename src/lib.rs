@@ -7,6 +7,7 @@ pub mod build;
 pub mod check;
 pub mod config;
 pub mod conflict;
+pub mod dtc;
 pub mod effect;
 pub mod explain;
 pub mod fix;

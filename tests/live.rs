@@ -131,3 +131,76 @@ fn live_tree_over_ssh() {
     assert_eq!(o.status.code(), Some(0));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// diff between a kernel build's dtb and a live tree whose phandles are numbered otherwise:
+/// `dma-masters`, which no rule types, compares by the nodes the live numbers point at, both
+/// ways round, so equal numbers that point elsewhere are a change and renumbered ones are not.
+/// Runs dtc, which gives the kernel tree its references; skipped without it.
+#[test]
+fn diff_compares_live_numbers_by_node() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("live-diff-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let dts = dir.join("build/arch/arm/boot/dts");
+    fs::create_dir_all(&dts).unwrap();
+    let config =
+        "#\n# Automatically generated file; DO NOT EDIT.\n# Linux/arm 7.3.9 Kernel Configuration\n";
+    fs::write(dir.join("build/.config"), config).unwrap();
+    let head = "/dts-v1/;\n/ {\n#address-cells = <1>;\n#size-cells = <1>;\n";
+    let kernel = format!(
+        "{head}dma1: dma@1000 {{ reg = <0x1000 0x100>; }};\n\
+         dma2: dma@2000 {{ reg = <0x2000 0x100>; }};\n\
+         router@3000 {{ reg = <0x3000 0x100>; dma-masters = <&dma1 &dma2>; }};\n\
+         router@4000 {{ reg = <0x4000 0x100>; dma-masters = <&dma1 &dma2>; }};\n}};\n"
+    );
+    let live = format!(
+        "{head}dma@1000 {{ reg = <0x1000 0x100>; phandle = <2>; }};\n\
+         dma@2000 {{ reg = <0x2000 0x100>; phandle = <1>; }};\n\
+         router@3000 {{ reg = <0x3000 0x100>; dma-masters = <2 1>; }};\n\
+         router@4000 {{ reg = <0x4000 0x100>; dma-masters = <1 2>; }};\n}};\n"
+    );
+    let tmp = dts.join(".board.dtb.dts.tmp");
+    fs::write(&tmp, kernel).unwrap();
+    fs::write(dir.join("live.dts"), live).unwrap();
+    let dtc = |from: &Path, to: &Path| {
+        Command::new("dtc")
+            .args(["-q", "-I", "dts", "-O", "dtb", "-o"])
+            .args([to, from])
+            .status()
+    };
+    let dtb = dts.join("board.dtb");
+    if dtc(&tmp, &dtb).is_err() {
+        fs::remove_dir_all(&dir).unwrap();
+        return eprintln!("no dtc");
+    }
+    assert!(
+        dtc(&dir.join("live.dts"), &dir.join("live.dtb"))
+            .unwrap()
+            .success()
+    );
+    system(
+        &dir.join("live"),
+        dir.join("live.dtb").to_str().unwrap(),
+        false,
+    );
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    let ssh = format!("#!/bin/sh\nexec sh -s '{}/live'\n", dir.display());
+    fs::write(dir.join("bin/ssh"), ssh).unwrap();
+    fs::set_permissions(dir.join("bin/ssh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let dtb = dtb.to_str().unwrap();
+    for (args, want) in [
+        ([dtb, "ssh:live"], "<&dma1 &dma2> → <0x01 0x02>"),
+        (["ssh:live", dtb], "<0x01 0x02> → <&dma1 &dma2>"),
+    ] {
+        let o = run(&dir, &["diff", "--color", "never", args[0], args[1]]);
+        let text = String::from_utf8(o.stdout).unwrap();
+        let want = format!("~ /router@4000\n    ~ dma-masters = {want}\n1 node changed\n");
+        assert_eq!(
+            text,
+            want,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

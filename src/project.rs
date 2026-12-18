@@ -382,21 +382,6 @@ impl Project {
         Ok(p)
     }
 
-    /// The tree read from its blob, as a live tree is: values compare with a live tree's then.
-    pub fn read_blob(&mut self) -> Result<()> {
-        if self.tree == Tree::Blob {
-            return Ok(());
-        }
-        let shown = || crate::slashed(&self.dts);
-        if !kernel::is_blob(&self.dts) {
-            bail!("diff with a live tree takes a .dtb: {} is not one", shown());
-        }
-        let b = blob::read(&fs::read(&self.dts).with_context(shown)?).with_context(shown)?;
-        (self.merged, self.merged_text) = (b.doc, b.text);
-        (self.phandles, self.symbols, self.tree) = (b.phandles, b.symbols, Tree::Blob);
-        Ok(())
-    }
-
     /// The live tree, when no kernel build gives it context.
     pub fn live_alone(&self) -> Option<&Live> {
         self.live

@@ -453,14 +453,15 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
                 json: a.json,
                 ..Args::default()
             });
-            // Against a live tree the other is read as its blob too, so values compare as numbers,
-            // and neither is checked: their dtc messages would differ by flags only.
+            // Against a live tree neither is checked: their dtc messages would differ by flags
+            // only. A kernel tree keeps the references its source writes, so the live tree's
+            // numbers compare by the nodes they point at.
             let live = [&x, &y].map(|a| a.build.as_deref().and_then(dtective::live::source));
             let live = live.iter().any(Option::is_some);
-            let (mut x, mut y) = (load(&x, !live)?, load(&y, !live)?);
-            if live {
-                x.read_blob()?;
-                y.read_blob()?;
+            let (x, y) = (load(&x, !live)?, load(&y, !live)?);
+            if let Some(p) = [&x, &y].into_iter().find(|p| live && p.zephyr()) {
+                let shown = dtective::slashed(&p.dts);
+                bail!("diff with a live tree takes a .dtb: {shown} is not one");
             }
             let r = report::diff(&x, &y);
             let tree = [x.tree_kind(), y.tree_kind()];

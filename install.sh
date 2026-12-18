@@ -20,6 +20,7 @@ esac
 case $(uname -m) in
 x86_64 | amd64) arch=x86_64 ;;
 aarch64 | arm64) arch=aarch64 ;;
+armv7l | armv8l) arch=armv7 ;;
 *) fail "no release binary for $(uname -m)" ;;
 esac
 # Windows on Arm runs the x86_64 binary.

@@ -231,7 +231,7 @@ fn refer(
 /// bindings; the root, which the board's schema names, has none.
 fn kernel_kinds(doc: &Doc, b: Option<&linux_binding::Bindings>) -> HashMap<String, kind::Kind> {
     let binding = |c: &str| Some(b?.own(c)?.binding.clone());
-    let mut kinds = kind::kinds(doc, &|c| b?.folder(c), &binding, None);
+    let mut kinds = kind::kinds(doc, &|c| b?.folder(c), &binding, None, true);
     kinds.remove("/");
     kinds
 }
@@ -824,7 +824,13 @@ impl Project {
             }
             let folder = |c: &str| self.binding_index.folder(c);
             let app = self.build().map(|b| b.app_dir.as_path());
-            kind::kinds(&self.merged, &folder, &|c| self.binding_of(c), app)
+            kind::kinds(
+                &self.merged,
+                &folder,
+                &|c| self.binding_of(c),
+                app,
+                !self.zephyr(),
+            )
         })
     }
 
@@ -1557,5 +1563,45 @@ mod tests {
         );
         let (_, new) = refer(b(), &none, Some(linux_binding::scan(&source, &all[1..])));
         assert_eq!(new.unwrap().root, PathBuf::new());
+    }
+
+    /// A child of `/reserved-memory` with an address is a memory region on a blob alone and on
+    /// a kernel tree, one with only a size is not, and a Zephyr tree leaves both alone.
+    #[test]
+    fn reserved_memory_is_memory_off_zephyr() {
+        let dts = "/dts-v1/;\n/ { #address-cells = <1>; #size-cells = <1>;\n\
+                   reserved-memory { #address-cells = <1>; #size-cells = <1>; ranges;\n\
+                   optee@dd000000 { reg = <0xdd000000 0x2000000>; no-map; };\n\
+                   linux,cma { size = <0x800000>; reusable; }; }; };\n";
+        let (dir, mut p) = alone("reserved-memory", dts, &[]);
+        let (source, arch) = (dir.clone(), "arm".into());
+        let kernel = Context::Kernel(Kernel {
+            dir: dir.clone(),
+            source,
+            arch,
+        });
+        let mut seen = vec![];
+        for (tree, context) in [
+            (Tree::Dts, Context::Alone),
+            (Tree::Blob, Context::Alone),
+            (Tree::Annotated, kernel),
+        ] {
+            (p.tree, p.context, p.kinds) = (tree, context, OnceCell::new());
+            let k = |path: &str| {
+                let k = p.kinds().get(path)?;
+                Some((k.word.clone(), k.region, k.fact.clone()))
+            };
+            seen.push((
+                k("/reserved-memory/optee@dd000000"),
+                k("/reserved-memory/linux,cma"),
+            ));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        let optee = Some((
+            "memory".into(),
+            Some((0xdd000000, 0x2000000)),
+            Some("32 MiB".into()),
+        ));
+        assert_eq!(seen, [(None, None), (optee.clone(), None), (optee, None)]);
     }
 }

@@ -845,9 +845,21 @@ impl Project {
         })
     }
 
+    /// Whether the kernel has CONFIG_GPIO_SHARED, by the running kernel's configuration, else the
+    /// build's; `None` without either.
+    pub fn gpio_shared(&self) -> Option<bool> {
+        let live = (self.live.as_ref()).and_then(|l| l.snap.config.clone());
+        let config = live.or_else(|| match &self.context {
+            Context::Kernel(k) => fs::read_to_string(k.dir.join(".config")).ok(),
+            _ => None,
+        })?;
+        Some(config.lines().any(|l| l == "CONFIG_GPIO_SHARED=y"))
+    }
+
     /// Every pin claim, the Nordic functions read once, other functions from the macros the
     /// pinctrl files write.
     pub fn claims(&self) -> Vec<Claim<'_>> {
+        let shares = self.gpio_shared();
         let functions = self.functions.get_or_init(|| match self.build() {
             Some(b) => crate::pin::nrf_functions(&b.zephyr_base),
             None => HashMap::new(),
@@ -856,7 +868,7 @@ impl Project {
             let o = p.origin.as_ref()?;
             self.as_written(&self.full(&o.file), o.line, &p.name)
         };
-        conflict::claims(&self.merged, functions, &written, !self.zephyr())
+        conflict::claims(&self.merged, functions, &written, !self.zephyr(), shares)
     }
 
     /// The roles `/chosen` gives nodes, such as `console`, with the node's path.

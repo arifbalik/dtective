@@ -102,9 +102,13 @@ line goes to standard error.
 
 Only the default pinctrl state claims pins on a kernel tree: sleep, idle and other states are left out. Disabled nodes
 still show their pins, dimmed, and stay out of conflicts, as on Zephyr. A node's pinctrl and GPIO on the same pin are
-not a conflict either, and the kernel lets regulators share an enable GPIO with each other or with a hog. On Zephyr
-the driver that sets a pin up last takes it, while the kernel refuses a second request for a pin, so a conflict on a
-kernel tree says that.
+not a conflict either, and neither is a GPIO line the kernel shares: a line that regulators and a few other drivers
+request as shared, a line two nodes of one device name, such as peer USB hubs or an SDIO card and its host's power
+sequence, and, when the kernel's configuration has `CONFIG_GPIO_SHARED`, any line of a two-cell controller that two
+nodes name, as long as both are keys or neither is. The kernel refuses the rest, so dtective reports it as an error, or
+as a warning when only `CONFIG_GPIO_SHARED` would share the line and the tree has no kernel configuration, as with a
+`.dtb` alone. On Zephyr the driver that sets a pin up last takes it, while the kernel refuses a second request for a
+pin, so a conflict on a kernel tree says that.
 
 ## Checking the headers
 

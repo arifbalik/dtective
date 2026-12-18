@@ -1425,7 +1425,7 @@ mod tests {
         fs::create_dir_all(out.join("scripts/dtc")).unwrap();
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
         symlink(fixtures.join("dtc"), out.join("scripts/dtc/dtc")).unwrap();
-        let config = "#\n# Linux/arm 6.12.0 Kernel Configuration\n#\n";
+        let config = "#\n# Linux/arm 6.12.0 Kernel Configuration\n#\nCONFIG_GPIO_SHARED=y\n";
         fs::write(out.join(".config"), config).unwrap();
         let dtb = st.join("board.dtb");
         fs::copy(fixtures.join("live/board.dtb"), &dtb).unwrap();
@@ -1435,7 +1435,14 @@ mod tests {
         let cfg = crate::config::Zephyr::default();
         let p = Project::with_live(board(true), &dtb, &cfg).unwrap();
         let alone = Project::with_live(board(true), &fixtures.join("live/board.dtb"), &cfg);
+        let mut silent = board(true);
+        silent.snap.config = None;
+        let built = Project::with_live(silent, &dtb, &cfg).unwrap();
+        let blob = Project::open(&fixtures.join("live/board.dtb"), None, &cfg).unwrap();
+        // CONFIG_GPIO_SHARED by the running kernel's configuration, else the build's.
+        let shared = [&p, &built, &blob].map(Project::gpio_shared);
         fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(shared, [Some(false), Some(true), None]);
         assert!(matches!(p.context, crate::project::Context::Kernel(_)));
         assert_eq!(
             (p.tree, p.dts.as_path()),

@@ -1026,7 +1026,7 @@ mod tests {
     fn shown(src: &str, written: &str) -> Vec<String> {
         let doc = parse(src);
         let written = |p: &Property| p.name.starts_with("pin").then(|| written.to_string());
-        let all = crate::conflict::claims(&doc, &HashMap::new(), &written, false);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &written, false, Some(false));
         all.iter().map(show).collect()
     }
 
@@ -1075,7 +1075,7 @@ mod tests {
         keys { compatible = "gpio-keys"; key: key { gpios = <&gpiod 6 0>; }; };
         leds { compatible = "gpio-leds"; led: led { gpios = <&gpioh 2 0>; }; }; };"#;
         let doc = parse(src);
-        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
         let shown: Vec<String> = all.iter().map(show).collect();
         assert_eq!(
             shown,
@@ -1095,7 +1095,7 @@ mod tests {
         let pairs = crate::conflict::conflicts(&doc, &all);
         let found: Vec<_> = pairs.iter().map(|(a, b)| (a.who(), b.who())).collect();
         assert_eq!(found, [("uart4", "key")]);
-        let zephyr = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, false);
+        let zephyr = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, false, Some(false));
         assert!(zephyr.iter().all(|c| c.state.is_none()));
     }
 
@@ -1109,7 +1109,7 @@ mod tests {
                 b { gpios = <&pio 2 5 0>; }; }; };"#;
         let doc = parse(src);
         let shown = |linux| {
-            let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, linux);
+            let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, linux, Some(false));
             all.iter().map(show).collect::<Vec<_>>()
         };
         assert_eq!(shown(true), ["pio 1 5 a gpios", "pio 2 5 b gpios"]);
@@ -1130,7 +1130,7 @@ mod tests {
             leds { compatible = "gpio-leds"; led { gpios = <&gpio1 4 0>; }; }; };"#;
         let doc = parse(src);
         let found = |linux| {
-            let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, linux);
+            let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, linux, Some(false));
             let shared = crate::conflict::shared(&doc, &all);
             (shared.iter())
                 .map(|(a, b, why)| format!("{} {} {}", a.who(), b.who(), why.unwrap_or("-")))
@@ -1151,6 +1151,59 @@ mod tests {
             "{:?}",
             found(false)
         );
+    }
+
+    /// A kernel built with CONFIG_GPIO_SHARED shares a line two nodes name, but not with a hog,
+    /// between a key and a node that drives it, or on a controller of three cells; without the
+    /// configuration such a pair is a warning. Drivers that ask for a line others may share, peer
+    /// hubs, and a card with its host's power sequence share it on any kernel.
+    #[test]
+    fn kernel_shared_lines() {
+        let src = r#"/ { gpio1: gpio@1 { gpio-controller; #gpio-cells = <2>;
+                h { gpio-hog; gpios = <6 0>; }; };
+            pio: pinctrl@2 { gpio-controller; #gpio-cells = <3>; };
+            amp1 { reset-gpios = <&gpio1 3 0>; }; amp2 { reset-gpios = <&gpio1 3 0>; };
+            keys { compatible = "gpio-keys"; key { gpios = <&gpio1 4 0>; }; };
+            cam { reset-gpios = <&gpio1 4 0>; };
+            phy1 { coma-mode-gpios = <&gpio1 5 0>; }; phy2 { coma-mode-gpios = <&gpio1 5 0>; };
+            e { enable-gpios = <&gpio1 6 0>; };
+            panel { compatible = "panel-mipi-dbi-spi"; dc-gpios = <&gpio1 7 0>; };
+            reg { regulator-name = "r"; enable-gpios = <&gpio1 7 0>; };
+            aic { compatible = "ti,tlv320aic3x"; reset-gpios = <&gpio1 8 0>; };
+            pcm { compatible = "ti,pcm3168a"; reset-gpios = <&gpio1 8 0>; };
+            hub1: hub1 { peer-hub = <&hub2>; reset-gpios = <&gpio1 9 0>; };
+            hub2: hub2 { peer-hub = <&hub1>; reset-gpios = <&gpio1 9 0>; };
+            seq: seq { compatible = "mmc-pwrseq-simple"; reset-gpios = <&gpio1 10 0>; };
+            mmc { mmc-pwrseq = <&seq>; wifi { reset-gpios = <&gpio1 10 0>; }; };
+            p { reset-gpios = <&pio 1 3 0>; }; q { reset-gpios = <&pio 1 3 0>; }; };"#;
+        let doc = parse(src);
+        let claims =
+            |shares| crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, shares);
+        let found = |shares| {
+            let all = claims(shares);
+            let shared = crate::conflict::shared(&doc, &all);
+            (shared.iter())
+                .map(|(a, b, why)| format!("{} {} {}", a.who(), b.who(), why.unwrap_or("-")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let rest = "key cam -, phy1 phy2 both drivers share the line, h e -, \
+                    panel reg both drivers share the line, aic pcm both drivers share the line, \
+                    hub1 hub2 peer hubs are one device, \
+                    seq wifi the card's power sequence holds the line, p q -";
+        let kernel = "amp1 amp2 the kernel shares the line";
+        assert_eq!(found(Some(true)), format!("{kernel}, {rest}"));
+        assert_eq!(found(Some(false)), format!("amp1 amp2 -, {rest}"));
+        assert_eq!(found(None), format!("amp1 amp2 -, {rest}"));
+        let severities = |shares| {
+            let found = crate::conflict::pins(&doc, &claims(shares), true);
+            found
+                .iter()
+                .map(|p| format!("{:?}", p.severity))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(severities(None), ["Warning", "Error", "Error", "Error"]);
+        assert_eq!(severities(Some(false)), ["Error"; 4]);
     }
 
     /// The pin controllers of a kernel tree whose cells no row reads, by the nearest node with a
@@ -1179,7 +1232,7 @@ mod tests {
             "/tests/fixtures/linux/dtc-origins/stm32mp135f-dk.annotated.dts"
         );
         let doc = parse(&std::fs::read_to_string(file).unwrap());
-        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
         let shown: Vec<String> = all.iter().map(show).collect();
         assert!(shown.contains(&"PD6 uart4 AF8".to_string()), "{shown:?}");
         assert!(shown.contains(&"PH2 goodix GPIO".to_string()), "{shown:?}");
@@ -1271,7 +1324,7 @@ mod tests {
         );
         // A state that makes the pad a GPIO sets it up for the key; the LED takes lpuart1's pad.
         let doc = parse(src);
-        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, false);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, false, Some(false));
         let pairs = crate::conflict::conflicts(&doc, &all);
         let found: Vec<_> = pairs.iter().map(|(a, b)| (a.who(), b.who())).collect();
         assert_eq!(found, [("lpuart1", "led")]);

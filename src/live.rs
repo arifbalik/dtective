@@ -5,12 +5,36 @@
 //! [`SCRIPT`]; on the board itself it is [`walk`], which prints the same bytes; [`parse`] reads
 //! both into a [`Snapshot`].
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::SystemTime;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::blob::{self, Blob};
+use crate::source::{Doc, Node};
+
+/// The live tree of the system dtective runs on, which also names it on the command line.
+pub const FDT: &str = "/sys/firmware/fdt";
+
+/// Why the walk printed no blob when it was there.
+const DENIED: &str = "/sys/firmware/fdt is readable by root only";
+
+/// The live tree is there but only root may read it; the command line exits with 1 on it.
+#[derive(Debug)]
+pub struct NeedsRoot(pub String);
+
+impl std::fmt::Display for NeedsRoot {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NeedsRoot {}
 
 /// The walk sent to `sh -s` over ssh. Its first argument is the root the system is mounted at.
 pub const SCRIPT: &str = include_str!("live.sh");
@@ -25,12 +49,37 @@ pub enum Target<'a> {
 }
 
 impl<'a> Target<'a> {
-    /// `ssh:host` as a target; `None` for anything else.
+    /// `ssh:host` as a target; `None` for anything else, `ssh:root@` too.
     pub fn parse(arg: &'a str) -> Option<Self> {
         let host = arg.strip_prefix("ssh:")?;
-        (!host.is_empty()).then_some(Target::Ssh(host))
+        (!host_name(host).is_empty()).then_some(Target::Ssh(host))
     }
 }
+
+/// `host` without the user: `mp135` for `root@mp135`.
+fn host_name(host: &str) -> &str {
+    host.rsplit_once('@').map_or(host, |(_, h)| h)
+}
+
+/// The live tree `arg` names: `ssh:HOST`, or [`FDT`] for this system, however the path to it is
+/// written.
+pub fn source(arg: &Path) -> Option<&str> {
+    let s = arg.to_str()?;
+    if s == FDT || Target::parse(s).is_some() {
+        return Some(s);
+    }
+    (dunce::canonicalize(arg).ok()? == Path::new(FDT)).then_some(FDT)
+}
+
+/// The warnings Kbuild turns off when it builds a dtb, for a live tree no build's own flags are
+/// given for. `-Wno-interrupt_map` is left out: dtc before 1.6.1 stops on it.
+pub const KBUILD_FLAGS: [&str; 5] = [
+    "-Wno-unique_unit_address",
+    "-Wno-unit_address_vs_reg",
+    "-Wno-avoid_unnecessary_addr_size",
+    "-Wno-alias_paths",
+    "-Wno-simple_bus_reg",
+];
 
 /// One device whose `of_node` points into the tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,21 +157,248 @@ impl Snapshot {
     }
 }
 
-/// Reads the live tree of `target` and stamps it with the time the read started.
-pub fn read(target: Target) -> Result<Snapshot> {
+/// What the kernel made of a node, as one mark: the node's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mark {
+    Bound,
+    NoDriver,
+    Deferred,
+    NoDevice,
+    Unknown,
+}
+
+impl Mark {
+    /// The state in words, as the line after a re-read names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Mark::Bound => "bound",
+            Mark::NoDriver => "no driver",
+            Mark::Deferred => "deferred",
+            Mark::NoDevice => "no device",
+            Mark::Unknown => "unknown",
+        }
+    }
+}
+
+impl State<'_> {
+    pub fn mark(&self) -> Mark {
+        match self {
+            State::Bound(_) => Mark::Bound,
+            State::NoDriver => Mark::NoDriver,
+            State::NoDevice => Mark::NoDevice,
+            State::Deferred(_) => Mark::Deferred,
+            State::DeferredUnknown => Mark::Unknown,
+        }
+    }
+}
+
+/// One line of a node's `driver` section: its state, the device and the driver bound to it, and
+/// the kernel's reason for a deferred probe.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Seen {
+    pub state: Mark,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// A live tree: where it was read, as the command line names it, its snapshot, and the labels a
+/// kernel build's tree gives its nodes by path.
+#[derive(Clone, Debug)]
+pub struct Live {
+    pub source: String,
+    pub snap: Snapshot,
+    pub labels: HashMap<String, Vec<String>>,
+    /// The dtb `--build` named, whose kernel build gives the tree its context.
+    pub build: Option<PathBuf>,
+}
+
+impl Live {
+    /// Reads the live tree `source` names, `ssh:HOST` or [`FDT`].
+    pub fn read(source: &str) -> Result<Live> {
+        let snap = read(Target::parse(source).unwrap_or(Target::Local), true)?;
+        let (source, labels) = (source.to_string(), HashMap::new());
+        Ok(Live {
+            source,
+            snap,
+            labels,
+            build: None,
+        })
+    }
+
+    /// Reads it again, the labels kept. ssh may not ask for a password then: the explorer holds
+    /// the terminal.
+    pub fn reread(&mut self) -> Result<()> {
+        self.snap = read(Target::parse(&self.source).unwrap_or(Target::Local), false)?;
+        Ok(())
+    }
+
+    /// The snapshot's blob, with the labels its nodes have no label of their own for.
+    pub fn blob(&self) -> Result<Blob> {
+        let mut b = blob::read(&self.snap.fdt).with_context(|| self.source.clone())?;
+        fn label(nodes: &mut [Node], labels: &HashMap<String, Vec<String>>) {
+            for n in nodes {
+                if let (true, Some(l)) = (n.labels.is_empty(), labels.get(&n.path)) {
+                    n.labels = l.clone();
+                }
+                label(&mut n.children, labels);
+            }
+        }
+        label(&mut b.doc.nodes, &self.labels);
+        b.doc.lookup = Default::default();
+        Ok(b)
+    }
+
+    /// The host the tree was read from, without the user: `mp135` for `ssh:root@mp135`; `None`
+    /// for this system.
+    pub fn host(&self) -> Option<&str> {
+        self.source.strip_prefix("ssh:").map(host_name)
+    }
+
+    /// When the snapshot was read, as the clock here shows it: `14:02:11`.
+    pub fn time(&self) -> String {
+        clock(self.snap.read_at)
+    }
+
+    /// The node's state when the tree marks it: an okay node with a compatible, but the root.
+    pub fn mark(&self, n: &Node) -> Option<Mark> {
+        let shown = n.path != "/" && n.okay() && n.compatibles().next().is_some();
+        shown.then(|| self.snap.state(&n.path).mark())
+    }
+
+    /// The `driver` lines of node `n`: one per driver bound to a device of it, else one for the
+    /// device that waits or has no driver, else `no device`. None when [`Live::mark`] gives none.
+    pub fn seen(&self, n: &Node) -> Vec<Seen> {
+        let Some(state) = self.mark(n) else {
+            return Vec::new();
+        };
+        let snap = &self.snap;
+        let devices: Vec<&Device> = snap.devices.iter().filter(|d| d.node == n.path).collect();
+        let line = |device: Option<&Device>, driver: Option<String>, reason: Option<String>| Seen {
+            state,
+            device: device.map(|d| d.name.clone()),
+            driver,
+            reason,
+        };
+        match state {
+            Mark::Bound => {
+                let mut out: Vec<Seen> = Vec::new();
+                for d in devices.iter().filter(|d| d.driver.is_some()) {
+                    if !out.iter().any(|s| s.driver == d.driver) {
+                        out.push(line(Some(d), d.driver.clone(), None));
+                    }
+                }
+                out
+            }
+            Mark::Deferred => {
+                let list = snap.deferred.as_deref().unwrap_or(&[]);
+                let (d, w) = (devices.iter())
+                    .find_map(|&d| Some((d, list.iter().find(|w| w.name == d.name)?)))
+                    .unzip();
+                vec![line(d, None, w.and_then(|w| w.reason.clone()))]
+            }
+            _ => vec![line(devices.first().copied(), None, None)],
+        }
+    }
+
+    /// The nodes whose state the snapshot `was` gave otherwise, by name, each with the state
+    /// before and now.
+    pub fn moved(&self, was: &Snapshot, doc: &Doc) -> Vec<(String, Mark, Mark)> {
+        let before = Live {
+            snap: was.clone(),
+            ..self.clone()
+        };
+        let pair = |n: &Node| Some((n.name.clone(), before.mark(n)?, self.mark(n)?));
+        doc.walk()
+            .filter_map(pair)
+            .filter(|(_, a, b)| a != b)
+            .collect()
+    }
+
+    /// The Kconfig block's line on a tree without a kernel build to read the symbols from.
+    pub fn kconfig_note(&self) -> String {
+        let values = self
+            .snap
+            .config
+            .as_ref()
+            .map(|_| "; values from /proc/config.gz");
+        format!(
+            "which symbol builds this node needs --build <dtb>{}",
+            values.unwrap_or_default()
+        )
+    }
+}
+
+/// A blob written to a file of its own in the temporary folder, for dtc to read; removed when
+/// dropped.
+pub struct TempBlob(pub std::path::PathBuf);
+
+impl TempBlob {
+    pub fn new(fdt: &[u8]) -> Option<TempBlob> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("{}-{}-{n}.dtb", crate::NAME, std::process::id());
+        let path = std::env::temp_dir().join(name);
+        fs::write(&path, fdt).ok().map(|_| TempBlob(path))
+    }
+}
+
+impl Drop for TempBlob {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// `t` on the clock here, `14:02:11`, at the offset from UTC `date +%z` gives, else at UTC.
+pub fn clock(t: SystemTime) -> String {
+    static OFFSET: OnceLock<i64> = OnceLock::new();
+    let offset = *OFFSET.get_or_init(|| {
+        let out = Command::new("date").arg("+%z").output().ok();
+        let z = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        let z = z.unwrap_or_default();
+        let sign = if z.starts_with('-') { -1 } else { 1 };
+        let n: i64 = z.get(1..5).and_then(|n| n.parse().ok()).unwrap_or(0);
+        sign * (n / 100 * 3600 + n % 100 * 60)
+    });
+    let secs = t
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let s = (secs + offset).rem_euclid(86_400);
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// Reads the live tree of `target` and stamps it with the time the read started; ssh may ask
+/// for a password or a host key when `prompt`.
+pub fn read(target: Target, prompt: bool) -> Result<Snapshot> {
     let at = SystemTime::now();
     let out = match target {
         Target::Local => walk(Path::new("/")),
-        Target::Ssh(host) => ssh("ssh", host)?,
+        Target::Ssh(host) => ssh("ssh", host, prompt)?,
     };
-    parse(&out, at)
+    parse(&out, at).map_err(|e| match target {
+        _ if e.to_string() != DENIED => match target {
+            Target::Ssh(host) => anyhow!("ssh:{host}: {e}"),
+            Target::Local => e,
+        },
+        Target::Ssh(host) => {
+            let name = host_name(host);
+            NeedsRoot(format!("ssh:{host}: {DENIED}; use ssh:root@{name}")).into()
+        }
+        Target::Local => NeedsRoot(DENIED.into()).into(),
+    })
 }
 
 /// Runs [`SCRIPT`] on `host` with `program` (the system `ssh`), the host after `--` so it is
-/// never read as an option, and returns what it printed.
-fn ssh(program: &str, host: &str) -> Result<Vec<u8>> {
+/// never read as an option, and returns what it printed. Without `prompt`, ssh fails where it
+/// would ask on the terminal.
+fn ssh(program: &str, host: &str, prompt: bool) -> Result<Vec<u8>> {
+    let batch = ["-o", "BatchMode=yes"].into_iter().filter(|_| !prompt);
     let mut child = Command::new(program)
-        .args(["--", host, "sh", "-s"])
+        .args(batch.chain(["--", host, "sh", "-s"]))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -150,17 +426,27 @@ pub fn walk(root: &Path) -> Vec<u8> {
             .ok()
             .map(|t| t.to_string_lossy().into_owned())
     };
+    let node_of = |of_node: &Path| {
+        let target = link(of_node)?;
+        let node = (target.split_once("/firmware/devicetree/base")).map_or(&*target, |(_, p)| p);
+        Some(if node.is_empty() { "/" } else { node }.to_string())
+    };
     let mut devices: Vec<String> = walkdir::WalkDir::new(root.join("sys/devices"))
         .into_iter()
         .flatten()
         .filter(|e| e.file_name() == "of_node")
         .filter_map(|e| {
             let dir = e.path().parent()?;
-            let target = link(e.path())?;
-            let node = target
-                .split_once("/firmware/devicetree/base")
-                .map_or(&*target, |(_, p)| p);
-            let node = if node.is_empty() { "/" } else { node };
+            let node = node_of(e.path())?;
+            // A device under one of the same node, such as a UART's serial core port, is that one's.
+            if dir
+                .parent()
+                .and_then(|up| node_of(&up.join("of_node")))
+                .as_ref()
+                == Some(&node)
+            {
+                return None;
+            }
             let driver = link(&dir.join("driver")).and_then(|t| name(Path::new(&t)));
             Some(format!(
                 "{node}\t{}\t{}\n",
@@ -234,10 +520,7 @@ pub fn parse(out: &[u8], read_at: SystemTime) -> Result<Snapshot> {
             match head {
                 "deferred" => snap.deferred = Some(Vec::new()),
                 "config" => snap.config = Some(String::new()),
-                "fdt denied" => bail!(
-                    "/sys/firmware/fdt can only be read by root: connect as root (ssh:root@host) or run \
-                     dtective as root"
-                ),
+                "fdt denied" => bail!(DENIED),
                 "fdt absent" => bail!(
                     "the target has no /sys/firmware/fdt: its kernel did not boot from a devicetree"
                 ),
@@ -275,6 +558,7 @@ pub fn parse(out: &[u8], read_at: SystemTime) -> Result<Snapshot> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::project::{Project, Tree};
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
 
@@ -298,15 +582,15 @@ mod tests {
                 "/soc/i2c@40012000",
                 "stm32f7-i2c",
             ),
-            // Two devices on one node: the adapter has no driver of its own.
+            // A device under one of the same node is left out: the adapter of the i2c controller.
             ("platform/soc/40012000.i2c/i2c-0", "/soc/i2c@40012000", ""),
             ("platform/soc/44000000.spi", "/soc/spi@44000000", ""),
             ("platform/soc/50000000.usb", "/soc/usb@50000000", ""),
             ("platform/soc/my bus/a dev", "/soc/my node", "my drv"),
             // The second device on the node waits, the first does not.
             ("platform/soc/0.spi-cs", "/soc/spi@44000000", ""),
-            // Three drivers on one node, one twice. A capital sorts first in C and between the
-            // lower-case names in en_US, so a sort that follows the locale shows.
+            // The serial core's devices under a UART are left out too. A capital sorts first in C
+            // and between the lower-case names in en_US, so a sort that follows the locale shows.
             ("platform/soc/1000.serial", "/soc/Serial@1000", "uart"),
             (
                 "platform/soc/1000.serial/1000.serial:0",
@@ -411,7 +695,7 @@ mod tests {
         let snap = parse(&out, at).unwrap();
         assert_eq!(snap.read_at, at);
         assert_eq!(snap.fdt, FDT);
-        assert_eq!(snap.devices.len(), 11, "{:?}", snap.devices);
+        assert_eq!(snap.devices.len(), 7, "{:?}", snap.devices);
         assert_eq!(
             snap.config.as_deref(),
             Some("CONFIG_I2C_STM32F7=y\n\n# CONFIG_FOO is not set\n")
@@ -422,10 +706,7 @@ mod tests {
             State::Bound(vec!["stm32f7-i2c"])
         );
         assert_eq!(snap.state("/soc/my node"), State::Bound(vec!["my drv"]));
-        assert_eq!(
-            snap.state("/soc/Serial@1000"),
-            State::Bound(vec!["uart", "ctrl", "port"])
-        );
+        assert_eq!(snap.state("/soc/Serial@1000"), State::Bound(vec!["uart"]));
         assert_eq!(
             snap.state("/soc/spi@44000000"),
             State::Deferred(Some("spi: wait for dma"))
@@ -490,11 +771,18 @@ mod tests {
         .unwrap();
         fs::set_permissions(&fake_ssh, fs::Permissions::from_mode(0o755)).unwrap();
         let ssh_path = fake_ssh.to_str().unwrap();
-        assert_eq!(ssh(ssh_path, host).unwrap(), walk(&root));
-        let err = ssh(ssh_path, "other").unwrap_err().to_string();
+        assert_eq!(ssh(ssh_path, host, true).unwrap(), walk(&root));
+        let err = ssh(ssh_path, "other", true).unwrap_err().to_string();
         assert_eq!(err, "ssh other: bad arguments: -- other sh -s");
+        // A re-read asks nothing on the terminal.
+        let err = ssh(ssh_path, "other", false).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "ssh other: bad arguments: -o BatchMode=yes -- other sh -s"
+        );
         assert_eq!(Target::parse("ssh:-x"), Some(Target::Ssh("-x")));
         assert_eq!(Target::parse("ssh:"), None);
+        assert_eq!(Target::parse("ssh:root@"), None);
         assert_eq!(Target::parse("board.dtb"), None);
         fs::remove_dir_all(&root).unwrap();
     }
@@ -510,6 +798,143 @@ mod tests {
         assert_eq!(snap.fdt, b"\xd0");
         assert!(parse(b"sh: not found\n", at).is_err());
         assert!(parse(b"@devices\n@fdt\n", at).is_err());
+    }
+
+    /// The board fixture as a live tree: the uart bound, the touch controller deferred, the crc
+    /// with a device and no driver, the connector with none; debugfs read when `debugfs`.
+    fn board(debugfs: bool) -> Live {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux/live");
+        let device = |node: &str, name: &str, driver: Option<&str>| Device {
+            node: node.into(),
+            name: name.into(),
+            driver: driver.map(String::from),
+        };
+        let reason = Some("acme-touch: waiting for regulator".to_string());
+        let snap = Snapshot {
+            read_at: UNIX_EPOCH,
+            fdt: fs::read(fixtures.join("board.dtb")).unwrap(),
+            devices: vec![
+                device("/soc/crc@3000", "3000.crc", None),
+                device("/soc/i2c@2000", "2000.i2c", Some("acme-i2c")),
+                device("/soc/i2c@2000/touch@5d", "0-005d", None),
+                device("/soc/serial@1000", "1000.serial", Some("acme-uart")),
+            ],
+            deferred: debugfs.then(|| {
+                let name = "0-005d".into();
+                vec![Deferred { name, reason }]
+            }),
+            config: Some("CONFIG_ACME_UART=y\n".into()),
+        };
+        let (source, labels) = ("ssh:root@board".into(), HashMap::new());
+        Live {
+            source,
+            snap,
+            labels,
+            build: None,
+        }
+    }
+
+    /// Which nodes the tree marks and with what, each node's driver lines, and the nodes whose
+    /// state a re-read changes.
+    #[test]
+    fn marks_lines_and_moves() {
+        let l = board(true);
+        let doc = l.blob().unwrap().doc;
+        let node = |p: &str| doc.find_path(p).unwrap();
+        let mark = |p: &str| l.mark(node(p));
+        // The root, a node without a compatible and a disabled one get no mark.
+        for p in ["/", "/chosen", "/soc/spi@4000"] {
+            assert_eq!(mark(p), None, "{p}");
+        }
+        let seen = |state, device: Option<&str>, driver: Option<&str>, reason: Option<&str>| Seen {
+            state,
+            device: device.map(String::from),
+            driver: driver.map(String::from),
+            reason: reason.map(String::from),
+        };
+        let touch = "/soc/i2c@2000/touch@5d";
+        let why = "acme-touch: waiting for regulator";
+        let cases = [
+            (
+                "/soc/serial@1000",
+                seen(Mark::Bound, Some("1000.serial"), Some("acme-uart"), None),
+            ),
+            (touch, seen(Mark::Deferred, Some("0-005d"), None, Some(why))),
+            (
+                "/soc/crc@3000",
+                seen(Mark::NoDriver, Some("3000.crc"), None, None),
+            ),
+            ("/soc/connector", seen(Mark::NoDevice, None, None, None)),
+        ];
+        for (p, want) in cases {
+            assert_eq!(mark(p), Some(want.state), "{p}");
+            assert_eq!(l.seen(node(p)), [want], "{p}");
+        }
+        let blind = board(false);
+        let unknown = seen(Mark::Unknown, Some("0-005d"), None, None);
+        assert_eq!(blind.seen(node(touch)), [unknown]);
+        assert_eq!(blind.mark(node("/soc/serial@1000")), Some(Mark::Bound));
+        // The touch controller binds; nothing else moves.
+        let mut now = board(true);
+        now.snap.devices[2].driver = Some("acme-touch".into());
+        now.snap.deferred = Some(Vec::new());
+        let moved = now.moved(&l.snap, &doc);
+        assert_eq!(moved, [("touch@5d".into(), Mark::Deferred, Mark::Bound)]);
+        assert_eq!(
+            (l.host(), Mark::NoDevice.word()),
+            (Some("board"), "no device")
+        );
+        let local = Live {
+            source: super::FDT.into(),
+            ..board(true)
+        };
+        assert_eq!(local.host(), None);
+        assert!(
+            l.kconfig_note()
+                .ends_with("--build <dtb>; values from /proc/config.gz")
+        );
+        now.snap.config = None;
+        assert!(now.kconfig_note().ends_with("--build <dtb>"));
+        let t = l.time();
+        assert!(
+            t.len() == 8 && t.chars().filter(|&c| c == ':').count() == 2,
+            "{t}"
+        );
+    }
+
+    /// `--build` beside a live tree: the tree is the board's blob, with the build's labels on
+    /// it and the build's kernel around it; a blob alone is no build.
+    #[test]
+    fn beside_a_kernel_build() {
+        let dir = crate::build::tests::scratch("live-kernel");
+        let (out, st) = (dir.join("out"), dir.join("out/arch/arm/boot/dts/acme"));
+        fs::create_dir_all(&st).unwrap();
+        fs::create_dir_all(out.join("scripts/dtc")).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
+        symlink(fixtures.join("dtc"), out.join("scripts/dtc/dtc")).unwrap();
+        let config = "#\n# Linux/arm 6.12.0 Kernel Configuration\n#\n";
+        fs::write(out.join(".config"), config).unwrap();
+        let dtb = st.join("board.dtb");
+        fs::copy(fixtures.join("live/board.dtb"), &dtb).unwrap();
+        // The build's own tree, as the stand-in dtc prints it: the uart labelled.
+        let annotated = "/dts-v1/;\n/ {\n\tsoc {\n\t\tuart0: serial@1000 {\n\t\t};\n\t};\n};\n";
+        fs::write(st.join(".board.dtb.dts.tmp"), annotated).unwrap();
+        let cfg = crate::config::Zephyr::default();
+        let p = Project::with_live(board(true), &dtb, &cfg).unwrap();
+        let alone = Project::with_live(board(true), &fixtures.join("live/board.dtb"), &cfg);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(p.context, crate::project::Context::Kernel(_)));
+        assert_eq!(
+            (p.tree, p.dts.as_path()),
+            (Tree::Blob, Path::new(super::FDT))
+        );
+        let uart = p.find("uart0").expect("the build's label");
+        assert_eq!(uart.path, "/soc/serial@1000");
+        assert!(p.merged_text.contains("model = \"Acme Test Board\""));
+        let ctx = crate::report::context(&p, uart, &[]);
+        assert_eq!(ctx.driver[0].driver.as_deref(), Some("acme-uart"));
+        let err = alone.err().unwrap().to_string();
+        assert!(err.starts_with("--build beside ssh:root@board takes a .dtb in a kernel build"));
     }
 
     /// Both walks over this machine's own /sys and /proc print the same bytes.

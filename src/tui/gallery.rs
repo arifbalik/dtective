@@ -771,6 +771,7 @@ fn gallery() {
 
     // 8. The pin grid of boards with conflicts and with many ports.
     pin_grids(&mut g);
+    live(&mut g);
 
     let out = PathBuf::from(TARGET).join("gallery.html");
     fs::write(&out, g.html()).unwrap();
@@ -780,6 +781,37 @@ fn gallery() {
         "gallery: {n} tiles in {:.1?}: {}",
         start.elapsed(),
         out.display()
+    );
+}
+
+/// A live tree, the board fixture as `ssh:root@board` shows it: the screen, and Context in each
+/// state, with debugfs and without.
+fn live(g: &mut Gallery) {
+    g.section("Live tree · the board fixture over ssh");
+    for debugfs in [true, false] {
+        let mut app = super::live::tests::board(debugfs);
+        let what = if debugfs {
+            "debugfs read"
+        } else {
+            "no debugfs"
+        };
+        g.tile(format!("screen · {what} · 150x41"), draw(&mut app, 150, 41));
+        let cases: Vec<(&str, String, Option<&str>)> = vec![
+            ("bound", "/soc/serial@1000".into(), None),
+            ("deferred or unknown", "/soc/i2c@2000/touch@5d".into(), None),
+            ("device, no driver", "/soc/crc@3000".into(), None),
+            ("no device", "/soc/connector".into(), None),
+            ("disabled", "/soc/spi@4000".into(), None),
+        ];
+        info(g, &mut app, B::Context, &cases, 73);
+    }
+    let mut app = super::live::tests::board(true);
+    info(
+        g,
+        &mut app,
+        B::Kconfig,
+        &[("no --build", "/soc/serial@1000".into(), None)],
+        73,
     );
 }
 

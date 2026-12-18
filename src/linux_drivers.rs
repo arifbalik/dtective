@@ -255,6 +255,13 @@ impl Index {
         self.matches(compatibles, entries)
     }
 
+    /// The index with the values of `config`, the text of another `.config` such as a live
+    /// tree's /proc/config.gz, in place of the build's.
+    pub fn with_config(self, config: &str) -> Index {
+        let config = crate::kconfig::config(config);
+        Index { config, ..self }
+    }
+
     /// The compiled drivers whose `amba_id` table matches the peripheral id `periphid`, the first
     /// matching entry of each table, as the AMBA bus matches a device.
     pub fn amba(&self, periphid: u32) -> Vec<Driver> {
@@ -758,6 +765,14 @@ mod tests {
             d.module.as_deref(),
             Some(Path::new("drivers/tty/acme-uart.ko"))
         );
+    }
+
+    /// A live tree's /proc/config.gz gives the values in place of the build's `.config`.
+    #[test]
+    fn values_from_another_config() {
+        let ix = fixture().with_config("CONFIG_ACME_UART=y\n");
+        let d = one(&ix.used_by(&["acme,uart"])).clone();
+        assert!(d.value.as_ref().is_some_and(Value::is_y));
     }
 
     #[test]

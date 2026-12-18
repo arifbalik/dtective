@@ -155,7 +155,11 @@ pub fn node(ink: Ink, p: &Project, r: &NodeReport, prop: Option<&str>) -> String
         context.pop();
     }
     let blocks = [
-        ("Files", Some(files.into_iter().map(|r| r.0).collect())),
+        // A blob names no file.
+        (
+            "Files",
+            (!files.is_empty()).then(|| files.into_iter().map(|r| r.0).collect()),
+        ),
         ("Kconfig", kconfig),
         ("Kconfig entries", entries),
         ("Context", Some(context)),
@@ -433,6 +437,7 @@ pub fn diff(ink: Ink, d: &report::Diff) -> String {
     );
     lines.push(Line::from(match d.is_empty() {
         true => "no differences".to_string(),
+        false if !d.checked => format!("{nodes} changed"),
         false => format!(
             "{nodes} changed · {added} added · {} gone",
             d.problems_removed.len()

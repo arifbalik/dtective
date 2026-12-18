@@ -10,6 +10,7 @@ mod files;
 mod gallery;
 mod kconfig;
 mod link;
+mod live;
 mod nodes;
 mod palette;
 mod problems;
@@ -148,6 +149,11 @@ impl App {
     /// log to explain, else the build directory's `build.log` when there is one.
     pub fn open(arg: &Path, log: Option<PathBuf>, cfg: Config) -> Result<Self> {
         let p = Project::open(arg, log, &cfg.zephyr)?;
+        Ok(Self::with(p, cfg))
+    }
+
+    /// The explorer on project `p`.
+    pub fn with(p: Project, cfg: Config) -> Self {
         let mut app = App {
             p,
             nodes: nodes::State::default(),
@@ -192,7 +198,7 @@ impl App {
         app.goto_selected();
         app.scan();
         app.check();
-        Ok(app)
+        app
     }
 
     /// Scan the build's sources and Kconfig files in the background, once the scans running are
@@ -738,7 +744,10 @@ impl App {
             Layout::vertical([C::Length(1), C::Fill(1), C::Length(1), C::Length(1)])
                 .areas(f.area());
 
-        let file = (self.p.dts.file_name()).map_or(String::new(), |n| n.to_string_lossy().into());
+        let file = match &self.p.live {
+            Some(_) => dtective::live::FDT.into(),
+            None => (self.p.dts.file_name()).map_or(String::new(), |n| n.to_string_lossy().into()),
+        };
         let head = Line::from(vec![
             format!(" {} ", dtective::NAME).bold(),
             format!(" {file}  ").into(),
@@ -761,6 +770,7 @@ impl App {
                 " · ".fg(c.muted),
                 format!("{} ", last(Path::new(&self.p.rel(&b.dir)), 2)).into(),
             ]),
+            None if self.p.live.is_some() => self.live_title(),
             // The dtb's name, the kernel release and the build dir.
             None => match &self.p.context {
                 dtective::project::Context::Kernel(k) => Line::from(vec![
@@ -796,7 +806,9 @@ impl App {
             (Some(q), ..) => format!("find: {q}▏ (Enter next, Esc close)").into(),
             _ if !self.status.is_empty() => Line::from(self.status.clone()),
             (_, Some(p), _) => p,
-            (.., None) => "no syntax errors".into(),
+            (.., None) => (self.live_note())
+                .unwrap_or("no syntax errors".into())
+                .into(),
             (.., Some((r, m))) => format!(
                 "{} syntax errors, first at line {}: {m}",
                 errors.len(),
@@ -1005,7 +1017,8 @@ impl App {
         } else if !matches!(self.popup, Popup::None) {
             vec![("Esc".into(), "close")]
         } else {
-            let all = self.cfg.keys.footer(self.focus == B::Nodes).into_iter();
+            let (nodes, live) = (self.focus == B::Nodes, self.p.live.is_some());
+            let all = self.cfg.keys.footer(nodes, live).into_iter();
             return all.map(|(k, w)| (k.into(), w)).collect();
         };
         own.into_iter().map(|(k, w)| (k, w.into())).collect()
@@ -1016,7 +1029,7 @@ impl App {
     /// Popups first, then text being typed, then the keys the focused block owns, then the
     /// action table. Blocks own plain keys only: Ctrl and Alt keys are actions everywhere.
     pub fn handle(&mut self, ev: Event) {
-        use palette::Scope::{Always, Any, Nodes};
+        use palette::Scope::{Always, Any, Live, Nodes};
         let key = match &ev {
             Event::Key(k) if k.kind == KeyEventKind::Press => *k,
             Event::Mouse(m) => return self.mouse(&ev, *m),
@@ -1055,7 +1068,9 @@ impl App {
         } else {
             &[Any, Always]
         };
-        if let Some(run) = self.cfg.keys.action_for(key, scopes) {
+        let live = self.p.live.as_ref().map(|_| Live);
+        let scopes = [scopes, live.as_slice()].concat();
+        if let Some(run) = self.cfg.keys.action_for(key, &scopes) {
             return run(self);
         }
         let text = self.focus == B::Sources && !self.problems.open;

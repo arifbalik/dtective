@@ -231,8 +231,10 @@ pub fn binding_of(p: &Project, nodes: &[&Node], prop: Option<&str>) -> Binding {
         return kernel_binding(p, nodes, prop, out);
     }
     let Some(b) = p.node_binding(n) else {
-        // The root's compatibles name the board and SoC, which never have a binding.
-        out.none = (n.path != "/").then(|| no_binding(n, nodes.len()));
+        // The root's compatibles name the board and SoC, which never have a binding; a live tree
+        // without a kernel build has no bindings to look in.
+        let looked = p.live.is_none() || p.has_bindings();
+        out.none = (n.path != "/" && looked).then(|| no_binding(n, nodes.len()));
         return out;
     };
     // The last node above with a compatible, when it is not the node itself.
@@ -746,6 +748,9 @@ pub struct Context {
     /// A kernel tree's driver story: no sections from other uses, a shorter legend.
     #[serde(skip)]
     pub kernel: bool,
+    /// On a live tree, what the kernel made of the node: its first section.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub driver: Vec<crate::live::Seen>,
 }
 
 /// A dependency chain that keeps the node from being ready at boot, and its fix.
@@ -834,7 +839,12 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
         summary: None,
         sections: Vec::new(),
         kernel: false,
+        driver: p.live.as_ref().map(|l| l.seen(n)).unwrap_or_default(),
     };
+    // A live tree without a kernel build says what the kernel made of the node, and only that.
+    if p.live_alone().is_some() {
+        return c;
+    }
     let graph = |u: &&Use| {
         matches!(
             u.how,
@@ -1723,6 +1733,9 @@ pub struct Diff {
     pub nodes: Vec<NodeDiff>,
     pub problems_added: Vec<ProblemRow>,
     pub problems_removed: Vec<ProblemRow>,
+    /// Whether both were checked, so that the problems compare; not when one is a live tree.
+    #[serde(skip)]
+    pub checked: bool,
 }
 
 /// A node only one build has, or whose status or property values differ. `old` and `new` are
@@ -1806,6 +1819,7 @@ pub fn diff(a: &Project, b: &Project) -> Diff {
         nodes,
         problems_added: only(&pb, &pa),
         problems_removed: only(&pa, &pb),
+        checked: a.dtc.is_some() && b.dtc.is_some(),
     }
 }
 

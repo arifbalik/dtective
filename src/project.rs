@@ -24,6 +24,7 @@ use crate::kconfig;
 use crate::kernel::{self, Kernel};
 use crate::kind;
 use crate::linux_binding;
+use crate::live::{self, Live};
 use crate::source::{self, Built, Doc, Node, Property, squash};
 use crate::usage::{self, How, Index, Use};
 
@@ -81,6 +82,8 @@ pub struct Project {
     linux: OnceCell<linux_binding::Bindings>,
     /// A kernel build's compiled drivers: `None` until scanned.
     pub drivers: Option<Result<std::sync::Arc<crate::linux_used::Drivers>, String>>,
+    /// The live tree the tree is a snapshot of: read over ssh or from this system.
+    pub live: Option<Live>,
 }
 
 /// Where a tree comes from.
@@ -146,6 +149,9 @@ pub fn locate(arg: &Path) -> Result<(Tree, PathBuf, Context)> {
 /// Whether `arg` is for the commands that read Zephyr builds only: not a blob, nor a kernel
 /// build directory or one inside it.
 pub fn for_zephyr(arg: &Path) -> bool {
+    if live::source(arg).is_some() {
+        return false;
+    }
     let abs = dunce::canonicalize(arg).unwrap_or_else(|_| arg.into());
     !kernel::is_blob(arg) && abs.ancestors().all(|d| kernel::at(d).is_none())
 }
@@ -215,6 +221,8 @@ pub struct Slow {
     dir: PathBuf,
     dts: PathBuf,
     root: PathBuf,
+    /// A live tree's blob, which dtc checks from a file of its own.
+    fdt: Option<Vec<u8>>,
 }
 
 /// What [`Slow::run`] and the two halves of [`Scan`] give, one at a time, for [`Project::take`].
@@ -254,11 +262,20 @@ impl Project {
     /// build's tree; a file opens alone. `log` is a build log to explain, else the build
     /// directory's `build.log` when there is one. The build is not scanned and not checked yet.
     pub fn open(arg: &Path, log: Option<PathBuf>, cfg: &config::Zephyr) -> Result<Self> {
-        // Row 4 recognises its blob sources here, before the path is resolved: `ssh:HOST` and
-        // /sys/firmware/fdt, read as Tree::Blob with Context::Alone; `for_zephyr` says no to them.
-        let arg = dunce::canonicalize(arg).with_context(|| crate::slashed(arg))?;
-        let (tree, dts, context) = locate(&arg)?;
-        let (tree, b, no_origins) = read(tree, &dts, &context)?;
+        // A live tree, `ssh:HOST` or /sys/firmware/fdt, is its snapshot's blob alone.
+        let live = live::source(arg).map(Live::read).transpose()?;
+        let arg = match &live {
+            Some(_) => PathBuf::from(live::FDT),
+            None => dunce::canonicalize(arg).with_context(|| crate::slashed(arg))?,
+        };
+        let (tree, dts, context) = match &live {
+            Some(_) => (Tree::Blob, arg.clone(), Context::Alone),
+            None => locate(&arg)?,
+        };
+        let (tree, b, no_origins) = match &live {
+            Some(l) => (Tree::Blob, l.blob()?, None),
+            None => read(tree, &dts, &context)?,
+        };
         let build = match &context {
             Context::Zephyr(b) => Some(b),
             _ => None,
@@ -309,10 +326,58 @@ impl Project {
             written: RefCell::default(),
             linux: OnceCell::new(),
             drivers: None,
+            live,
         };
         p.read_built();
         p.watch.add(p.inputs());
         Ok(p)
+    }
+
+    /// Live tree `l` in the context of the kernel build `dtb` is in: the build's bindings, drivers
+    /// and labels on the live tree's nodes.
+    pub fn with_live(mut l: Live, dtb: &Path, cfg: &config::Zephyr) -> Result<Self> {
+        let mut p = Project::open(dtb, None, cfg)?;
+        if !matches!(p.context, Context::Kernel(_)) {
+            bail!(
+                "--build beside {} takes a .dtb in a kernel build: {} is not one",
+                l.source,
+                crate::slashed(dtb)
+            );
+        }
+        let labelled = p.merged.walk().filter(|n| !n.labels.is_empty());
+        l.labels = labelled
+            .map(|n| (n.path.clone(), n.labels.clone()))
+            .collect();
+        l.build = Some(p.dts.clone());
+        let b = l.blob()?;
+        (p.merged, p.merged_text, p.phandles, p.symbols) = (b.doc, b.text, b.phandles, b.symbols);
+        (p.tree, p.no_origins, p.dts, p.live) = (Tree::Blob, None, live::FDT.into(), Some(l));
+        (p.bindings, p.kinds, p.cmake) = (OnceCell::new(), OnceCell::new(), OnceCell::new());
+        p.watch = Watch::default();
+        p.read_built();
+        Ok(p)
+    }
+
+    /// The tree read from its blob, as a live tree is: values compare with a live tree's then.
+    pub fn read_blob(&mut self) -> Result<()> {
+        if self.tree == Tree::Blob {
+            return Ok(());
+        }
+        let shown = || crate::slashed(&self.dts);
+        if !kernel::is_blob(&self.dts) {
+            bail!("diff with a live tree takes a .dtb: {} is not one", shown());
+        }
+        let b = blob::read(&fs::read(&self.dts).with_context(shown)?).with_context(shown)?;
+        (self.merged, self.merged_text) = (b.doc, b.text);
+        (self.phandles, self.symbols, self.tree) = (b.phandles, b.symbols, Tree::Blob);
+        Ok(())
+    }
+
+    /// The live tree, when no kernel build gives it context.
+    pub fn live_alone(&self) -> Option<&Live> {
+        self.live
+            .as_ref()
+            .filter(|_| !matches!(self.context, Context::Kernel(_)))
     }
 
     /// The Zephyr build, when the tree is one's.
@@ -375,7 +440,11 @@ impl Project {
             Context::Kernel(_) => Tree::Annotated,
             _ => self.tree,
         };
-        let changed = read(tree, &self.dts, &self.context).map(|(tree, b, why)| {
+        let again = match &mut self.live {
+            Some(l) => (l.reread().and_then(|_| l.blob())).map(|b| (Tree::Blob, b, None)),
+            None => read(tree, &self.dts, &self.context),
+        };
+        let changed = again.map(|(tree, b, why)| {
             let old = std::mem::replace(&mut self.merged, b.doc);
             (self.tree, self.merged_text, self.no_origins) = (tree, b.text, why);
             (self.phandles, self.symbols) = (b.phandles, b.symbols);
@@ -440,10 +509,14 @@ impl Project {
                 .unwrap_or(Path::new("."))
                 .into(),
         };
-        // A kernel tree gets the dtc and warnings Kbuild gave it, a blob alone dtc's own.
+        // A kernel tree gets the dtc and warnings Kbuild gave it, a live tree beside one those of
+        // its dtb, a live tree alone the warnings Kbuild turns off for every dtb, a blob alone
+        // dtc's own.
+        let built = self.live.as_ref().and_then(|l| l.build.as_deref());
         let dtc = match &self.context {
-            Context::Kernel(k) => dtc::checker(&self.dts, &k.dir),
+            Context::Kernel(k) => dtc::checker(built.unwrap_or(&self.dts), &k.dir),
             _ if self.zephyr() => ("dtc".into(), build::DTC_FLAGS.map(String::from).into()),
+            _ if self.live.is_some() => ("dtc".into(), live::KBUILD_FLAGS.map(String::from).into()),
             _ => ("dtc".into(), Vec::new()),
         };
         // A blob's text has its phandles as numbers, and so has the annotated text of an old dtc,
@@ -461,6 +534,7 @@ impl Project {
             dir,
             dts: self.dts.clone(),
             root: self.root.clone().unwrap_or_default(),
+            fdt: self.live.as_ref().map(|l| l.snap.fdt.clone()),
         }
     }
 
@@ -646,6 +720,9 @@ impl Project {
 
     /// The Kconfig index for `n`, else why there is none.
     pub fn kconfig_for(&self, n: &Node) -> Result<&kconfig::Index, Note> {
+        if let Some(l) = self.live_alone() {
+            return Err(Note::new(l.kconfig_note()));
+        }
         match &self.kconfig {
             _ if self.build().is_none() => Err(Note::new(
                 "The Kconfig link needs a build: open a build directory.",
@@ -936,11 +1013,14 @@ impl Slow {
     /// as it is done.
     pub fn run(self, mut send: impl FnMut(Done)) {
         let doc = source::parse(&self.text);
+        // A live tree's blob is checked from a file of its own, removed once dtc is done.
+        let file = (self.fdt.as_deref()).and_then(live::TempBlob::new);
+        let blob = file.as_ref().map(|f| &*f.0).or(self.blob.as_deref());
         send(Done::Dtc(
             check::dtc(
                 &doc,
                 &self.text,
-                self.blob.as_deref(),
+                blob,
                 &self.dtc.0,
                 &self.dtc.1,
                 self.zephyr,

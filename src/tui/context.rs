@@ -17,6 +17,14 @@ pub(super) fn context_lines(
     x: &report::Context,
 ) -> (Vec<Line<'static>>, Vec<link::Open>, Range<usize>) {
     let mut out = Vec::new();
+    if !x.driver.is_empty() {
+        out.extend(super::live::driver_lines(c, &x.driver));
+    }
+    // Only a live tree's driver section, or nothing at all: no legend.
+    if x.sections.is_empty() && x.summary.is_none() && x.notes.is_empty() && x.not_ready.is_empty()
+    {
+        return (out, Vec::new(), 0..0);
+    }
     for report::NotReady { chain, what, fix } in &x.not_ready {
         let chain = format!("{} {what}", chain.join(" → "));
         out.extend([

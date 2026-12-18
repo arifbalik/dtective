@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+// board.dts as a bootloader leaves it: bootargs, the RAM it found and a block it keeps.
+// Rebuild with dtc -I dts -O dtb -o booted.dtb booted.dts
+/dts-v1/;
+
+/ {
+	model = "Acme Test Board";
+	compatible = "acme,board";
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	chosen {
+		bootargs = "console=ttyS0";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x1e000000>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		serial@1000 {
+			compatible = "acme,uart";
+			reg = <0x1000 0x100>;
+		};
+
+		i2c@2000 {
+			compatible = "acme,i2c";
+			reg = <0x2000 0x100>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			touch@5d {
+				compatible = "acme,touch";
+				reg = <0x5d>;
+			};
+		};
+
+		crc@3000 {
+			compatible = "acme,crc";
+			reg = <0x3000 0x100>;
+			status = "disabled";
+		};
+
+		spi@4000 {
+			compatible = "acme,spi";
+			reg = <0x4000 0x100>;
+			status = "disabled";
+		};
+
+		connector {
+			compatible = "usb-c-connector";
+		};
+	};
+};

@@ -20,11 +20,11 @@ fn help() -> String {
     format!(
         "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
        {NAME} [--build DTB] ssh:HOST|/sys/firmware/fdt
-       {NAME} node LABEL|PATH|--all [--prop NAME] [--build DIR] [--json | --format html|svg]
-       {NAME} problems [--build DIR | ssh:HOST] [--json | --format github|html|svg]
-       {NAME} pins [--build DIR | ssh:HOST] [--json | --format html|svg]
-       {NAME} board [--build DIR | ssh:HOST] [--json | --format html|svg]
-       {NAME} find TEXT [--build DIR] [--json | --format html|svg]
+       {NAME} node LABEL|PATH|--all [--prop NAME] [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       {NAME} problems [--build DIR | [--build DTB] ssh:HOST] [--json | --format github|html|svg]
+       {NAME} pins [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       {NAME} board [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       {NAME} find TEXT [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
        {NAME} diff BUILD-A BUILD-B [--json | --format html|svg]
        {NAME} explain [--build DIR] [--json | --format html|svg] [BUILD-LOG | -]
        {NAME} lsp
@@ -73,6 +73,8 @@ struct Args {
     cmd: String,
     words: Vec<OsString>,
     build: Option<PathBuf>,
+    /// The live tree a command reads when `--build` names its kernel build's dtb.
+    live: Option<String>,
     log: Option<PathBuf>,
     at: Option<(PathBuf, usize)>,
     prop: Option<String>,
@@ -173,14 +175,20 @@ fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
         &[]
     };
     let takes = [takes, format].concat();
-    // A command that reads one tree takes a live one as its word: `pins ssh:HOST`.
-    if let [w] = &a.words[..]
-        && *words.end() == 0
-        && a.build.is_none()
-        && takes.contains(&"--build")
-        && dtective::live::source(Path::new(w)).is_some()
+    // A command that reads one tree takes a live one as a word, `pins ssh:HOST`, and --build
+    // beside it as the dtb of its kernel build, as the explorer does.
+    let live = |w: &OsString| dtective::live::source(Path::new(w)).map(String::from);
+    if let Some(i) = a.words.iter().position(|w| live(w).is_some())
+        && match a.cmd.as_str() {
+            "" => a.build.is_some(),
+            c => ["node", "problems", "pins", "board", "find"].contains(&c),
+        }
     {
-        a.build = a.words.pop().map(PathBuf::from);
+        let w = a.words.remove(i);
+        match a.build {
+            Some(_) => a.live = live(&w),
+            None => a.build = Some(w.into()),
+        }
     }
     if a.json && (a.github || a.export.is_some()) {
         bail!("{cmd} takes --json or --format, not both");
@@ -259,8 +267,14 @@ fn fail(e: anyhow::Error) -> ExitCode {
 
 /// The build `--build` names, else the current directory, scanned and checked when `check`.
 fn load(a: &Args, check: bool) -> anyhow::Result<Project> {
-    let dir = a.build.clone().unwrap_or(".".into());
-    let mut p = Project::open(&dir, None, &dtective::config::Zephyr::load_default()?)?;
+    let (dir, cfg) = (
+        a.build.clone().unwrap_or(".".into()),
+        dtective::config::Zephyr::load_default()?,
+    );
+    let mut p = match &a.live {
+        Some(l) => Project::with_live(dtective::live::Live::read(l)?, &dir, &cfg)?,
+        None => Project::open(&dir, None, &cfg)?,
+    };
     // --json gives it in each report's `no_origins`.
     if let Some(why) = p.no_origins.as_ref().filter(|_| !a.json) {
         eprintln!("{NAME}: {why}; the tree is read from the blob, without file:line origins");
@@ -358,11 +372,7 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             }
             let cfg = tui::config::Config::load_default()?;
             // --build beside a live tree gives it that kernel build's context.
-            let live = a
-                .words
-                .first()
-                .and_then(|w| dtective::live::source(Path::new(w)));
-            let mut app = match (live, &a.build) {
+            let mut app = match (&a.live, &a.build) {
                 (Some(l), Some(dtb)) => {
                     let l = dtective::live::Live::read(l)?;
                     tui::App::with(Project::with_live(l, dtb, &cfg.zephyr)?, cfg)

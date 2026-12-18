@@ -578,11 +578,11 @@ The README shows the output of [each command](../README.md#command-line-and-ci).
 ```text
 usage: dtective [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
        dtective [--build DTB] ssh:HOST|/sys/firmware/fdt
-       dtective node LABEL|PATH|--all [--prop NAME] [--build DIR] [--json | --format html|svg]
-       dtective problems [--build DIR | ssh:HOST] [--json | --format github|html|svg]
-       dtective pins [--build DIR | ssh:HOST] [--json | --format html|svg]
-       dtective board [--build DIR | ssh:HOST] [--json | --format html|svg]
-       dtective find TEXT [--build DIR] [--json | --format html|svg]
+       dtective node LABEL|PATH|--all [--prop NAME] [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       dtective problems [--build DIR | [--build DTB] ssh:HOST] [--json | --format github|html|svg]
+       dtective pins [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       dtective board [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       dtective find TEXT [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
        dtective diff BUILD-A BUILD-B [--json | --format html|svg]
        dtective explain [--build DIR] [--json | --format html|svg] [BUILD-LOG | -]
        dtective lsp

@@ -80,9 +80,9 @@ fn pins(root: &Path) {
 
 /// A scratch folder with a stand-in `ssh` in `bin`: it takes `-- HOST sh -s` only, and runs the
 /// walk over `user` for a host with a user other than root, `booted` for host `booted`, else
-/// `board`.
-fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("{NAME}-live-test-{}", std::process::id()));
+/// `board`; `name` keeps each test's folder apart.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{NAME}-live-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     system(&dir.join("board"), "board.dtb", false);
     system(&dir.join("booted"), "booted.dtb", false);
@@ -117,7 +117,7 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 /// holds them with.
 #[test]
 fn live_tree_over_ssh() {
-    let dir = scratch();
+    let dir = scratch("ssh");
     let touch = "/soc/i2c@2000/touch@5d";
     let o = run(&dir, &["node", touch, "--build", "ssh:board", "--json"]);
     let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
@@ -172,6 +172,43 @@ fn live_tree_over_ssh() {
     );
     assert!(text.contains("\n  PA13 ✗ led-red · button-user                                  red:status out hi ACTIVE LOW\n"), "{text}");
     assert_eq!(o.status.code(), Some(0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// pins, board, problems, node and find take a live tree with `--build` beside it, the dtb of
+/// its kernel build, in either order, as the explorer does.
+#[test]
+fn live_tree_beside_its_build() {
+    let dir = scratch("build");
+    let dtb = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/linux/used-by/build/arch/arm/boot/dts/acme.dtb"
+    );
+    // With a kernel build, a device no driver holds has none, where without one only no driver
+    // is bound to it, and the reports are of a kernel tree.
+    let o = run(&dir, &["pins", "ssh:pins", "--build", dtb]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(text.contains("  5a000000.dcmipp has no driver\n"), "{text}");
+    for args in [
+        &["board", "--build", dtb, "ssh:board", "--json"][..],
+        &["problems", "ssh:board", "--build", dtb, "--json"],
+    ] {
+        let o = run(&dir, args);
+        let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(json["tree"], "linux", "{args:?}");
+    }
+    let o = run(
+        &dir,
+        &["node", "/soc/serial@1000", "ssh:board", "--build", dtb],
+    );
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        text.contains("\ndriver\n  ● acme-uart bound to 1000.serial\nimplemented by\n"),
+        "{text}"
+    );
+    let o = run(&dir, &["find", "crc", "--build", dtb, "ssh:board"]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(text.contains("/soc/crc@3000"), "{text}");
     fs::remove_dir_all(&dir).unwrap();
 }
 

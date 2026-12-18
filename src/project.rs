@@ -79,8 +79,11 @@ pub struct Project {
     cmake: OnceCell<BTreeMap<String, String>>,
     /// Source files read for their blocks and values as written; `None` when one does not read.
     written: RefCell<HashMap<PathBuf, Option<(String, Doc)>>>,
-    /// The kernel bindings of the tree's compatibles, read when first asked for.
+    /// The kernel bindings of the tree's compatibles, read when first asked for, or after
+    /// [`Project::binding_scan`] when they land.
     linux: OnceCell<linux_binding::Bindings>,
+    /// Whether the kernel bindings are scanned on another thread: none until they land.
+    later: bool,
     /// A kernel build's compiled drivers: `None` until scanned.
     pub drivers: Option<Result<std::sync::Arc<crate::linux_used::Drivers>, String>>,
     /// The live tree the tree is a snapshot of: read over ssh or from this system.
@@ -163,7 +166,7 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
     let shown = || crate::slashed(path);
     let blob = || {
         let b = blob::read(&fs::read(path).with_context(shown)?).with_context(shown)?;
-        anyhow::Ok(refer(b, context))
+        anyhow::Ok(refer(b, context, None))
     };
     let text = |doc: Doc, text: String| Blob {
         text,
@@ -188,7 +191,7 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
                 b.phandles = (b.doc.walk())
                     .filter_map(|n| Some((u32::try_from(phandle(n)?).ok()?, n.path.clone())))
                     .collect();
-                let (mut b, bindings) = refer(b, context);
+                let (mut b, bindings) = refer(b, context, None);
                 b.doc = dtc::read(&b.text, &k.dir);
                 (Tree::Annotated, b, None, bindings)
             }
@@ -206,11 +209,17 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
 
 /// Blob `b` with its phandles written as references, typed by the kernel bindings of its
 /// compatibles when `context` is a kernel build's; also those bindings, so a tree scans them once.
-fn refer(mut b: Blob, context: &Context) -> (Blob, Option<linux_binding::Bindings>) {
+/// The bindings `old` of the tree read before are kept when they cover its compatibles.
+fn refer(
+    mut b: Blob,
+    context: &Context,
+    old: Option<linux_binding::Bindings>,
+) -> (Blob, Option<linux_binding::Bindings>) {
     let bindings = match context {
         Context::Kernel(k) => {
             let all: Vec<&str> = b.doc.walk().flat_map(Node::compatibles).collect();
-            Some(linux_binding::scan(&k.source, &all))
+            let old = old.filter(|o| o.covers(&all));
+            Some(old.unwrap_or_else(|| linux_binding::scan(&k.source, &all)))
         }
         _ => None,
     };
@@ -256,6 +265,7 @@ pub enum Done {
     Index(Result<Index, String>),
     Kconfig(Result<kconfig::Index, String>),
     Drivers(Result<std::sync::Arc<crate::linux_used::Drivers>, String>),
+    Bindings(linux_binding::Bindings),
 }
 
 /// What the build scans need, owned, so that they can run on other threads.
@@ -296,7 +306,7 @@ impl Project {
             None => locate(&arg)?,
         };
         let (tree, b, no_origins, linux) = match &live {
-            Some(l) => (Tree::Blob, refer(l.blob()?, &context).0, None, None),
+            Some(l) => (Tree::Blob, refer(l.blob()?, &context, None).0, None, None),
             None => read(tree, &dts, &context)?,
         };
         let build = match &context {
@@ -348,6 +358,7 @@ impl Project {
             cmake: OnceCell::new(),
             written: RefCell::default(),
             linux: linux.map_or_else(OnceCell::new, OnceCell::from),
+            later: false,
             drivers: None,
             live,
         };
@@ -372,7 +383,7 @@ impl Project {
             .map(|n| (n.path.clone(), n.labels.clone()))
             .collect();
         l.build = Some(p.dts.clone());
-        let (b, linux) = refer(l.blob()?, &p.context);
+        let (b, linux) = refer(l.blob()?, &p.context, None);
         (p.merged, p.merged_text, p.phandles, p.symbols) = (b.doc, b.text, b.phandles, b.symbols);
         (p.tree, p.no_origins, p.dts, p.live) = (Tree::Blob, None, live::FDT.into(), Some(l));
         (p.bindings, p.kinds, p.cmake) = (OnceCell::new(), OnceCell::new(), OnceCell::new());
@@ -454,7 +465,7 @@ impl Project {
         };
         let again = match &mut self.live {
             Some(l) => (l.reread().and_then(|_| l.blob())).map(|b| {
-                let (b, linux) = refer(b, &self.context);
+                let (b, linux) = refer(b, &self.context, self.linux.take());
                 (Tree::Blob, b, None, linux)
             }),
             None => read(tree, &self.dts, &self.context),
@@ -640,6 +651,7 @@ impl Project {
                 self.explain_log();
             }
             Done::Drivers(r) => self.drivers = Some(r),
+            Done::Bindings(b) => (self.linux, self.kinds) = (OnceCell::from(b), OnceCell::new()),
         }
     }
 
@@ -773,11 +785,35 @@ impl Project {
         let Context::Kernel(k) = &self.context else {
             return None;
         };
-        let b = self.linux.get_or_init(|| {
-            let all: Vec<&str> = self.merged.walk().flat_map(Node::compatibles).collect();
-            linux_binding::scan(&k.source, &all)
-        });
+        let b = match self.later {
+            true => self.linux.get()?,
+            false => self.linux.get_or_init(|| {
+                let all: Vec<&str> = self.merged.walk().flat_map(Node::compatibles).collect();
+                linux_binding::scan(&k.source, &all)
+            }),
+        };
         (!b.root.as_os_str().is_empty()).then_some(b)
+    }
+
+    /// The scan of the kernel bindings to run on another thread, for [`Done::Bindings`], when
+    /// the tree has a kernel build and they are not read yet. From the first call on,
+    /// [`Project::linux_bindings`] gives none until they land, so the explorer's first frame
+    /// does not wait for them.
+    pub fn binding_scan(&mut self) -> Option<impl FnOnce() -> Done + Send + 'static> {
+        let Context::Kernel(k) = &self.context else {
+            return None;
+        };
+        self.later = true;
+        if self.linux.get().is_some() {
+            return None;
+        }
+        let source = k.source.clone();
+        let all = self.merged.walk().flat_map(Node::compatibles);
+        let all: Vec<String> = all.map(String::from).collect();
+        Some(move || {
+            let all: Vec<&str> = all.iter().map(String::as_str).collect();
+            Done::Bindings(linux_binding::scan(&source, &all))
+        })
     }
 
     /// Every node's kind, by path.
@@ -1479,5 +1515,47 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         let role = ("stdout-path".to_string(), "/soc/serial@1".to_string());
         assert_eq!(p.roles(), [role]);
+    }
+
+    /// The explorer's kernel bindings come from [`Project::binding_scan`]: none until they land,
+    /// then the kinds they give. A tree read again keeps the bindings that cover its
+    /// compatibles and scans for new ones.
+    #[test]
+    fn kernel_bindings_land_later() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
+        let dtb = fixtures.join("live/board.dtb");
+        let mut p = Project::open(&dtb, None, &config::Zephyr::default()).unwrap();
+        let kernel = |source: &Path| {
+            let (dir, source, arch) = (fixtures.clone(), source.into(), "arm".into());
+            Context::Kernel(Kernel { dir, source, arch })
+        };
+        let source = fixtures.join("linux_binding");
+        p.merged = source::parse("/ {\n\tserial@1000 { compatible = \"st,stm32h7-uart\"; };\n};\n");
+        (p.tree, p.context) = (Tree::Annotated, kernel(&source));
+        let scan = p.binding_scan().unwrap();
+        assert!(p.linux_bindings().is_none());
+        assert_eq!(p.kinds().get("/serial@1000"), None);
+        p.take(scan());
+        assert!(p.linux_bindings().is_some() && p.binding_scan().is_none());
+        assert_eq!(p.kinds()["/serial@1000"].word, "serial");
+
+        // A source tree without bindings scans to none: what refer gives back tells a kept
+        // scan from a new one.
+        let b = || blob::read(&fs::read(&dtb).unwrap()).unwrap();
+        let all: Vec<String> = b()
+            .doc
+            .walk()
+            .flat_map(Node::compatibles)
+            .map(String::from)
+            .collect();
+        let all: Vec<&str> = all.iter().map(String::as_str).collect();
+        let none = kernel(&fixtures.join("no-such-tree"));
+        let (_, kept) = refer(b(), &none, Some(linux_binding::scan(&source, &all)));
+        assert_eq!(
+            kept.unwrap().root,
+            source.join("Documentation/devicetree/bindings")
+        );
+        let (_, new) = refer(b(), &none, Some(linux_binding::scan(&source, &all[1..])));
+        assert_eq!(new.unwrap().root, PathBuf::new());
     }
 }

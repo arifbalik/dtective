@@ -365,6 +365,7 @@ fn kernel_files(g: &mut Gallery, w: u16) {
             format!("no {}", dtb.display()),
         );
     };
+    settle(&mut app);
     let cases = [
         ("one include", "ethernet1".into(), None),
         ("two includes", "sdmmc1".into(), None),

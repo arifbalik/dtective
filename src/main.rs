@@ -33,9 +33,9 @@ commands:
   (none)         open the explorer on a Zephyr build, an application with a build/ directory, a
                  .dtb in a Linux kernel build, a .dtb alone or a devicetree file
   node           a node's files, binding, Kconfig symbols, uses, problems and macros
-  problems       every problem the checks find, only dtc's on a .dtb; exits with 1 when one is an
-                 error
-  pins           the pins the nodes claim, conflicts marked (Zephyr builds only)
+  problems       every problem the checks find, only dtc's and pin conflicts on a .dtb; exits with
+                 1 when one is an error
+  pins           the pins the nodes claim, conflicts marked
   board          the memory map, the buses with their devices, the roles /chosen gives
   find           the nodes whose name, label or compatible holds TEXT, that claim pin TEXT,
                  whose registers hold address TEXT (0x...), that sit on bus TEXT or take
@@ -408,9 +408,13 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             }
         }
         "pins" => {
-            zephyr_only(&a)?;
             let p = load(&a, false)?;
             let r = report::pins(&p, &|_| true);
+            if a.json && !p.zephyr() {
+                for c in dtective::pin::undecoded(&p.merged) {
+                    eprintln!("{NAME}: {}", dtective::pin::not_decoded(c));
+                }
+            }
             let json: Vec<_> = r.iter().map(|r| tagged(&p, r)).collect();
             print(a.json, &json, || {
                 links(

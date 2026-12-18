@@ -240,6 +240,10 @@ pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
             c.muted
         }),
     ])];
+    if !p.zephyr() {
+        let undecoded = dtective::pin::undecoded(&p.merged).into_iter();
+        lines.extend(undecoded.map(|u| dtective::pin::not_decoded(u).fg(c.muted).into()));
+    }
     // A node once per pin, by a claim in the conflict; one that holds the pin only in another
     // pinctrl state takes no part.
     fn users(r: &PinRow) -> Vec<&PinUser> {

@@ -508,12 +508,12 @@ impl Project {
         self.recheck_ready();
     }
 
-    /// Check the merged tree, beyond dtc only for Zephyr; dtc and the build log are left to the
-    /// returned [`Slow`].
+    /// Check the merged tree, beyond dtc and pin conflicts only for Zephyr; dtc and the build log
+    /// are left to the returned [`Slow`].
     pub fn check(&mut self) -> Slow {
         let found = match self.zephyr() {
             true => self.zephyr_checks(),
-            false => Vec::new(),
+            false => conflict::pins(&self.merged, &self.claims()),
         };
         (self.checks, self.dtc, self.explained) = (found, None, None);
         let dir = match self.build() {
@@ -804,7 +804,7 @@ impl Project {
             let o = p.origin.as_ref()?;
             self.as_written(&self.full(&o.file), o.line, &p.name)
         };
-        conflict::claims(&self.merged, functions, &written)
+        conflict::claims(&self.merged, functions, &written, !self.zephyr())
     }
 
     /// The roles `/chosen` gives nodes, such as `console`, with the node's path.

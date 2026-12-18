@@ -44,13 +44,16 @@ impl Claim<'_> {
 /// Every pin claim in `doc`, enabled or not, in pin order. `functions` names Nordic pin functions
 /// by number (see [`pin::nrf_functions`]) and `written` gives a property as its file writes it,
 /// for the macros that name other pins' functions; without them a claim has no function.
+/// `linux` reads the pins as a kernel tree lays them out (see [`pin::Map::new`]), and its
+/// default pinctrl states only.
 pub fn claims<'a>(
     doc: &'a Doc,
     functions: &HashMap<u64, String>,
     written: &dyn Fn(&Property) -> Option<String>,
+    linux: bool,
 ) -> Vec<Claim<'a>> {
     let all = nodes(doc);
-    let map = pin::Map::new(doc);
+    let map = pin::Map::new(doc, linux);
     let mut out = Vec::new();
     for (chain, enabled) in &all {
         let node = chain[chain.len() - 1];
@@ -65,9 +68,11 @@ pub fn claims<'a>(
             })
         };
         for p in &node.props {
-            if p.name == "gpios" || p.name.ends_with("-gpios") {
-                for (ctrl, line) in gpios(doc, p, chain) {
-                    if let Some(pin) = map.gpio(ctrl, line) {
+            // The kernel also reads the older `gpio` and `-gpio` forms (of_find_gpio).
+            let old = linux && (p.name == "gpio" || p.name.ends_with("-gpio"));
+            if p.name == "gpios" || p.name.ends_with("-gpios") || old {
+                for (ctrl, spec) in gpios(doc, p, chain) {
+                    if let Some(pin) = map.line(ctrl, &spec) {
                         claim(pin, p, None, None);
                     }
                 }
@@ -78,6 +83,10 @@ pub fn claims<'a>(
             let names = node.prop("pinctrl-names");
             let state = i.parse::<usize>().ok().and_then(|i| names?.strs().nth(i));
             let state = state.unwrap_or(&p.name).to_string();
+            // A kernel tree's sleep, idle and other states are not claims.
+            if linux && state != "default" {
+                continue;
+            }
             for config in p.refs().into_iter().filter_map(|r| binding::target(doc, r)) {
                 for (pin, function) in map.pinctrl(doc, config, functions, written) {
                     claim(pin, p, Some(state.clone()), function);
@@ -89,27 +98,37 @@ pub fn claims<'a>(
     out
 }
 
-/// The controller and pin of each entry of GPIO property `p`; a hog's `gpios` has no phandle and
-/// names pins of its parent.
-fn gpios<'a>(doc: &'a Doc, p: &Property, chain: &[&'a Node]) -> Vec<(&'a Node, u64)> {
+/// The controller and specifier of each entry of GPIO property `p`, its line first; a hog's
+/// `gpios` has no phandle and names pins of its parent.
+fn gpios<'a>(doc: &'a Doc, p: &Property, chain: &[&'a Node]) -> Vec<(&'a Node, Vec<u64>)> {
     let node = chain[chain.len() - 1];
     let parent = chain.len().checked_sub(2).map(|i| chain[i]);
     match parent.filter(|_| node.prop("gpio-hog").is_some()) {
         Some(ctrl) => {
             let n = binding::num(ctrl, "#gpio-cells").unwrap_or(2).max(1) as usize;
             let cells: Vec<&Cell> = binding::cells(p).collect();
-            let pins = cells.chunks(n).filter_map(|c| number(c[0]));
-            pins.map(|pin| (ctrl, pin)).collect()
+            let pins = cells.chunks(n).filter(|c| number(c[0]).is_some());
+            pins.map(|c| (ctrl, c.iter().filter_map(|c| number(c)).collect()))
+                .collect()
         }
-        None => binding::specifiers(p, doc, None, &|_| None)
+        // A GPIO property's cells count by #gpio-cells, whatever its name ends in.
+        None => binding::specifiers(p, doc, Some(&gpio_space()), &|_| None)
             .unwrap_or_default()
             .into_iter()
             .filter_map(|e| {
                 let spec: Option<Vec<u64>> = e.cells.iter().map(number).collect();
                 let (ctrl, spec) = through_maps(doc, e.target, spec?)?;
-                Some((ctrl, *spec.first()?))
+                spec.first()?;
+                Some((ctrl, spec))
             })
             .collect(),
+    }
+}
+
+fn gpio_space() -> binding::PropSpec {
+    binding::PropSpec {
+        specifier_space: Some("gpio".into()),
+        ..Default::default()
     }
 }
 
@@ -255,7 +274,8 @@ pub fn conflicts<'a, 'c>(
 /// may offer one LED both as a GPIO LED and as a PWM LED for an application to use one of the
 /// two, so a gpio-leds child and the PWM controller a pwm-leds child drives may share a pin.
 /// NEORV32's GPIO has an input port and an output port under the same numbers (gpio_neorv32.c),
-/// so a gpio-keys child reads an input that a gpio-leds child does not drive.
+/// so a gpio-keys child reads an input that a gpio-leds child does not drive. The kernel's fixed
+/// regulators may share one enable GPIO.
 pub fn shared<'a, 'c>(
     doc: &'a Doc,
     claims: &'c [Claim<'a>],
@@ -275,6 +295,12 @@ pub fn shared<'a, 'c>(
         }
         _ => false,
     };
+    // The kernel's fixed regulator asks for its `gpio` as one others may share
+    // (GPIOD_FLAGS_BIT_NONEXCLUSIVE in fixed.c); Zephyr's reads enable-gpios instead.
+    let enable = |c: &Claim| {
+        let fixed = c.node.compatibles().any(|y| y == "regulator-fixed");
+        fixed && matches!(c.prop.name.as_str(), "gpio" | "gpios")
+    };
     let used = claims.iter().filter(|c| c.enabled && c.runtime());
     let mut all = pairs(used.map(|c| (&c.pin, c)), |c| c.node);
     // A pinctrl state that makes the pin a GPIO sets it up for the node that uses it as one.
@@ -286,6 +312,7 @@ pub fn shared<'a, 'c>(
         _ if neorv32(a) && (key(a) && led(b) || led(a) && key(b)) => {
             Some("a key reads the input port, an LED drives the output port")
         }
+        _ if enable(a) && enable(b) => Some("regulators share an enable GPIO"),
         _ => None,
     };
     all.into_iter().map(|(a, b)| (a, b, why(a, b))).collect()
@@ -295,36 +322,12 @@ pub fn shared<'a, 'c>(
 /// registers, a shared interrupt or DMA channel. `binding_of` gives a node's binding, for the
 /// names of interrupt and DMA cells.
 pub fn problems(doc: &Doc, binding_of: &dyn Fn(&Node) -> Option<Binding>) -> Vec<Problem> {
-    let mut out = Vec::new();
+    let mut out = pins(doc, &claims(doc, &HashMap::new(), &|_| None, false));
     let all = nodes(doc);
     let live: Vec<(&[&Node], &Node)> = (all.iter())
         .filter(|(_, okay)| *okay)
         .map(|(c, _)| (c.as_slice(), c[c.len() - 1]))
         .collect();
-
-    let claims = claims(doc, &HashMap::new(), &|_| None);
-    for (a, b) in conflicts(doc, &claims) {
-        let pin = &a.pin;
-        let (pa, pb) = (place(a.prop.origin.as_ref()), place(b.prop.origin.as_ref()));
-        out.push(problem(
-            Severity::Error,
-            b.node,
-            b.prop,
-            format!("{pin} is also {}'s pin ({})", a.who(), a.what()),
-            format!(
-                "{} takes {pin} in {} at {pa}, and {} takes it in {} at {pb}. A pin carries one \
-                 function at a time: the driver that sets it up last takes it from the other.",
-                a.who(),
-                a.prop.name,
-                b.who(),
-                b.prop.name,
-            ),
-            format!(
-                "move {} to a free pin or disable one of the two, at {pb}",
-                b.who()
-            ),
-        ));
-    }
 
     // Registers of devices in the CPU's address space: every node between the root and the node
     // maps its children's addresses with ranges. A node without a compatible has no driver, such
@@ -480,6 +483,34 @@ pub fn problems(doc: &Doc, binding_of: &dyn Fn(&Node) -> Option<Binding>) -> Vec
     out
 }
 
+/// The pins two enabled nodes of `doc` use while they run, among `claims`, as problems.
+pub fn pins(doc: &Doc, claims: &[Claim]) -> Vec<Problem> {
+    let mut out = Vec::new();
+    for (a, b) in conflicts(doc, claims) {
+        let pin = &a.pin;
+        let (pa, pb) = (place(a.prop.origin.as_ref()), place(b.prop.origin.as_ref()));
+        out.push(problem(
+            Severity::Error,
+            b.node,
+            b.prop,
+            format!("{pin} is also {}'s pin ({})", a.who(), a.what()),
+            format!(
+                "{} takes {pin} in {} at {pa}, and {} takes it in {} at {pb}. A pin carries one \
+                 function at a time: the driver that sets it up last takes it from the other.",
+                a.who(),
+                a.prop.name,
+                b.who(),
+                b.prop.name,
+            ),
+            format!(
+                "move {} to a free pin or disable one of the two, at {pb}",
+                b.who()
+            ),
+        ));
+    }
+    out
+}
+
 /// Whether `.dtsi` files set both properties: the SoC's authors placed them so on purpose, as
 /// Nordic's CLOCK and POWER share one address, and a board or application cannot change it.
 fn by_design(p: &Property, q: &Property) -> bool {
@@ -577,7 +608,7 @@ mod tests {
     fn claims_of_the_fixture() {
         let doc = fixture();
         let functions = HashMap::from([(0, "TX".to_string())]);
-        let all = claims(&doc, &functions, &|_| None);
+        let all = claims(&doc, &functions, &|_| None, false);
         let shown: Vec<String> = (all.iter())
             .map(|c| {
                 let state = c.state.as_deref().unwrap_or("gpio");
@@ -622,7 +653,7 @@ mod tests {
         };
         let found = |c| {
             let doc = tree(c);
-            let all = claims(&doc, &HashMap::new(), &|_| None);
+            let all = claims(&doc, &HashMap::new(), &|_| None, false);
             let pairs = shared(&doc, &all);
             pairs
                 .iter()
@@ -657,7 +688,7 @@ mod tests {
                 };
             }; };"#,
         );
-        let all = claims(&doc, &HashMap::new(), &|_| None);
+        let all = claims(&doc, &HashMap::new(), &|_| None, false);
         let shown: Vec<String> = (all.iter())
             .map(|c| format!("{} {}", c.pin, c.what()))
             .collect();
@@ -688,7 +719,7 @@ mod tests {
                 l { gpios = <&hdr 13 1>; };
                 m { gpios = <&sub 0 0>; }; }; };"#,
         );
-        let all = claims(&doc, &HashMap::new(), &|_| None);
+        let all = claims(&doc, &HashMap::new(), &|_| None, false);
         let shown: Vec<String> = (all.iter())
             .map(|c| format!("{} {}", c.pin, c.who()))
             .collect();
@@ -714,7 +745,7 @@ mod tests {
                 gpio-map = <1 0 &gpioa 0>; };
             leds { compatible = "gpio-leds"; l { gpios = <&hdr 1 7>; }; }; };"#,
         );
-        let all = claims(&doc, &HashMap::new(), &|_| None);
+        let all = claims(&doc, &HashMap::new(), &|_| None, false);
         let shown: Vec<String> = (all.iter())
             .map(|c| format!("{} {}", c.pin, c.who()))
             .collect();
@@ -850,7 +881,12 @@ mod tests {
             let found = problems(&doc, &|n| binding::node_binding(n, &doc, &|c| index.one(c)));
             let messages: Vec<&str> = found.iter().map(|p| p.message.as_str()).collect();
             assert_eq!(messages, conflicts, "{name}");
-            let all = claims(&doc, &pin::nrf_functions(&ws.join("zephyr")), &|_| None);
+            let all = claims(
+                &doc,
+                &pin::nrf_functions(&ws.join("zephyr")),
+                &|_| None,
+                false,
+            );
             let shown: Vec<String> = (all.iter())
                 .filter(|c| c.enabled && c.runtime())
                 .map(|c| format!("{} {} {}", c.pin, c.who(), c.what()))

@@ -956,9 +956,13 @@ impl App {
                         self.files_drawn(&mut lines, inner);
                         None
                     }
-                    _ => self.link_pick(b, &lines, opens).map(|(i, t)| t[i].0),
+                    // On a line with more than one link, the picked one alone.
+                    _ => self.link_pick(b, &lines, opens).map(|(i, t)| {
+                        let alone = t.iter().filter(|x| x.0 == t[i].0).count() > 1;
+                        (t[i].0, alone.then_some(t[i].2))
+                    }),
                 };
-                if let (true, Some(i)) = (self.focus == b, picked) {
+                if let (true, Some((i, None))) = (self.focus == b, picked) {
                     let l = &mut lines[i];
                     *l = std::mem::take(l).reversed();
                 }
@@ -982,6 +986,16 @@ impl App {
                 let s = &mut self.scroll[b as usize];
                 *s = (*s).min(max);
                 f.render_widget(p.scroll((*s, 0)), inner);
+                let (top, bar) = (
+                    usize::from(*s),
+                    if self.tab_other(b).is_some() { 2 } else { 0 },
+                );
+                let row = picked.and_then(|(i, r)| Some(((i + bar).checked_sub(top)?, r?)));
+                if let (true, Some((y, r))) = (self.focus == b, row) {
+                    let r = Rect::new(inner.x + r.x, inner.y + y as u16, r.width, 1);
+                    f.buffer_mut()
+                        .set_style(r.intersection(inner), Style::new().reversed());
+                }
             }
         }
     }

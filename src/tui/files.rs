@@ -419,7 +419,17 @@ pub(super) fn file_rows(
                 let about = from.chain(p.choices.iter().cloned()).chain(p.about.clone());
                 let mut l = vec![prop_name(&p.name)];
                 l.extend(about.map(|f| format!(" · {f}").fg(colors.muted)));
-                out.extend(rows(colors, Line::from(l), bar, bar, w, Vec::new()));
+                // The include it comes from, a file Enter opens.
+                let inc = b.includes.iter().find(|i| p.from.as_ref() == Some(&i.name));
+                let pick = inc.and_then(|i| Some((i.name.clone(), i.file.clone()?, 1)));
+                out.extend(rows(
+                    colors,
+                    Line::from(l),
+                    bar,
+                    bar,
+                    w,
+                    pick.into_iter().collect(),
+                ));
             }
         }
     }

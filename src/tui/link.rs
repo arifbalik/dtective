@@ -52,6 +52,9 @@ fn push(list: &mut Vec<View>, v: View) {
 /// line in it.
 pub(super) type Open = (usize, PathBuf, usize);
 
+/// A link of a block that ↑↓ stop on: the line, where it is drawn there, what it does.
+pub(super) type Stop = (usize, Target, Rect);
+
 /// Where a picked line or a clicked word leads: a node, a file and line to open, or text to copy.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Target {
@@ -194,26 +197,6 @@ pub(super) fn find(buf: &Buffer, area: Rect, texts: &[String]) -> Vec<(Rect, Tar
         }
     }
     out
-}
-
-/// The first link of each line that has one: line index and what `to` makes of it.
-pub(super) fn targets(lines: &[Line], to: impl Fn(&str) -> Option<String>) -> Vec<(usize, String)> {
-    let run = |s: &Span| (Rect::default(), s.content.to_string(), s.style);
-    let rows: Vec<Vec<Run>> = (lines.iter())
-        .map(|l| {
-            (l.spans.iter())
-                .filter(|s| !s.content.trim().is_empty())
-                .map(run)
-                .collect()
-        })
-        .collect();
-    let link = |r: &Run| r.2.add_modifier.contains(Modifier::UNDERLINED);
-    (rows.iter().enumerate())
-        .filter_map(|(y, runs)| {
-            let mut links = (0..runs.len()).filter(|&i| link(&runs[i]));
-            Some((y, links.find_map(|i| resolve(&rows, y, i, &to))?))
-        })
-        .collect()
 }
 
 impl App {
@@ -365,36 +348,31 @@ impl App {
         true
     }
 
-    /// The Kconfig symbols block `b` shows, with the line each leads to.
-    fn jumps(&self, b: B) -> Vec<(String, PathBuf, usize)> {
-        match (b, self.selected()) {
-            (B::Kconfig, Some(n)) => {
-                super::kconfig_lines(&self.cfg.colors, &self.kconfig_report(n)).1
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    /// The links of block `b`, one per line (a file to open, a node path, or a Kconfig symbol that
-    /// opens its line), and the index of the picked one.
+    /// The links of block `b`'s `lines` as a click finds them once drawn: the line, where on it,
+    /// and what it does. A line that opens a file is one link; on any other line, a link that
+    /// does what one before it does is left out. Also the index of the picked one.
     pub(super) fn link_pick(
         &self,
         b: B,
         lines: &[Line],
         opens: Vec<Open>,
-    ) -> Option<(usize, Vec<(usize, Target)>)> {
-        let jumps = self.jumps(b);
-        let symbol = |w: &str| jumps.iter().any(|j| j.0 == w).then(|| w.to_string());
-        let found = targets(lines, |w| target(&self.p.merged, w).or_else(|| symbol(w)));
-        let mut t: Vec<(usize, Target)> = (found.into_iter())
-            .filter(|(i, _)| !opens.iter().any(|o| o.0 == *i))
-            .map(|(i, w)| match jumps.iter().find(|j| j.0 == w) {
-                Some((_, f, l)) => (i, Target::File(f.clone(), *l)),
-                None => (i, Target::Node(w)),
-            })
-            .collect();
-        t.extend(opens.into_iter().map(|(i, f, l)| (i, Target::File(f, l))));
-        t.sort_by_key(|x| x.0);
+    ) -> Option<(usize, Vec<Stop>)> {
+        let named = self.named(b);
+        let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16;
+        let area = Rect::new(0, 0, width, lines.len() as u16);
+        let mut buf = Buffer::empty(area);
+        for (y, l) in lines.iter().enumerate() {
+            buf.set_line(0, y as u16, l, width);
+        }
+        let mut t: Vec<Stop> = Vec::new();
+        for (r, x) in scan(&buf, area, |w, under| self.word_target(&named, w, under)) {
+            let y = usize::from(r.y);
+            if !opens.iter().any(|o| o.0 == y) && !t.iter().any(|(z, u, _)| *z == y && *u == x) {
+                t.push((y, x, r));
+            }
+        }
+        t.extend((opens.into_iter()).map(|(i, f, l)| (i, Target::File(f, l), Rect::default())));
+        t.sort_by_key(|x| (x.0, x.2.x));
         let i = match self.pick.0 == self.pick_id(b) {
             true => self.pick.1,
             false => 0,
@@ -436,8 +414,9 @@ impl App {
                     .map(|p| p.1),
             ),
             B::Kconfig => {
-                out.extend(self.jumps(b));
-                out.extend(files_of(kconfig_files(&self.kconfig_report(n))));
+                let k = self.kconfig_report(n);
+                out.extend(super::kconfig_lines(&self.cfg.colors, &k).1);
+                out.extend(files_of(kconfig_files(&k)));
             }
             B::Context if !self.on_pin() => out.extend(
                 (self.context_report(n).sections.iter())
@@ -538,9 +517,9 @@ impl App {
         format!("{b:?} {node} {}", prop.unwrap_or_default())
     }
 
-    /// In Kconfig and Context, ↑↓ pick a line with a link and Enter follows it, or opens its
-    /// file (a build tooling line, a Kconfig symbol's line) in the editor; false when the block
-    /// has no links.
+    /// In Kconfig and Context, ↑↓ pick a link and Enter does what a click on it does: it follows
+    /// it, or opens its file (a build tooling line, a Kconfig symbol's line, a file word) in the
+    /// editor; false when the block has no links.
     pub(super) fn link_key(&mut self, key: KeyEvent) -> bool {
         let b = self.focus;
         if !INFO.contains(&b) {
@@ -657,15 +636,16 @@ mod tests {
         let line = Line::from(vec![Span::raw("  phandle=<"), link, Span::raw(">")]);
         let lines = super::super::wrap(line, 16, None);
         assert!(lines.len() > 2, "{lines:?}");
-        let found = targets(&lines, |w| target(&app.p.merged, w));
-        assert_eq!(found.len(), lines.len() - 1, "{lines:?}");
-        assert!(found.iter().all(|(_, p)| p == uart4), "{found:?}");
         let area = Rect::new(0, 0, 16, lines.len() as u16);
         let mut buf = Buffer::empty(area);
         ratatui::widgets::Widget::render(ratatui::widgets::Paragraph::new(lines), area, &mut buf);
         let to = |w: &str, under| app.word_target(&[], w, under);
         let links = scan(&buf, area, to);
-        assert_eq!(links.len(), found.len(), "{links:?}");
+        assert_eq!(links.len(), usize::from(area.height) - 1, "{links:?}");
+        assert!(
+            links.iter().all(|l| l.1 == Target::Node(uart4.into())),
+            "{links:?}"
+        );
     }
 
     /// A click on a link in Sources, Context and Problems selects its node; back returns.
@@ -807,7 +787,7 @@ mod tests {
         let (lines, opens) = app.lines_opens(B::Context, app.inner_width(B::Context));
         let (_, t) = app.link_pick(B::Context, &lines, opens).unwrap();
         let cmake = |t: &Target| matches!(t, Target::File(f, 70) if f.ends_with("linker.cmake"));
-        let i = t.iter().position(|(_, t)| cmake(t)).unwrap();
+        let i = t.iter().position(|(_, t, _)| cmake(t)).unwrap();
         app.pick = (app.pick_id(B::Context), i);
         press(&mut app, K::Enter, M::NONE);
         let (_, file, line) = app.launch.take().unwrap();
@@ -895,6 +875,84 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         app
+    }
+
+    /// ↓ in block `b` from its first link until the picked one does `t`; false when ↓ never
+    /// reaches it.
+    fn walk_to(app: &mut App, b: B, t: &Target) -> bool {
+        (app.focus, app.pick) = (b, Default::default());
+        for _ in 0..60 {
+            let (lines, opens) = app.lines_opens(b, app.inner_width(b));
+            let Some((i, links)) = app.link_pick(b, &lines, opens) else {
+                return false;
+            };
+            if links[i].1 == *t {
+                return true;
+            }
+            press(app, K::Down, M::NONE);
+        }
+        false
+    }
+
+    /// Enter once ↓ reaches `t` in `b`: the file and line the editor opens.
+    fn enter_on(app: &mut App, b: B, t: &Target) -> Option<(PathBuf, usize)> {
+        walk_to(app, b, t).then(|| press(app, K::Enter, M::NONE))?;
+        app.launch.take().map(|l| (l.1, l.2))
+    }
+
+    /// Each file a click in `b` opens, `.config:N` and a symbol named in a prompt included, is a
+    /// stop of ↓, and Enter there opens it as the click does; the number of them.
+    fn reach_all(app: &mut App, b: B) -> usize {
+        draw(app, 200, 60);
+        let at = area(app, b);
+        let files: Vec<Target> = (app.links.iter())
+            .filter(|(r, t)| at.contains(r.as_position()) && matches!(t, Target::File(..)))
+            .map(|l| l.1.clone())
+            .collect();
+        for t in &files {
+            let Target::File(f, l) = t else { continue };
+            assert_eq!(enter_on(app, b, t), Some((f.clone(), *l)), "{b:?}");
+        }
+        files.len()
+    }
+
+    /// ↓ in Context and Kconfig stops on every file a click there opens, on a kernel tree and
+    /// on a Zephyr build, two on a line that has two; Enter opens what the click opens. In Files,
+    /// ↓ reaches the include a property comes from.
+    #[test]
+    fn keys_reach_every_file_a_click_opens() {
+        let mut card = kernel_card();
+        assert!(reach_all(&mut card, B::Context) > 0);
+        let Some(mut app) = tsc_scanned() else { return };
+        assert!(reach_all(&mut app, B::Context) > 0);
+        let config = |t: &Target| matches!(t, Target::File(f, _) if f.ends_with("zephyr/.config"));
+        assert!(app.links.iter().any(|l| config(&l.1)));
+        assert!(reach_all(&mut app, B::Kconfig) >= 3);
+        // The Kconfig place and `.config:919` share a line: the picked one alone is reversed.
+        let line = app.links.iter().find(|l| config(&l.1)).unwrap().clone();
+        assert!(walk_to(&mut app, B::Kconfig, &line.1));
+        let buf = draw(&mut app, 200, 60);
+        let reversed = |x: u16| buf[(x, line.0.y)].modifier.contains(Modifier::REVERSED);
+        let at = area(&app, B::Kconfig);
+        assert!(
+            reversed(line.0.x) && !reversed(at.x + 3),
+            "{}",
+            text(&buf, at)
+        );
+
+        let ws = PathBuf::from(super::super::tests::in_workspace("zephyr"));
+        let pinctrl = ws.join("dts/bindings/pinctrl/pinctrl-device.yaml");
+        let tsc = app.p.merged.find_label("tsc").unwrap();
+        app.goto_row(tsc.prop("pinctrl-0").unwrap().row);
+        app.focus = B::Files;
+        draw(&mut app, 200, 60);
+        let n = app.file_picks(app.inner_width(B::Files)).len();
+        let at = (0..n).find(|_| {
+            let here = app.files_target() == Some((pinctrl.clone(), 1));
+            press(&mut app, K::Down, M::NONE);
+            here
+        });
+        assert!(at.is_some());
     }
 
     /// The TSC build scanned, the tsc node selected and the editor set to a stub that never runs.

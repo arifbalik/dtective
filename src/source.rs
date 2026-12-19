@@ -298,7 +298,8 @@ pub fn parse(src: &str) -> Doc {
         ..Doc::default()
     };
     errors(root, src, &mut doc.errors);
-    let lines: Vec<&str> = src.split('\n').collect();
+    // Each line with whether it is ASCII, where columns in chars are the byte columns.
+    let lines: Vec<(&str, bool)> = src.split('\n').map(|l| (l, l.is_ascii())).collect();
     colour(&mut root.walk(), "", &lines, &mut doc.spans);
     doc.spans.sort_by_key(|s| (s.row, s.start));
     doc
@@ -743,11 +744,17 @@ fn errors(n: TsNode, src: &str, out: &mut Vec<(usize, String)>) {
 }
 
 /// Push a span per token class; tokens directly inside an error-recovery node are `Error`.
-fn colour(c: &mut TreeCursor, parent: &str, lines: &[&str], out: &mut Vec<Span>) {
+fn colour(c: &mut TreeCursor, parent: &str, lines: &[(&str, bool)], out: &mut Vec<Span>) {
     loop {
         let n = c.node();
         let kind = n.kind();
-        let class = match (kind, c.field_name()) {
+        // A field lookup walks up through hidden repeat nodes, slow in long cell lists, so only
+        // the kinds matched by field below look theirs up.
+        let field = match kind {
+            "identifier" | "@" | "unit_address" => c.field_name(),
+            _ => None,
+        };
+        let class = match (kind, field) {
             ("comment", _) => Some(Class::Comment),
             _ if parent == "ERROR" && !matches!(kind, "node" | "property" | "ERROR") => {
                 Some(Class::Error)
@@ -789,11 +796,14 @@ fn colour(c: &mut TreeCursor, parent: &str, lines: &[&str], out: &mut Vec<Span>)
 }
 
 /// Push `n` as one span per row it covers, columns in chars.
-fn push(out: &mut Vec<Span>, lines: &[&str], n: TsNode, class: Class) {
-    let chars = |line: &str, byte: usize| line.get(..byte).map_or(byte, |s| s.chars().count());
+fn push(out: &mut Vec<Span>, lines: &[(&str, bool)], n: TsNode, class: Class) {
+    let chars = |(line, ascii): (&str, bool), byte: usize| match ascii {
+        true => byte,
+        false => line.get(..byte).map_or(byte, |s| s.chars().count()),
+    };
     let (s, e) = (n.start_position(), n.end_position());
     for row in s.row..=e.row {
-        let line = lines.get(row).copied().unwrap_or("");
+        let line = lines.get(row).copied().unwrap_or(("", true));
         let start = if row == s.row {
             chars(line, s.column)
         } else {
@@ -802,7 +812,7 @@ fn push(out: &mut Vec<Span>, lines: &[&str], n: TsNode, class: Class) {
         let end = if row == e.row {
             chars(line, e.column)
         } else {
-            line.chars().count()
+            chars(line, line.0.len())
         };
         if end > start {
             out.push(Span {

@@ -59,16 +59,16 @@ pub fn dtbs(k: &Kernel) -> Vec<PathBuf> {
     out
 }
 
-/// The command that builds `k`'s devicetrees. Kbuild records neither `ARCH` nor the compiler, and
-/// make without them configures the build again for the host's.
-pub fn make_dtbs(k: &Kernel) -> String {
+/// The command that makes `target` in `k`, such as `dtbs`. Kbuild records neither `ARCH` nor the
+/// compiler, and make without them configures the build again for the host's.
+pub fn make(k: &Kernel, target: &str) -> String {
     let config = fs::read_to_string(k.dir.join(".config")).unwrap_or_default();
     let llvm = match config.lines().any(|l| l == "CONFIG_CC_IS_CLANG=y") {
         true => " LLVM=1",
         false => "",
     };
     let dir = crate::slashed(&k.dir);
-    format!("make -C {dir} ARCH={}{llvm} dtbs", k.arch)
+    format!("make -C {dir} ARCH={}{llvm} {target}", k.arch)
 }
 
 /// The magic number a flattened devicetree starts with.

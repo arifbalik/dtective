@@ -161,7 +161,7 @@ fn cmd(dtb: &Path) -> Option<String> {
 
 /// The base dtb in `build` that fdtoverlay applied overlays to, when it built `dtb`: the one after
 /// `-i`.
-fn base(dtb: &Path, build: &Path) -> Option<PathBuf> {
+pub fn base(dtb: &Path, build: &Path) -> Option<PathBuf> {
     let cmd = cmd(dtb).filter(|c| c.contains("scripts/dtc/fdtoverlay "))?;
     let mut args = cmd.split_whitespace().skip_while(|a| *a != "-i");
     args.nth(1).map(|b| build.join(b))

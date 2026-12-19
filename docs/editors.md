@@ -78,7 +78,10 @@ The server also reads the `[zephyr]` table of [config.toml](configuration.md).
   the Zephyr tree, gets the build of the last file you opened, if that build read it.
 - A C file gets a loaded build that compiled it. Until one is loaded, it gets the build you picked, else the build of
   the last devicetree file you opened, else the newest build.
-- The `builds` setting names the build directories instead, relative to the first workspace folder.
+- The `builds` setting names the build directories instead, relative to the first workspace folder. An entry can
+  also be a `.dtb` in a kernel build, which serves the files that went into it, as its preprocessed source names them.
+  A devicetree file that went into none of these gets nothing, and the first such file you open brings a message that
+  names the `.dtb` files served.
 
 ## VS Code
 
@@ -104,7 +107,7 @@ extension such as DeviceTree (`plorefice.devicetree`).
 | Setting | Default | Meaning |
 |---------|---------|---------|
 | `dtective.path` | `""` | The dtective program, as a path or a name on the `PATH`. Empty: the one that comes with the extension, else `dtective` on the `PATH`. Changing it restarts the server. |
-| `dtective.builds` | `null` | Build directories to read, relative to the first workspace folder. Unset: `build/` and `build-*/` in each folder. |
+| `dtective.builds` | `null` | Zephyr build directories or `.dtb` files in kernel builds to read, relative to the first workspace folder. Unset: `build/` and `build-*/` in each folder. |
 | `dtective.inlayHints` | `true` | Show inlay hints in workspace files. |
 
 ```json

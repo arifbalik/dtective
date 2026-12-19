@@ -1199,6 +1199,7 @@ pub fn problems(p: &Project) -> Problems {
         Check::Binding,
         Check::Reference,
         Check::Dtc,
+        Check::Schema,
         Check::Conflict,
         Check::Override,
         Check::Boot,
@@ -1248,23 +1249,46 @@ pub fn problems(p: &Project) -> Problems {
             .map(|c| c.what.as_str())
             .collect();
         let node = e.node.clone().unwrap_or_default();
+        let place = match e.severity {
+            Some(_) => format!("{}:{line}", p.log_name()),
+            None => format!("{}:{line}", p.rel(&file)),
+        };
+        // The pin conflict the tree shows already says the kernel refused the pin too.
+        let pin = |r: &ProblemRow| {
+            let pin = e.pin.as_ref().map(|q| format!("{q} "));
+            r.group == Check::Conflict && pin.is_some_and(|q| r.message.starts_with(&q))
+        };
+        let same = (rows.iter()).position(|r| pin(r) && r.node == node);
+        if let Some(i) = same.or_else(|| rows.iter().position(pin)) {
+            rows[i].why = format!("{} The kernel refused it too: {place}.", rows[i].why);
+            continue;
+        }
         let (who, family) = named(&node);
         rows.push(ProblemRow {
-            group: Check::Build,
-            severity: Severity::Error,
+            group: match e.severity {
+                Some(_) => Check::Boot,
+                None => Check::Build,
+            },
+            severity: e.severity.unwrap_or(Severity::Error),
             node,
             who,
             family,
             message: format!("{}: {}", e.symbol, e.meaning),
             why: match failed.is_empty() {
+                // A log file's line is quoted below the row.
+                true if e.severity.is_some() && p.log.is_some() => String::new(),
                 true => e.raw[0].clone(),
                 false => format!("likely cause: {}", failed.join("; ")),
             },
             fix: e.fix.as_ref().map_or(String::new(), |f| f.what.clone()),
-            place: format!("{}:{line}", p.rel(&file)),
+            place,
             file,
             line,
-            needle: e.prop.clone().unwrap_or_default(),
+            // A kernel log's line is quoted, the caret under the device it names.
+            needle: match e.severity {
+                Some(_) => e.symbol.clone(),
+                None => e.prop.clone().unwrap_or_default(),
+            },
             build: Some(i),
             edit: None,
         });
@@ -1281,6 +1305,13 @@ pub fn problems(p: &Project) -> Problems {
         Some(Ok(_)) => "dtc".into(),
         Some(Err(e)) => format!("dtc failed: {e}"),
     });
+    if p.validates() {
+        checked.push(match &p.schema {
+            None => "dt-validate running…".into(),
+            Some(Ok(_)) => "dt-validate".into(),
+            Some(Err(e)) => e.clone(),
+        });
+    }
     if !p.zephyr() {
         let mut kernel = vec!["references", "pin conflicts"];
         if p.tree == Tree::Annotated {
@@ -1289,12 +1320,20 @@ pub fn problems(p: &Project) -> Problems {
         kernel.push("the other checks are Zephyr only");
         checked.extend(kernel.into_iter().map(String::from));
     }
-    if let Some(log) = &p.log {
+    if let Some(log) = &p.log
+        && p.zephyr()
+    {
         let log = p.rel(log);
         checked.push(match &p.explained {
             None => format!("{log} running…"),
             Some(Ok(_)) => log,
             Some(Err(e)) => format!("build log failed: {e}"),
+        });
+    } else if let Some(found) = p.explained.as_ref().filter(|_| !p.zephyr()) {
+        checked.push(match (found, p.unmatched) {
+            (Err(e), _) => format!("kernel log failed: {e}"),
+            (Ok(_), 0) => p.log_name(),
+            (Ok(_), n) => format!("{} ({})", p.log_name(), crate::dmesg::unmatched(n)),
         });
     }
     Problems { checked, rows }
@@ -1310,6 +1349,9 @@ pub struct BuildLog {
     /// Why the errors are decoded from the log alone, when the build has no `zephyr.dts`.
     pub note: Option<String>,
     pub errors: Vec<Explained>,
+    /// For a kernel log, how many lines of the kinds decoded name no node of the tree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unmatched: Option<usize>,
 }
 
 /// The devicetree errors in `text`, the build log `log`, checked against `ctx`, the build in `dir`.
@@ -1324,6 +1366,7 @@ pub fn build_log(log: String, text: &str, dir: &Path, ctx: &explain::Context) ->
         log,
         note,
         errors: explain::explain(text, ctx),
+        unmatched: None,
     }
 }
 
@@ -2393,14 +2436,15 @@ mod tests {
 
     /// The MP135F-DK kernel tree: kinds from the kernel's schema folders, the I2C buses with
     /// their devices, the console `/chosen` names through an alias, no merged node at a line of
-    /// the blob, and the kernel checks named, the one for writes with no effect too.
+    /// the blob, and the kernel checks named after dtc's and dt-validate's entries, the one for
+    /// writes with no effect too.
     #[test]
     fn the_mp135_kernel_tree() {
         let Some(build) = crate::kernel::linux_build() else {
             return;
         };
         let dtb = build.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
-        let p = Project::open(&dtb, None, &crate::config::Zephyr::default()).unwrap();
+        let mut p = Project::open(&dtb, None, &crate::config::Zephyr::default()).unwrap();
         let goodix = p.find("goodix").unwrap();
         let k = &p.kinds()[&goodix.path];
         assert_eq!((k.word.as_str(), k.family), ("input", Family::Sensors));
@@ -2414,11 +2458,22 @@ mod tests {
         );
         let s = sources(&p, goodix);
         assert!(s.merged.is_none() && !s.layers.is_empty());
-        // dtc may still be running: its entry comes first either way.
+        // dtc and dt-validate are left running; without dt-validate or the schema its entry says
+        // what is missing.
+        drop(p.check());
         let checked = problems(&p).checked;
-        assert!(checked[0].starts_with("dtc"), "{checked:?}");
+        assert_eq!(checked[0], "dtc running…");
+        let crate::project::Context::Kernel(k) = &p.context else {
+            panic!("not a kernel build")
+        };
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let schema = crate::schema::validate(k, &dtb, &path);
         assert_eq!(
-            checked[1..],
+            checked[1],
+            schema.err().unwrap_or("dt-validate running…".into())
+        );
+        assert_eq!(
+            checked[2..],
             [
                 "references",
                 "pin conflicts",

@@ -1,0 +1,6 @@
+  DTC [C] arch/arm/boot/dts/acme/board.dtb
+arch/arm/boot/dts/acme/board.dtb: serial@40010000 (acme,uart): 'interrupts' is a required property
+	from schema $id: http://devicetree.org/schemas/serial/acme,uart.yaml
+arch/arm/boot/dts/acme/other.dtb: serial@40010000 (acme,uart): 'interrupts' is a required property
+	from schema $id: http://devicetree.org/schemas/serial/acme,uart.yaml
+  DTC [C] arch/arm/boot/dts/acme/other.dtb

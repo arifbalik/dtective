@@ -28,6 +28,8 @@ pub enum Check {
     Binding,
     Reference,
     Dtc,
+    /// A message of dtschema's `dt-validate` ([`crate::schema`]).
+    Schema,
     /// Two enabled nodes claim one pin, register range, interrupt or DMA channel.
     Conflict,
     /// A write or an overlay the build does not apply ([`crate::effect::overrides`]).
@@ -44,6 +46,7 @@ impl std::fmt::Display for Check {
             Self::Binding => "binding",
             Self::Reference => "reference",
             Self::Dtc => "dtc",
+            Self::Schema => "schema",
             Self::Conflict => "conflict",
             Self::Override => "override",
             Self::Boot => "boot",
@@ -1317,7 +1320,9 @@ mod tests {
     #[test]
     fn check_names_agree() {
         use Check::*;
-        for c in [Binding, Reference, Dtc, Conflict, Override, Boot, Build] {
+        for c in [
+            Binding, Reference, Dtc, Schema, Conflict, Override, Boot, Build,
+        ] {
             assert_eq!(serde_json::to_value(c).unwrap(), c.to_string());
         }
         assert_eq!(Boot.to_string(), "boot");

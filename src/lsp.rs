@@ -1,6 +1,7 @@
 //! `dtective lsp`: a language server that shows what the last build made of the devicetree
-//! files it read. It runs next to dts-lsp and adds what that lacks: the build's problems, hovers
-//! and inlay hints. It never builds; it reads the build again when one finishes.
+//! files it read, a Zephyr build's or a kernel build's `.dtb`. It runs next to dts-lsp and adds
+//! what that lacks: the build's problems, hovers and inlay hints. It never builds; it reads the
+//! build again when one finishes.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -16,12 +17,14 @@ use serde_json::{Value, json};
 
 use dtective::check::Severity;
 use dtective::kconfig::Value as Setting;
+use dtective::linux_binding::Shown;
 use dtective::project::Project;
 use dtective::report::{self, ProblemRow};
 use dtective::source::{Layer, Node, Property, squash};
-use dtective::{NAME, api, build, check, config, fix};
+use dtective::{NAME, api, build, check, config, dtc, fix, kernel, linux_used, source};
 
-/// A build that files can pick: its directory, how to name it and the sources it read.
+/// A build that files can pick: its directory, or the `.dtb` of a kernel build, how to name it
+/// and the sources it read.
 struct Candidate {
     dir: PathBuf,
     name: String,
@@ -50,6 +53,8 @@ struct Server {
     folders: Vec<PathBuf>,
     /// The `dtective.builds` setting, which replaces the builds found in the folders.
     builds: Option<Vec<PathBuf>>,
+    /// Whether the editor was told which `.dtb` files are served, for a file none of them read.
+    told: bool,
     /// The `dtective.inlayHints` setting.
     hints: bool,
     /// The settings in the initialization options, which no settings or an empty table give back.
@@ -107,6 +112,7 @@ pub fn run(conn: Connection) -> anyhow::Result<()> {
             .filter_map(|w| path(&w.uri))
             .collect(),
         builds: None,
+        told: false,
         hints: true,
         init: (init.initialization_options.as_ref()).map(|v| v.get(NAME).unwrap_or(v).clone()),
         candidates: Vec::new(),
@@ -167,12 +173,35 @@ impl Server {
                 .collect()
         });
         self.hints = v.get("inlayHints").and_then(Value::as_bool).unwrap_or(true);
-        self.find();
+        self.told = false;
+        for message in self.find() {
+            self.send("window/logMessage", json!({"type": 2, "message": message}));
+        }
+    }
+
+    /// Say once, for devicetree file `f` that no build read, which kernel `.dtb` files are
+    /// served: one `.dtsi` is a source of many boards, and only those named are read.
+    fn untold(&mut self, f: &Path) {
+        let dtbs: Vec<String> = (self.candidates.iter())
+            .filter(|c| dtb(&c.dir))
+            .map(|c| file_name(&c.dir))
+            .collect();
+        if self.told || dtbs.is_empty() {
+            return;
+        }
+        self.told = true;
+        let message = format!(
+            "{NAME} serves the sources of {}; {} is not one of them.",
+            dtbs.join(", "),
+            file_name(f)
+        );
+        self.send("window/showMessage", json!({"type": 3, "message": message}));
     }
 
     /// The candidates: the `dtective.builds` setting, else `build/` and `build-*/` in each
-    /// folder; a sysbuild gives its default image.
-    fn find(&mut self) {
+    /// folder; a sysbuild gives its default image, and a `.dtb` in the setting its kernel build.
+    /// Gives why a `.dtb` named has no sources.
+    fn find(&mut self) -> Vec<String> {
         let named = |d: &PathBuf| {
             let n = d.file_name().map(|n| n.to_string_lossy().into_owned());
             n.is_some_and(|n| n == "build" || n.starts_with("build-"))
@@ -185,8 +214,12 @@ impl Server {
                 .filter(named)
                 .collect(),
         };
+        let mut unread = Vec::new();
         self.candidates = (dirs.iter())
             .filter_map(|d| {
+                if dtb(d) {
+                    return kernel_candidate(d)?.map_err(|e| unread.push(e)).ok();
+                }
                 let b = build::discover(d).ok()?;
                 Some(Candidate {
                     name: dtective::slashed(b.dir.strip_prefix(d.parent()?).ok()?),
@@ -197,6 +230,7 @@ impl Server {
                 })
             })
             .collect();
+        unread
     }
 
     fn inside(&self, f: &Path) -> bool {
@@ -205,13 +239,15 @@ impl Server {
 
     /// The build for file `f`: the one chosen, else for a file outside the folders the last
     /// one, else the newest; each only when it read `f`. A C file takes the first of these
-    /// that is loaded and compiled it, else the first: the chosen, the last, then the newest.
+    /// that is loaded and compiled it, else the first: the chosen, the last, then the newest,
+    /// never a kernel build's `.dtb`.
     fn pick(&self, f: &Path) -> Option<PathBuf> {
         if !devicetree(f) {
             let mut all: Vec<&Candidate> = self.candidates.iter().collect();
             all.sort_by_key(|c| std::cmp::Reverse(c.built));
-            let mut order =
-                (self.chosen.iter().chain(&self.last)).chain(all.iter().map(|c| &c.dir));
+            let mut order = (self.chosen.iter().chain(&self.last))
+                .chain(all.iter().map(|c| &c.dir))
+                .filter(|d| !dtb(d));
             let compiled = |d: &&PathBuf| {
                 let p = self.slots.get(*d).and_then(|s| s.p.as_ref()?.index());
                 p.is_some_and(|i| i.compiled(f))
@@ -240,13 +276,20 @@ impl Server {
             return;
         }
         slot.loading = true;
-        slot.dts = mtime(&dir.join("zephyr/zephyr.dts"));
+        slot.dts = mtime(&tree(&dir));
         let (cfg, done) = (self.cfg.clone(), self.done.clone());
         spawn(move || {
             let p = std::panic::catch_unwind(|| {
                 let mut p = Project::open(&dir, None, &cfg).map_err(|e| format!("{e:#}"))?;
                 p.scan();
+                linux_used::load(&mut p);
                 p.check_all();
+                // A kernel tree's bindings and its search for drivers, so hovers do not wait.
+                if p.drivers.is_some() {
+                    p.kinds();
+                    let n = p.merged.walk().find(|n| n.compatibles().next().is_some());
+                    n.map(|n| report::kconfig(&p, n));
+                }
                 Ok(p)
             });
             let _ = done.send((
@@ -261,7 +304,15 @@ impl Server {
         let again = std::mem::take(&mut slot.again);
         slot.loading = false;
         match p {
-            Ok(p) => slot.p = Some(p),
+            Ok(p) => {
+                let why = (p.no_origins.as_ref()).map(|w| {
+                    format!("{w}; the tree is read from the blob, without file:line origins")
+                });
+                slot.p = Some(p);
+                if let Some(message) = why {
+                    self.send("window/logMessage", json!({"type": 2, "message": message}));
+                }
+            }
             Err(e) => self.send("window/logMessage", json!({"type": 1, "message": e})),
         }
         if again {
@@ -276,7 +327,7 @@ impl Server {
     /// their build. A build that is loading waits for the load, which publishes the new tree.
     fn tick(&mut self) {
         // A deleted build takes its diagnostics with it; the files it served pick again.
-        let gone: Vec<PathBuf> = self.slots.keys().filter(|d| !d.is_dir()).cloned().collect();
+        let gone: Vec<PathBuf> = self.slots.keys().filter(|d| !d.exists()).cloned().collect();
         for d in &gone {
             let shown = self.slots.remove(d).map(|s| s.shown).unwrap_or_default();
             shown.iter().for_each(|f| self.diagnose(f, Vec::new()));
@@ -291,14 +342,14 @@ impl Server {
         let mut again = Vec::new();
         for (dir, s) in &mut self.slots {
             let Some(p) = &mut s.p else {
-                if !s.loading && mtime(&dir.join("zephyr/zephyr.dts")) != s.dts {
+                if !s.loading && mtime(&tree(dir)) != s.dts {
                     again.push((dir.clone(), true));
                 }
                 continue;
             };
             if p.watch.due() && p.watch.look().is_some() {
                 again.push((dir.clone(), true));
-            } else if !s.loading && p.build().is_some_and(|b| stale(b) != s.stale) {
+            } else if !s.loading && stale(p) != s.stale {
                 again.push((dir.clone(), false));
             }
         }
@@ -316,7 +367,7 @@ impl Server {
         let Some(Some(p)) = self.slots.get(dir).map(|s| &s.p) else {
             return;
         };
-        let stale = p.build().map(stale).unwrap_or_default();
+        let stale = stale(p);
         let rows: Vec<(PathBuf, ProblemRow)> = (report::problems(p).rows.into_iter())
             .map(|r| (real(&r.file), r))
             .collect();
@@ -429,6 +480,8 @@ impl Server {
                         self.last = Some(dir.clone());
                     }
                     self.serve(dir);
+                } else if devicetree(&f) {
+                    self.untold(&f);
                 }
             }
             ("textDocument/didChange", Some(f)) => {
@@ -538,7 +591,7 @@ impl Server {
             Some(prop) => prop_hover(p, n, prop, &f),
             None => {
                 let name = (self.candidates.iter())
-                    .find(|c| Some(&c.dir) == p.build().map(|b| &b.dir))
+                    .find(|c| Some(&c.dir) == p.build().map(|b| &b.dir) || c.dir == p.dts)
                     .map_or("", |c| c.name.as_str());
                 node_hover(p, n, &f, line, name)
             }
@@ -702,31 +755,41 @@ fn diagnostic(r: &ProblemRow, text: &str) -> lsp::Diagnostic {
     }
 }
 
-/// The node's driver: its source as Context lists it and its `SYMBOL=value`, and whether it is
-/// built; `None` without one.
-fn driver(p: &Project, n: &Node) -> Option<(Option<report::Item>, String, bool)> {
-    let setting = |s: &report::Symbol| match &s.value {
-        Setting::Set { value, .. } => format!("{}={value}", s.name),
-        _ => format!("{}=n", s.name),
+/// The node's driver: its source as Context lists it, its `SYMBOL=value` and whether it is
+/// built; `None` without one. On a kernel tree, the first driver Context lists, the symbol of the
+/// first driver that has one, and built as Context says, `None` when it does not.
+fn driver(p: &Project, n: &Node) -> Option<(Option<report::Item>, String, Option<bool>)> {
+    let value = |name: &str, v: &Setting| match v {
+        Setting::Set { value, .. } => format!("{name}={value}"),
+        _ => format!("{name}=n"),
     };
-    let (setting, built) = (report::kconfig(p, n).drivers.into_iter()).find_map(|d| match d {
+    let setting = |s: &report::Symbol| value(&s.name, &s.value);
+    let first = || {
+        let c = report::context(p, n, &p.uses_of(n));
+        let s = (c.sections.into_iter()).find(|s| s.title == "implemented by")?;
+        s.groups.into_iter().flat_map(|g| g.items).next()
+    };
+    let k = report::kconfig(p, n);
+    if let Some(k) = k.kernel {
+        let source = first()?;
+        // A module is built; a build that compiled nothing does not tell.
+        let built = match source.note.as_str() {
+            _ if !source.parts.is_empty() => Some(true),
+            n if n.starts_with("built") => Some(true),
+            n if n.starts_with("not built") => Some(false),
+            _ => None,
+        };
+        let setting = (k.symbols.first()).map_or(String::new(), |s| value(&s.name, &s.value));
+        return Some(((built != Some(false)).then_some(source), setting, built));
+    }
+    let (setting, built) = (k.drivers.into_iter()).find_map(|d| match d {
         report::Driver::Built { symbol, .. } => Some((setting(&symbol), true)),
         report::Driver::NotBuilt { name, symbol, .. } => {
             Some((symbol.map_or(name, |s| setting(&s)), false))
         }
         _ => None,
     })?;
-    let source = built
-        .then(|| {
-            let c = report::context(p, n, &p.uses_of(n));
-            let s = c
-                .sections
-                .into_iter()
-                .find(|s| s.title == "implemented by")?;
-            s.groups.into_iter().flat_map(|g| g.items).next()
-        })
-        .flatten();
-    Some((source, setting, built))
+    Some((built.then(first).flatten(), setting, Some(built)))
 }
 
 /// The status of a node with its dot: `● okay`, `○ disabled`.
@@ -747,10 +810,12 @@ fn node_hover(p: &Project, n: &Node, f: &Path, line: Option<usize>, name: &str) 
     let kind = p.kinds().get(&n.path);
     out.extend(kind.map(|k| format!(" · {}", md(&k.word))));
     if let Some((source, setting, built)) = driver(p, n) {
-        let state = if built { "built" } else { "not built" };
-        let source = source.map(|s| format!("{}, ", link(&md(&s.what), &s.file, s.line)));
-        let source = source.unwrap_or_default();
-        out += &format!("\n\nDriver&nbsp;&nbsp;{source}{state} ({setting})");
+        let state = built.map(|b| if b { "built" } else { "not built" }.to_string());
+        let source = source.map(|s| link(&md(&s.what), &s.file, s.line));
+        let what: Vec<String> = source.into_iter().chain(state).collect();
+        let setting = Some(setting).filter(|s| !s.is_empty());
+        let setting = setting.map_or(String::new(), |s| format!(" ({s})"));
+        out += &format!("\n\nDriver&nbsp;&nbsp;{}{setting}", what.join(", "));
     }
     out += "\n\nWritten by";
     let mut last = (f.to_path_buf(), 1);
@@ -783,7 +848,7 @@ fn node_hover(p: &Project, n: &Node, f: &Path, line: Option<usize>, name: &str) 
     let c = report::context(p, n, &p.uses_of(n));
     let users: Vec<String> = (c.sections.into_iter())
         .filter(|s| s.title != "implemented by" && !s.title.contains("devicetree dependency"))
-        .filter(|s| s.title != "referenced by")
+        .filter(|s| s.title != "referenced by" && s.title != "fallbacks")
         .flat_map(|s| s.groups.into_iter().flat_map(|g| g.items))
         .filter(|i| i.mark != report::Mark::NotRun)
         .filter(|i| {
@@ -800,7 +865,11 @@ fn node_hover(p: &Project, n: &Node, f: &Path, line: Option<usize>, name: &str) 
         out += &format!("\n\nUsed by&nbsp;&nbsp;{}", users.join(" · "));
     }
     let (file, line) = line.map_or(last, |l| (f.to_path_buf(), l));
-    let args = json!([{"build": p.build().map(|b| &b.dir), "file": file, "line": line}]);
+    let build = p
+        .build()
+        .map(|b| &b.dir)
+        .or((!p.zephyr()).then_some(&p.dts));
+    let args = json!([{"build": build, "file": file, "line": line}]);
     let open = format!("command:{NAME}.open?{}", encode(&args.to_string()));
     out + &format!("  \n[Open in {NAME}]({open})&nbsp;&nbsp;build {}", md(name))
 }
@@ -839,9 +908,20 @@ fn place(file: &Path, line: usize, f: &Path) -> String {
     link(&at, file, Some(line))
 }
 
-/// What the binding of node `n` says of property `prop`, as `required, int`, and its file.
+/// What the binding of node `n` says of property `prop`, as `required, int`, and its file; on
+/// a kernel tree, its schema's.
 fn spec(p: &Project, n: &Node, prop: &str) -> Option<(String, PathBuf)> {
-    let b = p.node_binding(n)?;
+    let b = match p.zephyr() {
+        true => p.node_binding(n)?,
+        false => {
+            let chain = p.merged.chain(&p.merged.path_at(n.row));
+            let (n, above) = chain.split_last()?;
+            match p.linux_bindings()?.of(n, above)? {
+                Shown::Schema(f) => f.binding.clone(),
+                Shown::Legacy(_) => return None,
+            }
+        }
+    };
     let spec = b.properties.get(prop)?;
     let required = spec.required.then_some("required");
     let parts: Vec<&str> = (required.into_iter()).chain(spec.kind.as_deref()).collect();
@@ -993,9 +1073,18 @@ fn node_hint(p: &Project, n: &Node) -> String {
         return status;
     }
     match driver(p, n) {
-        Some((source, setting, true)) => {
+        Some((source, setting, built)) if built != Some(false) => {
             let file = source.map(|s| format!(" · {}", file_name(&s.file)));
-            format!("{status}{} · {setting}", file.unwrap_or_default())
+            let setting = Some(setting).filter(|s| !s.is_empty());
+            let setting = setting.map_or(String::new(), |s| format!(" · {s}"));
+            format!("{status}{}{setting}", file.unwrap_or_default())
+        }
+        // An AMBA device is matched by the id it reads at boot, and a search can still run.
+        None if !p.zephyr()
+            && (n.compatibles().any(|c| c == "arm,primecell")
+                || !report::context(p, n, &p.uses_of(n)).notes.is_empty()) =>
+        {
+            status
         }
         _ => format!("{status} · no driver built"),
     }
@@ -1132,6 +1221,50 @@ fn file_path(p: &str, sep: char) -> String {
     }
 }
 
+/// Whether `d` names a `.dtb`, a kernel build's tree, rather than a Zephyr build directory.
+fn dtb(d: &Path) -> bool {
+    d.extension().is_some_and(|e| e == "dtb")
+}
+
+/// The tree a build writes last: a kernel build's `.dtb` itself, a Zephyr build's zephyr.dts.
+fn tree(dir: &Path) -> PathBuf {
+    match dtb(dir) {
+        true => dir.into(),
+        false => dir.join("zephyr/zephyr.dts"),
+    }
+}
+
+/// `.dtb` file `d` of a kernel build, named by the build's directory and the board by the
+/// `.dtb`, with the sources that its preprocessed source and dtc's `/include/` name; why it has
+/// none, as one built by fdtoverlay; `None` when `d` is not a kernel build's `.dtb`.
+fn kernel_candidate(d: &Path) -> Option<Result<Candidate, String>> {
+    let d = real(d);
+    let k = kernel::of(&d).filter(|_| kernel::is_blob(&d))?;
+    let tmp = dtc::preprocessed(&d);
+    let why = match dtc::base(&d, &k.dir) {
+        Some(b) => Some(dtc::NoOrigins::Overlays(b)),
+        None => (!tmp.is_file()).then(|| dtc::NoOrigins::Preprocessed(tmp.clone())),
+    };
+    if let Some(why) = why {
+        let why = format!(
+            "{}: {why}, so {NAME} serves none of its sources",
+            d.display()
+        );
+        return Some(Err(why));
+    }
+    let text = fs::read_to_string(tmp).unwrap_or_default();
+    let text = dtc::include(&text, &d, &k.dir, &k.source);
+    let files = text.lines().filter_map(|l| Some(source::marker(l)?.1));
+    let read = (files.filter(|f| !f.starts_with('<'))).map(|f| real(&k.dir.join(f)));
+    Some(Ok(Candidate {
+        name: file_name(&k.dir),
+        board: d.file_stem()?.to_string_lossy().into_owned(),
+        built: mtime(&d),
+        read: read.collect(),
+        dir: d,
+    }))
+}
+
 /// Whether `f` is a devicetree source; the others are C.
 fn devicetree(f: &Path) -> bool {
     let ext = f.extension().and_then(|e| e.to_str());
@@ -1146,9 +1279,17 @@ fn mtime(f: &Path) -> Option<SystemTime> {
     fs::metadata(f).and_then(|m| m.modified()).ok()
 }
 
-/// The sources newer than the build, with their links resolved.
-fn stale(b: &build::Build) -> Vec<PathBuf> {
-    build::stale(b).iter().map(|f| real(f)).collect()
+/// The sources newer than the build, with their links resolved; for a kernel build, the files
+/// its preprocessed source names that are newer than the `.dtb`.
+fn stale(p: &Project) -> Vec<PathBuf> {
+    if let Some(b) = p.build() {
+        return build::stale(b).iter().map(|f| real(f)).collect();
+    }
+    let Some(built) = mtime(&p.dts) else {
+        return Vec::new();
+    };
+    let files = p.built.files().into_iter();
+    files.filter(|f| mtime(f) > Some(built)).map(real).collect()
 }
 
 /// The edit that turns `old` into `new`: the lines between those they start and end with alike.
@@ -1620,6 +1761,7 @@ mod tests {
             cfg: config::Zephyr::default(),
             folders: vec![dir.clone()],
             builds: Some(vec![build.clone()]),
+            told: false,
             hints: true,
             init: None,
             candidates: Vec::new(),
@@ -1990,5 +2132,328 @@ mod tests {
         e.stop();
         fs::remove_dir_all(&build).unwrap();
         assert_eq!(again, found);
+    }
+
+    /// The SoC file of the kernel build below: a header's macro in a value, a node the board
+    /// deletes, an AMBA device no driver's id table names and a node with fallback compatibles.
+    const SOC: &str = "// SPDX-License-Identifier: Apache-2.0\n\
+                       #include <dt-bindings/acme.h>\n\n\
+                       / {\n\t#address-cells = <1>;\n\t#size-cells = <1>;\n\n\
+                       \tuart0: serial@1000 {\n\t\tcompatible = \"acme,uart\";\n\
+                       \t\treg = <0x1000 0x100>;\n\t\tclocks = <&clk ACME_CLK_UART>;\n\
+                       \t\tstatus = \"disabled\";\n\t};\n\n\
+                       \tclk: clock-controller@5000 {\n\t\tcompatible = \"acme,clk\";\n\
+                       \t\treg = <0x5000 0x100>;\n\t\t#clock-cells = <1>;\n\t};\n\n\
+                       \ttrace: trace@4000 {\n\t\tcompatible = \"acme,trace\", \"arm,primecell\";\n\
+                       \t\treg = <0x4000 0x1000>;\n\t};\n\n\
+                       \tmmc@2000 {\n\t\tcompatible = \"acme,mmc\", \"arm,primecell\";\n\
+                       \t\tarm,primecell-periphid = <0x01341181>;\n\
+                       \t\treg = <0x2000 0x1000>;\n\t};\n\n\
+                       \tserial@9000 {\n\t\tcompatible = \"arm,pl011\", \"arm,primecell\";\n\
+                       \t\treg = <0x9000 0x1000>;\n\t};\n\n\
+                       \tdma@8000 {\n\
+                       \t\tcompatible = \"acme,dma-v2\", \"acme,dma\", \"acme,uart-v1\";\n\
+                       \t\treg = <0x8000 0x100>;\n\t};\n};\n";
+    /// The board file: a property written through a macro, a deleted node, a node dtc warns
+    /// about and registers that overlap the uart's.
+    const KBOARD: &str = "// SPDX-License-Identifier: Apache-2.0\n/dts-v1/;\n\n\
+                          #include \"acme.dtsi\"\n\n\
+                          #define UART_OKAY status = \"okay\"\n\n\
+                          &uart0 {\n\tcurrent-speed = <ACME_BAUD>;\n\tUART_OKAY;\n};\n\n\
+                          /delete-node/ &trace;\n\n\
+                          / {\n\tleds@0 {\n\t\tcompatible = \"gpio-leds\";\n\t};\n};\n\n\
+                          &clk {\n\treg = <0x1080 0x100>;\n};\n";
+
+    /// The kernel build of the used-by fixture with KBOARD as acme.dts, which includes SOC, and
+    /// the preprocessed source Kbuild leaves beside acme.dtb, as cpp writes it; `None` without
+    /// dtc, which reads it.
+    fn kernel_build(name: &str) -> Option<PathBuf> {
+        if std::process::Command::new("dtc")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
+            eprintln!("no dtc");
+            return None;
+        }
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux/used-by");
+        let dir = std::env::temp_dir().join(format!("{NAME}-lsp-{name}-{}", std::process::id()));
+        let dir = real(&copy(&fixture, dir));
+        let dts = dir.join("src/arch/arm/boot/dts");
+        let (board, soc, h) = (
+            dts.join("acme.dts"),
+            dts.join("acme.dtsi"),
+            dir.join("src/include/dt-bindings/acme.h"),
+        );
+        fs::create_dir_all(h.parent().unwrap()).unwrap();
+        fs::write(&h, "#define ACME_CLK_UART 3\n#define ACME_BAUD 115200\n").unwrap();
+        fs::write(&board, KBOARD).unwrap();
+        fs::write(&soc, SOC).unwrap();
+        let soc_pre = SOC
+            .replace(
+                "#include <dt-bindings/acme.h>",
+                &format!("# 1 {h:?} 1\n# 3 {soc:?} 2"),
+            )
+            .replace("ACME_CLK_UART", "3");
+        let board_pre = KBOARD
+            .replace(
+                "#include \"acme.dtsi\"\n",
+                &format!("# 1 {soc:?} 1\n{soc_pre}# 5 {board:?} 2\n"),
+            )
+            .replace("#define UART_OKAY status = \"okay\"", "")
+            .replace("UART_OKAY", "status = \"okay\"")
+            .replace("ACME_BAUD", "115200");
+        let pre = format!(
+            "# 0 {board:?}\n# 0 \"<built-in>\"\n# 0 \"<command-line>\"\n# 1 {board:?}\n{board_pre}"
+        );
+        let dtb = dir.join("build/arch/arm/boot/dts/acme.dtb");
+        fs::write(dtc::preprocessed(&dtb), pre).unwrap();
+        Some(dir)
+    }
+
+    /// A kernel build's `.dtb` serves the files its preprocessed source names: dtc's warning and
+    /// a kernel check's on the board lines, hovers and hints through the header's macros and the board's, with the
+    /// driver and module the build compiled; nothing on a macro's definition or on a node the
+    /// board deletes, and no quick fix. A source newer than the `.dtb` gets an info line. A
+    /// `.dtsi` that is not one of its sources gets nothing, and the editor is told once which
+    /// `.dtb` is served.
+    #[test]
+    fn serves_a_kernel_build() {
+        let Some(dir) = kernel_build("kernel") else {
+            return;
+        };
+        let dts = dir.join("src/arch/arm/boot/dts");
+        let (board, soc) = (dts.join("acme.dts"), dts.join("acme.dtsi"));
+        let dtb = dir.join("build/arch/arm/boot/dts/acme.dtb");
+        touch(&dtb, 1);
+        let mut e = Editor::start(&dir.join("src"), &dtb, true);
+        e.open(&board);
+        e.open(&soc);
+        let found = e.diagnostics(&board);
+        assert_eq!(found.len(), 2, "{found:#?}");
+        let range = lsp::Range::new(lsp::Position::new(15, 1), lsp::Position::new(15, 9));
+        assert_eq!(found[0].range, range);
+        assert_eq!(found[0].severity, Some(lsp::DiagnosticSeverity::WARNING));
+        assert!(
+            found[0]
+                .message
+                .starts_with("unit_address_vs_reg: node has a unit name"),
+            "{}",
+            found[0].message
+        );
+        assert!(
+            found[0].message.ends_with(", in line 16."),
+            "{}",
+            found[0].message
+        );
+        // A kernel check: the registers the board gives clk.
+        assert_eq!(found[1].range.start.line, 21);
+        assert!(
+            found[1]
+                .message
+                .starts_with("clk overlaps uart0 at 0x1080\n"),
+            "{}",
+            found[1].message
+        );
+        assert_eq!(e.diagnostics(&soc), []);
+
+        let at = |f: &Path, l: usize| format!("{}#L{l}", uri(f).as_str());
+        let uart = e.hover(&board, 8);
+        assert!(uart.starts_with("/serial@1000&nbsp;&nbsp;&uart0  \n● okay · acme,uart\n\n"));
+        let module = dir.join("src/drivers/tty/acme-uart.c");
+        let driver = format!(
+            "Driver&nbsp;&nbsp;[acme-uart.c:6]({}), built (ACME_UART=m)",
+            at(&module, 6)
+        );
+        assert!(uart.contains(&driver), "{uart}");
+        let written = format!(
+            "&nbsp;&nbsp;[acme.dtsi:8]({})&nbsp;&nbsp;compatible, reg, clocks, status  \n\
+             &nbsp;&nbsp;[this file:8]({})&nbsp;&nbsp;current-speed&nbsp;&nbsp;status → \"okay\"  \n",
+            at(&soc, 8),
+            at(&board, 8)
+        );
+        assert!(uart.contains(&written), "{uart}");
+        assert!(uart.contains(&encode(&json!(dtb).to_string())), "{uart}");
+        assert!(uart.ends_with("&nbsp;&nbsp;build build"), "{uart}");
+        assert!(e.hover(&soc, 8).contains(&driver));
+        // The values as the files write them, macros and all; the status the board writes
+        // through its own macro.
+        let speed = e.hover(&board, 9);
+        assert!(
+            speed.starts_with("current-speed = \\<ACME\\_BAUD\\>&nbsp;"),
+            "{speed}"
+        );
+        let status = format!(
+            "status = \"okay\"&nbsp;&nbsp;&nbsp;(final)  \n\
+             &nbsp;&nbsp;\"disabled\"&nbsp;&nbsp;[acme.dtsi:12]({})  \n\
+             &nbsp;&nbsp;\"okay\"&nbsp;&nbsp;[this file:10]({})&nbsp;&nbsp;&nbsp;wins",
+            at(&soc, 12),
+            at(&board, 10)
+        );
+        assert_eq!(e.hover(&board, 10), status);
+        assert!(
+            e.hover(&soc, 11)
+                .starts_with("clocks = \\<&clk ACME\\_CLK\\_UART\\>")
+        );
+        assert_eq!(e.hover(&board, 6), "");
+        assert_eq!(e.hover(&soc, 22), "");
+        let clk = e.hover(&soc, 15);
+        let irq = dir.join("src/drivers/irq/acme-irq.c");
+        let built = format!(
+            "Driver&nbsp;&nbsp;[acme-irq.c:5]({}), built\n\n",
+            at(&irq, 5)
+        );
+        assert!(clk.contains(&built), "{clk}");
+        assert_eq!(
+            e.hints(&board),
+            [
+                "8: ● okay · acme-uart.c · ACME_UART=m",
+                "10: was disabled, acme.dtsi:12",
+                "16: ● okay · no driver built",
+                "21: ● okay · acme-irq.c",
+                "22: was <0x5000 0x100>, acme.dtsi:17"
+            ]
+        );
+        assert_eq!(
+            e.hints(&soc),
+            [
+                "8: ● okay · acme-uart.c · ACME_UART=m",
+                "12: overridden in acme.dts:10",
+                "15: ● okay · acme-irq.c",
+                "17: overridden in acme.dts:22",
+                "26: ● okay · mmc-core.c · ACME_MMC=y",
+                "32: ● okay",
+                "37: ● okay · dma-core.c · ACME_DMA=y"
+            ]
+        );
+        // The code that names a compatible uses the node; fallback drivers do not.
+        let dma = e.hover(&soc, 37);
+        let used = format!(
+            "\n\nUsed by&nbsp;&nbsp;[acme-uart.c:12]({})  \n",
+            at(&module, 12)
+        );
+        assert!(dma.contains(&used), "{dma}");
+        assert_eq!(e.actions(&board, 15), Vec::<Value>::new());
+
+        let (other, more) = (dts.join("other.dtsi"), dts.join("more.dtsi"));
+        for f in [&other, &more] {
+            fs::write(f, "/ {\n};\n").unwrap();
+            e.open(f);
+        }
+        assert_eq!(e.hover(&other, 1), "");
+        let told: Vec<&Value> = (e.seen.iter())
+            .filter(|n| n.method == "window/showMessage")
+            .map(|n| &n.params)
+            .collect();
+        let message = "dtective serves the sources of acme.dtb; other.dtsi is not one of them.";
+        assert_eq!(told, [&json!({"type": 3, "message": message})]);
+
+        e.seen.clear();
+        touch(&board, 60);
+        let found = e.diagnostics(&board);
+        assert_eq!(found.len(), 3);
+        assert!(
+            found[2]
+                .message
+                .starts_with("The build is older than this file.")
+        );
+
+        // A .dtb fdtoverlay built has no sources: the log says why, and no file is told about.
+        let over = dtb.with_file_name("acme-over.dtb");
+        fs::copy(&dtb, &over).unwrap();
+        let cmd = "savedcmd_acme-over.dtb := ./scripts/dtc/fdtoverlay -o \
+                   arch/arm/boot/dts/acme-over.dtb -i arch/arm/boot/dts/acme.dtb o.dtbo\n";
+        fs::write(over.with_file_name(".acme-over.dtb.cmd"), cmd).unwrap();
+        let builds = json!({NAME: {"builds": [&over]}});
+        e.send(
+            "workspace/didChangeConfiguration",
+            json!({"settings": builds}),
+        );
+        e.open(&other);
+        assert_eq!(e.hover(&soc, 8), "");
+        let said: Vec<&Value> = (e.seen.iter())
+            .filter(|n| n.method.starts_with("window/"))
+            .map(|n| &n.params)
+            .collect();
+        let message = format!(
+            "{}: fdtoverlay built it from {} and overlays, so dtective serves none of its sources",
+            over.display(),
+            dtb.display()
+        );
+        assert_eq!(said, [&json!({"type": 2, "message": message})]);
+        e.stop();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The MP135F-DK in the kernel build tests read: the pin conflict on the board file, a node
+    /// and its driver from the SoC file, a value through a header's macro with what the schema
+    /// says, a property the board deletes, a pin group dtc omits as unreferenced, a hint, and the
+    /// line for an SoC file of other boards.
+    #[test]
+    fn serves_the_mp135_build() {
+        let Some(build) = kernel::linux_build() else {
+            return;
+        };
+        let dtb = build.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
+        let st = real(&build.join("source/arch/arm/boot/dts/st"));
+        let (board, soc) = (st.join("stm32mp135f-dk.dts"), st.join("stm32mp131.dtsi"));
+        let pins = st.join("stm32mp13-pinctrl.dtsi");
+        let mut e = Editor::start(&st, &dtb, true);
+        for f in [&board, &soc, &pins] {
+            e.open(f);
+        }
+        let found = e.diagnostics(&board);
+        let conflict = (found.iter()).find(|d| d.message.starts_with("PA13 is also button-user's"));
+        let conflict = conflict.unwrap_or_else(|| panic!("{found:?}"));
+        let range = lsp::Range::new(lsp::Position::new(89, 3), lsp::Position::new(89, 8));
+        assert_eq!(conflict.range, range);
+        assert!(
+            conflict.message.contains("in gpios at line 70"),
+            "{}",
+            conflict.message
+        );
+
+        let uart = e.hover(&soc, 443);
+        let head = "/soc/serial@40010000&nbsp;&nbsp;&uart4  \n● okay · st,stm32h7-uart · serial";
+        assert!(uart.starts_with(head), "{uart}");
+        assert!(uart.contains("Driver&nbsp;&nbsp;[stm32-usart.c:"), "{uart}");
+        assert!(uart.contains("), built (SERIAL_STM32=y)"), "{uart}");
+        assert!(uart.contains("[stm32mp135f-dk.dts:570]("), "{uart}");
+        assert!(uart.ends_with("&nbsp;&nbsp;build arm-multi\\_v7"), "{uart}");
+        let block = e.hover(&board, 570);
+        assert!(
+            block.starts_with(head) && block.contains("[this file:570]("),
+            "{block}"
+        );
+        let clocks = e.hover(&soc, 447);
+        assert!(
+            clocks.starts_with("clocks = \\<&rcc UART4\\_K\\>&nbsp;"),
+            "{clocks}"
+        );
+        assert!(
+            clocks.ends_with("Binding: required, st,stm32-uart.yaml"),
+            "{clocks}"
+        );
+        let dmas = e.hover(&soc, 450);
+        assert!(dmas.starts_with("dmas deleted&nbsp;"), "{dmas}");
+        assert!(
+            dmas.contains("deleted&nbsp;&nbsp;[stm32mp135f-dk.dts:570]("),
+            "{dmas}"
+        );
+        assert_eq!(e.hover(&pins, 12), "");
+        let hints = e.hints(&board);
+        let led = "74: ● okay · leds-gpio.c · LEDS_GPIO=y".to_string();
+        assert!(hints.contains(&led), "{hints:?}");
+
+        e.open(&st.join("stm32mp157.dtsi"));
+        e.hover(&board, 1);
+        let told: Vec<&Value> = (e.seen.iter())
+            .filter(|n| n.method == "window/showMessage")
+            .map(|n| &n.params["message"])
+            .collect();
+        let message = "dtective serves the sources of stm32mp135f-dk.dtb; stm32mp157.dtsi is not \
+                       one of them.";
+        assert_eq!(told, [message]);
+        e.stop();
     }
 }

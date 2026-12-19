@@ -149,6 +149,7 @@ fn kept<T>(slot: &mut Option<(String, Rc<T>)>, path: &str, make: impl FnOnce() -
 impl App {
     /// A build or application directory opens the merged tree; a file opens alone. `log` is a build
     /// log to explain, else the build directory's `build.log` when there is one.
+    #[cfg(test)]
     pub fn open(arg: &Path, log: Option<PathBuf>, cfg: Config) -> Result<Self> {
         let p = Project::open(arg, log, &cfg.zephyr)?;
         Ok(Self::with(p, cfg))
@@ -223,7 +224,10 @@ impl App {
     /// Take what the background scans and checks have done, and start the scans a reload asked
     /// for; true when anything came.
     fn landed(&mut self) -> bool {
-        let checked = |p: &Project| (p.dtc.is_some(), p.explained.is_some(), p.drivers.is_some());
+        let checked = |p: &Project| {
+            let done = (p.dtc.is_some(), p.schema.is_some());
+            (done, p.explained.is_some(), p.drivers.is_some())
+        };
         let before = checked(&self.p);
         self.poll_checks();
         let mut new = checked(&self.p) != before;
@@ -1008,7 +1012,10 @@ impl App {
             Popup::Help(s) => return Some(self.draw_help(f, body, *s)),
             Popup::Build(i) => {
                 let lines = self.link_lines(self.build_lines(*i));
-                (" Build error explained ", lines, 0)
+                match self.p.zephyr() {
+                    true => (" Build error explained ", lines, 0),
+                    false => (" Kernel log line explained ", lines, 0),
+                }
             }
             Popup::Info(lines, s) => {
                 let lines = self.link_lines(lines.clone());

@@ -77,7 +77,7 @@
             "type": "string"
           },
           "default": null,
-          "description": "Build directories to read, relative to the first workspace folder. Unset: build/ and build-*/ in each folder."
+          "description": "Zephyr build directories or .dtb files in kernel builds to read, relative to the first workspace folder. Unset: build/ and build-*/ in each folder."
         },
         "dtective.inlayHints": {
           "type": "boolean",

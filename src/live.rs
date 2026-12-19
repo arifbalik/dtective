@@ -42,6 +42,9 @@ impl std::error::Error for NeedsRoot {}
 /// The walk sent to `sh -s` over ssh. Its first argument is the root the system is mounted at.
 pub const SCRIPT: &str = include_str!("live.sh");
 
+/// What reads the kernel log, util-linux's `dmesg` or busybox's.
+const DMESG: &str = "dmesg 2>/dev/null || busybox dmesg\n";
+
 /// Where the live tree is read from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target<'a> {
@@ -398,6 +401,9 @@ pub struct Live {
     /// The nodes the build's code sets up at boot, by path, each with what sets it up; filled
     /// once the build's drivers are read.
     pub boot: HashMap<String, String>,
+    /// The kernel log, read apart from the walk since it changes from one read to the next;
+    /// `None` until [`Live::read_log`] reads it.
+    pub log: Option<Result<String, String>>,
 }
 
 impl Live {
@@ -411,14 +417,36 @@ impl Live {
             labels,
             build: None,
             boot: HashMap::new(),
+            log: None,
         })
     }
 
-    /// Reads it again, the labels kept. ssh may not ask for a password then: the explorer holds
-    /// the terminal.
+    /// Reads it again, the labels kept, and the kernel log when it was read. ssh may not ask for
+    /// a password then: the explorer holds the terminal.
     pub fn reread(&mut self) -> Result<()> {
         self.snap = read(Target::parse(&self.source).unwrap_or(Target::Local), false)?;
+        if self.log.is_some() {
+            self.read_log(false);
+        }
         Ok(())
+    }
+
+    /// Reads the kernel log with [`DMESG`], over ssh as the walk; ssh may ask for a password or
+    /// a host key when `prompt`.
+    pub fn read_log(&mut self, prompt: bool) {
+        let out = match Target::parse(&self.source) {
+            Some(Target::Ssh(host)) => ssh("ssh", host, prompt, DMESG),
+            _ => Command::new("sh")
+                .args(["-c", DMESG])
+                .output()
+                .map_err(Into::into)
+                .and_then(|o| match o.status.success() {
+                    true => Ok(o.stdout),
+                    false => Err(anyhow!("{}", String::from_utf8_lossy(&o.stderr).trim())),
+                }),
+        };
+        let out = out.map(|o| String::from_utf8_lossy(&o).into_owned());
+        self.log = Some(out.map_err(|e| format!("{e:#}")));
     }
 
     /// The snapshot's blob, with the labels its nodes have no label of their own for.
@@ -741,7 +769,7 @@ pub fn read(target: Target, prompt: bool) -> Result<Snapshot> {
     let at = SystemTime::now();
     let out = match target {
         Target::Local => walk(Path::new("/")),
-        Target::Ssh(host) => ssh("ssh", host, prompt)?,
+        Target::Ssh(host) => ssh("ssh", host, prompt, SCRIPT)?,
     };
     parse(&out, at).map_err(|e| match target {
         _ if e.to_string() != DENIED => match target {
@@ -756,10 +784,10 @@ pub fn read(target: Target, prompt: bool) -> Result<Snapshot> {
     })
 }
 
-/// Runs [`SCRIPT`] on `host` with `program` (the system `ssh`), the host after `--` so it is
-/// never read as an option, and returns what it printed. Without `prompt`, ssh fails where it
-/// would ask on the terminal.
-fn ssh(program: &str, host: &str, prompt: bool) -> Result<Vec<u8>> {
+/// Runs `script`, such as [`SCRIPT`], on `host` with `program` (the system `ssh`), the host after
+/// `--` so it is never read as an option, and returns what it printed. Without `prompt`, ssh
+/// fails where it would ask on the terminal.
+fn ssh(program: &str, host: &str, prompt: bool, script: &str) -> Result<Vec<u8>> {
     let batch = ["-o", "BatchMode=yes"].into_iter().filter(|_| !prompt);
     let mut child = Command::new(program)
         .args(batch.chain(["--", host, "sh", "-s"]))
@@ -769,7 +797,7 @@ fn ssh(program: &str, host: &str, prompt: bool) -> Result<Vec<u8>> {
         .spawn()
         .with_context(|| format!("cannot run {program}"))?;
     // A connection that fails closes the pipe early; its error is on stderr.
-    let _ = child.stdin.take().unwrap().write_all(SCRIPT.as_bytes());
+    let _ = child.stdin.take().unwrap().write_all(script.as_bytes());
     let out = child.wait_with_output()?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -1442,11 +1470,15 @@ mod tests {
         .unwrap();
         fs::set_permissions(&fake_ssh, fs::Permissions::from_mode(0o755)).unwrap();
         let ssh_path = fake_ssh.to_str().unwrap();
-        assert_eq!(ssh(ssh_path, host, true).unwrap(), walk(&root));
-        let err = ssh(ssh_path, "other", true).unwrap_err().to_string();
+        assert_eq!(ssh(ssh_path, host, true, SCRIPT).unwrap(), walk(&root));
+        let err = ssh(ssh_path, "other", true, SCRIPT)
+            .unwrap_err()
+            .to_string();
         assert_eq!(err, "ssh other: bad arguments: -- other sh -s");
         // A re-read asks nothing on the terminal.
-        let err = ssh(ssh_path, "other", false).unwrap_err().to_string();
+        let err = ssh(ssh_path, "other", false, SCRIPT)
+            .unwrap_err()
+            .to_string();
         assert_eq!(
             err,
             "ssh other: bad arguments: -o BatchMode=yes -- other sh -s"
@@ -1588,6 +1620,7 @@ mod tests {
             labels,
             build: None,
             boot: HashMap::new(),
+            log: None,
         }
     }
 

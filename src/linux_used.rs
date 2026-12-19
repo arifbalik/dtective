@@ -757,6 +757,7 @@ mod tests {
             labels: Default::default(),
             build: None,
             boot: Default::default(),
+            log: None,
         };
         let mut p = Project::with_live(l, Path::new(dtb), &Default::default()).unwrap();
         load(&mut p);
@@ -928,6 +929,7 @@ mod tests {
             labels: Default::default(),
             build: None,
             boot: Default::default(),
+            log: None,
         };
         let mut p = Project::with_live(l, Path::new(dtb), &Default::default()).unwrap();
         load(&mut p);

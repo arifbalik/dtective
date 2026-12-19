@@ -226,6 +226,22 @@ fn live_tree_beside_its_build() {
         let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
         assert_eq!(json["tree"], "linux", "{args:?}");
     }
+    // dt-validate checks the build's blob alone, never a live tree or a blob outside a build.
+    let blob = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/linux/blob/values.dtb"
+    );
+    for (args, checks) in [
+        (&["problems", "--build", dtb, "--json"][..], true),
+        (&["problems", "ssh:board", "--build", dtb, "--json"], false),
+        (&["problems", "--build", blob, "--json"], false),
+    ] {
+        let o = run(&dir, args);
+        let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        let checked = json["checked"].to_string();
+        let schema = checked.contains("dt-validate") || checked.contains("processed-schema");
+        assert_eq!(schema, checks, "{args:?}: {checked}");
+    }
     let o = run(
         &dir,
         &["node", "/soc/serial@1000", "ssh:board", "--build", dtb],
@@ -311,5 +327,25 @@ fn diff_compares_live_numbers_by_node() {
             String::from_utf8_lossy(&o.stderr)
         );
     }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// explain on a live tree reads its kernel log over the same ssh, the walk apart, and ties a
+/// device to its node by the name the walk gives it.
+#[test]
+fn explain_reads_the_live_kernel_log() {
+    let dir = scratch("dmesg");
+    let log = "[    9.512071] platform 0-005d: deferred probe pending: acme-touch: waiting for regulator\n\
+               [    9.600000] random: crng init done\n";
+    let dmesg = dir.join("bin/dmesg");
+    fs::write(&dmesg, format!("#!/bin/sh\nprintf '%s' '{log}'\n")).unwrap();
+    fs::set_permissions(&dmesg, fs::Permissions::from_mode(0o755)).unwrap();
+    let o = run(&dir, &["explain", "ssh:board"]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let want = "dmesg:1  [    9.512071] platform 0-005d: deferred probe pending: acme-touch: waiting for regulator\n\n\
+                Decoded\n  0-005d  not probed by the end of boot: acme-touch: waiting for regulator\n\
+                \x20 node      /soc/i2c@2000/touch@5d\n\n1 kernel log line explained\n";
+    assert_eq!(text, want);
     fs::remove_dir_all(&dir).unwrap();
 }

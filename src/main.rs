@@ -18,15 +18,15 @@ use tui::text::Ink;
 /// The one help text: every command and option.
 fn help() -> String {
     format!(
-        "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
-       {NAME} [--build DTB] ssh:HOST|/sys/firmware/fdt
-       {NAME} node LABEL|PATH|--all [--prop NAME] [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
-       {NAME} problems [--build DIR | [--build DTB] ssh:HOST] [--json | --format github|html|svg]
+        "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
+       {NAME} [--log LOG] [--build DTB] ssh:HOST|/sys/firmware/fdt
+       {NAME} node LABEL|PATH|--all [--prop NAME] [--log LOG] [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       {NAME} problems [--log LOG] [--build DIR | [--build DTB] ssh:HOST] [--json | --format github|html|svg]
        {NAME} pins [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
        {NAME} board [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
        {NAME} find TEXT [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
        {NAME} diff BUILD-A BUILD-B [--json | --format html|svg]
-       {NAME} explain [--build DIR] [--json | --format html|svg] [BUILD-LOG | -]
+       {NAME} explain [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg] [LOG | -]
        {NAME} lsp
        {NAME} help
 
@@ -44,15 +44,19 @@ commands:
                  interrupt TEXT (irq N); exits with 1 when it finds none
   diff           the nodes, status, property values and problems that differ between two builds,
                  or between a .dtb and a live tree; exits with 1 when they differ
-  explain        the devicetree errors in a Zephyr build log, from stdin with - or when piped
-  lsp            the language server for editors, on stdin and stdout, for Zephyr builds
+  explain        the devicetree errors in a Zephyr build log, or the lines of a kernel log or of
+                 dt-validate's output that name nodes, from stdin with - or when piped; on
+                 ssh:HOST its kernel log
+  lsp            the language server for editors, on stdin and stdout, for Zephyr builds and
+                 the .dtb files of kernel builds
   help           this text
 
 options:
   --build DIR    the build, application directory, .dtb, devicetree file or live tree to read
                  (default: .); beside a live tree, the .dtb of its kernel build, for its bindings
                  and drivers
-  --log FILE     a build log for the Problems panel (default: the build's build.log)
+  --log FILE     a build log or kernel log for node, problems and the Problems panel (default:
+                 the build's build.log; in the explorer, a live tree's kernel log)
   --at FILE:LINE open on the node, and the property, that this line of a source file writes
   --prop NAME    with node: also what the binding says of this property, and its macros
   --all          with node: every node, in file order
@@ -158,10 +162,14 @@ fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
     }
     let (takes, words): (&[&str], _) = match a.cmd.as_str() {
         "" => (&["--log", "--at", "--build"], 0..=1),
-        "node" if a.all => (&["--prop", "--build", "--json", "--all", "--color"], 0..=0),
-        "node" => (&["--prop", "--build", "--json", "--color"], 1..=1),
+        "node" if a.all => (
+            &["--prop", "--log", "--build", "--json", "--all", "--color"],
+            0..=0,
+        ),
+        "node" => (&["--prop", "--log", "--build", "--json", "--color"], 1..=1),
         "find" => (&["--build", "--json", "--color"], 1..=usize::MAX),
         "explain" => (&["--build", "--json", "--color"], 0..=1),
+        "problems" => (&["--log", "--build", "--json", "--color"], 0..=0),
         "diff" => (&["--json", "--color"], 2..=2),
         "help" => return Ok(None),
         "lsp" => (&[], 0..=0),
@@ -181,7 +189,7 @@ fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
     if let Some(i) = a.words.iter().position(|w| live(w).is_some())
         && match a.cmd.as_str() {
             "" => a.build.is_some(),
-            c => ["node", "problems", "pins", "board", "find"].contains(&c),
+            c => ["node", "problems", "pins", "board", "find", "explain"].contains(&c),
         }
     {
         let w = a.words.remove(i);
@@ -273,8 +281,9 @@ fn load(a: &Args, check: bool) -> anyhow::Result<Project> {
     );
     let mut p = match &a.live {
         Some(l) => Project::with_live(dtective::live::Live::read(l)?, &dir, &cfg)?,
-        None => Project::open(&dir, None, &cfg)?,
+        None => Project::open(&dir, a.log.clone(), &cfg)?,
     };
+    p.log = a.log.clone().or(p.log);
     // --json gives it in each report's `no_origins`.
     if let Some(why) = p.no_origins.as_ref().filter(|_| !a.json) {
         eprintln!("{NAME}: {why}; the tree is read from the blob, without file:line origins");
@@ -284,26 +293,6 @@ fn load(a: &Args, check: bool) -> anyhow::Result<Project> {
         p.check_all();
     }
     Ok(p)
-}
-
-/// Stop `cmd` with one line when `--build` names a .dtb or a kernel build: it reads Zephyr builds.
-fn zephyr_only(a: &Args) -> anyhow::Result<()> {
-    let dir = a.build.clone().unwrap_or(".".into());
-    if !dtective::project::for_zephyr(&dir) {
-        bail!("{}", not_zephyr(&a.cmd, &dir));
-    }
-    Ok(())
-}
-
-/// The line that says `what` is Zephyr only, and what to use on `path` instead.
-fn not_zephyr(what: &str, path: &Path) -> String {
-    let abs = dunce::canonicalize(path).unwrap_or_else(|_| path.into());
-    let blob = dtective::kernel::is_blob(path) && dtective::kernel::of(&abs).is_none();
-    let on = match blob || dtective::live::source(path).is_some() {
-        true => "a blob",
-        false => "a kernel build",
-    };
-    format!("{what} is Zephyr only; on {on} use node, find, diff or board")
 }
 
 /// A report as `--json` prints it: first the kind of `tree` it was made from, as
@@ -367,18 +356,21 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
         "" => {
             let arg = a.words.first().map(PathBuf::from).or(a.build.clone());
             let arg = arg.unwrap_or(".".into());
-            if a.log.is_some() && !dtective::project::for_zephyr(&arg) {
-                bail!("{}", not_zephyr("--log", &arg));
-            }
             let cfg = tui::config::Config::load_default()?;
             // --build beside a live tree gives it that kernel build's context.
-            let mut app = match (&a.live, &a.build) {
+            let mut p = match (&a.live, &a.build) {
                 (Some(l), Some(dtb)) => {
                     let l = dtective::live::Live::read(l)?;
-                    tui::App::with(Project::with_live(l, dtb, &cfg.zephyr)?, cfg)
+                    Project::with_live(l, dtb, &cfg.zephyr)?
                 }
-                _ => tui::App::open(&arg, a.log, cfg)?,
+                _ => Project::open(&arg, a.log.clone(), &cfg.zephyr)?,
             };
+            // A live tree's kernel log, unless --log names one.
+            p.log = a.log.or(p.log);
+            if let (None, Some(l)) = (&p.log, &mut p.live) {
+                l.read_log(true);
+            }
+            let mut app = tui::App::with(p, cfg);
             if let Some((file, line)) = a.at {
                 app.go_to_line(&file, line);
             }
@@ -508,10 +500,7 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             lsp::run(conn)?;
             io.join()?;
         }
-        _ => {
-            zephyr_only(&a)?;
-            explain(a)?
-        }
+        _ => explain(a)?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -604,39 +593,72 @@ fn piped() -> Option<Vec<u8>> {
 }
 
 /// `explain [--build DIR] [FILE | -]`: decode the devicetree errors in a build log, checked against
-/// the build in DIR (default: the current directory). Reads stdin for `-`, or when no file is given
-/// and stdin is a pipe, a file or a socket that sends. Finding errors is not a failure.
+/// the build in DIR (default: the current directory), or the lines of a kernel log that name nodes
+/// of a kernel tree, a blob or a live tree, whose own log it reads when given none. Reads stdin for
+/// `-`, or when no file is given and stdin is a pipe, a file or a socket that sends. Finding
+/// errors is not a failure.
 fn explain(a: Args) -> anyhow::Result<()> {
-    let dir = a.build.unwrap_or(".".into());
-    let (name, bytes) = match a.words.into_iter().next() {
+    let dir = a.build.clone().unwrap_or(".".into());
+    let kernel = a.live.is_some() || !dtective::project::for_zephyr(&dir);
+    let mut p = kernel.then(|| load(&a, false)).transpose()?;
+    let what = match kernel {
+        true => "a kernel log: name its file, pipe dmesg into it, or give -",
+        false => "a build log: name its file, pipe the build into it, or give -",
+    };
+    let live = p.as_mut().and_then(|p| p.live.as_mut());
+    let (name, bytes) = match a.words.first() {
         Some(f) if f != "-" => {
             let f = PathBuf::from(f);
             let bytes = std::fs::read(&f).with_context(|| dtective::slashed(&f))?;
             (dtective::slashed(&f), bytes)
         }
-        word => {
-            let mut bytes = match word {
-                Some(_) => Vec::new(),
-                None => piped().context(
-                    "explain waits for a build log: name its file, pipe the build into it, or give -",
-                )?,
-            };
-            std::io::stdin()
-                .read_to_end(&mut bytes)
-                .context("reading stdin")?;
-            ("stdin".to_string(), bytes)
-        }
+        word => match (word.is_some().then(Vec::new).or_else(piped), live) {
+            (Some(mut bytes), _) => {
+                std::io::stdin()
+                    .read_to_end(&mut bytes)
+                    .context("reading stdin")?;
+                ("stdin".to_string(), bytes)
+            }
+            (None, Some(l)) => {
+                l.read_log(true);
+                let log = l.log.clone().expect("just read");
+                let log = log.map_err(|e| anyhow::anyhow!("{e}"));
+                (
+                    "dmesg".into(),
+                    log.context("reading the kernel log")?.into_bytes(),
+                )
+            }
+            (None, None) => bail!("explain waits for {what}"),
+        },
     };
-    let ctx = dtective::explain::Context::load(&dir);
-    let r = report::build_log(name, &String::from_utf8_lossy(&bytes), &dir, &ctx);
-    // No tree when no build was found to check the log against.
-    let tree = (!ctx.dts.as_os_str().is_empty()).then_some("zephyr");
-    let json = Tagged {
-        tree,
-        no_origins: None::<&str>,
-        report: &r,
+    let text = String::from_utf8_lossy(&bytes);
+    let Some(mut p) = p else {
+        let ctx = dtective::explain::Context::load(&dir);
+        let r = report::build_log(name, &text, &dir, &ctx);
+        // No tree when no build was found to check the log against.
+        let tree = (!ctx.dts.as_os_str().is_empty()).then_some("zephyr");
+        let json = Tagged {
+            tree,
+            no_origins: None::<&str>,
+            report: &r,
+        };
+        print(a.json, &json, || {
+            links(None, tui::text::explain(Ink::stdout(a.color), &r))
+        });
+        return Ok(());
     };
-    print(a.json, &json, || {
+    // The pin conflicts the log's refused claims are checked against; dtc is not run.
+    drop(p.check());
+    let (mut errors, unmatched) = dtective::dmesg::explain(&text, &p);
+    errors.extend(dtective::schema::explained(&text, &p));
+    errors.sort_by_key(|e| e.line);
+    let r = report::BuildLog {
+        log: name,
+        note: None,
+        errors,
+        unmatched: Some(unmatched),
+    };
+    print(a.json, &tagged(&p, &r), || {
         links(None, tui::text::explain(Ink::stdout(a.color), &r))
     });
     Ok(())

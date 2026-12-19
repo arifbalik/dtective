@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use crate::tui::config::Colors;
-use dtective::check::{Problem, Severity};
+use dtective::check::{Check, Problem, Severity};
 use dtective::explain::Explained;
 use dtective::project::Done;
 use dtective::report::{self, ProblemRow, Problems};
@@ -18,7 +18,7 @@ use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::{App, Popup, chars, dim, fit, wrap, wrap_all};
+use super::{App, Popup, chars, dim, fit, wrap};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -208,16 +208,17 @@ impl App {
         self.popup = Popup::None;
         let rows = &self.problems.report.rows;
         let to = |j: usize| rows.iter().position(|r| r.build == Some(j));
+        // A refused pin is told on its conflict's row and has none of its own.
+        let shown: Vec<usize> = rows.iter().filter_map(|r| r.build).collect();
         match key.code {
             K::Enter => self.go_to_problem(),
             K::Char('e') => self.edit_problem(),
             K::Up | K::Down => {
-                let j = if key.code == K::Up {
-                    i.saturating_sub(1)
-                } else {
-                    i + 1
+                let j = match key.code {
+                    K::Up => shown.iter().rfind(|&&j| j < i),
+                    _ => shown.iter().find(|&&j| j > i),
                 };
-                let j = if to(j).is_some() { j } else { i };
+                let j = j.copied().unwrap_or(i);
                 self.problems.sel = to(j).unwrap_or(self.problems.sel);
                 self.popup = Popup::Build(j);
             }
@@ -227,21 +228,27 @@ impl App {
 
     /// The popup's text: the log line, the decoding, the checks and the fix.
     pub(super) fn build_lines(&self, i: usize) -> Vec<Line<'static>> {
-        let all = self.p.explained.iter().flatten().flatten();
-        let n = all.clone().count();
-        let Some(e) = all.clone().nth(i) else {
+        let Some(e) = self.p.explained.iter().flatten().flatten().nth(i) else {
             return Vec::new();
         };
+        let shown: Vec<usize> = (self.problems.report.rows.iter())
+            .filter_map(|r| r.build)
+            .collect();
+        let (k, n) = (shown.iter().position(|&j| j == i).unwrap_or(i), shown.len());
         let log = self.p.log.as_deref().map(|l| self.p.rel(l));
+        let (log, what) = match e.severity {
+            Some(_) => (Some(self.p.log_name()), "message"),
+            None => (log, "error"),
+        };
         let c = &self.cfg.colors;
         let mut out = vec![
             dim(
                 c,
                 format!(
-                    "{}:{}   error {} of {n}",
+                    "{}:{}   {what} {} of {n}",
                     log.unwrap_or_default(),
                     e.line,
-                    i + 1
+                    k + 1
                 ),
             ),
             Line::from(e.raw[0].clone()),
@@ -257,7 +264,14 @@ impl App {
             Popup::Build(_) => vec![
                 ("Enter", "go to node"),
                 ("e", "edit the fix in your editor"),
-                ("↑↓", "other errors"),
+                (
+                    "↑↓",
+                    if self.p.zephyr() {
+                        "other errors"
+                    } else {
+                        "other lines"
+                    },
+                ),
                 ("Esc", "close"),
             ],
             Popup::None if self.problems.open => {
@@ -270,7 +284,13 @@ impl App {
                 return Some(vec![
                     (quit.unwrap_or_default().into(), "quit"),
                     ("↑↓".into(), "problem"),
-                    ("Enter".into(), "go to node, explain a build error"),
+                    (
+                        "Enter".into(),
+                        match self.p.zephyr() {
+                            true => "go to node, explain a build error",
+                            false => "go to node, explain a log line",
+                        },
+                    ),
                     ("e".into(), "edit in your editor"),
                     (close.collect::<Vec<_>>().join(" "), "close"),
                 ]);
@@ -358,10 +378,19 @@ fn details(c: &Colors, r: &ProblemRow, width: usize) -> Vec<Line<'static>> {
     }
     let line = read_line(&r.file, r.line);
     let style = mark(c, r.severity).style;
-    let quoted = quote(c, style, line.as_deref(), r.line, &r.needle, &r.message);
-    out.extend(wrap_all(quoted, width as u16));
-    if r.build.is_some() {
-        out.push(dim(c, "      Enter explains this build error"));
+    out.extend(quote(
+        c,
+        style,
+        line.as_deref(),
+        r.line,
+        &r.needle,
+        &r.message,
+        width,
+    ));
+    match (r.build, r.group) {
+        (Some(_), Check::Boot) => out.push(dim(c, "      Enter explains this log line")),
+        (Some(_), _) => out.push(dim(c, "      Enter explains this build error")),
+        _ => {}
     }
     out.push(Line::default());
     out
@@ -425,6 +454,7 @@ pub(super) fn explained(
             at.line,
             &needle,
             &fix.what,
+            usize::MAX,
         ));
     }
     out
@@ -447,7 +477,8 @@ fn read_line(file: &Path, line: usize) -> Option<String> {
 }
 
 /// The line numbered `n` with a caret under `needle` (else its first word) and `note` after it,
-/// both in `style`.
+/// both in `style`. When wider than `width`, each continuation keeps the gutter bar and the caret
+/// sits on the wrapped line that holds `needle`.
 fn quote(
     c: &Colors,
     style: Style,
@@ -455,24 +486,79 @@ fn quote(
     n: usize,
     needle: &str,
     note: &str,
+    width: usize,
 ) -> Vec<Line<'static>> {
     let Some(text) = text else {
         return Vec::new();
     };
     let found = (!needle.is_empty()).then(|| text.find(needle)).flatten();
     let col = found.unwrap_or(text.len() - text.trim_start().len());
-    let pad = " ".repeat(chars(&text[..col]));
-    vec![
-        Line::default(),
-        Line::from(vec![
-            format!("  {n:>6} │ ").fg(c.muted),
-            text.to_string().into(),
-        ]),
-        Line::from(vec![
-            format!("  {:>6} │ ", "").fg(c.muted),
-            Span::styled(format!("{pad}^ {note}"), style),
-        ]),
-    ]
+    let gutter = format!("  {n:>6} │ ");
+    let blank = format!("  {:>6} │ ", "");
+    let gw = chars(&gutter);
+    let body = width.saturating_sub(gw);
+    if width == usize::MAX
+        || body < 12
+        || (chars(text) <= body && chars(&text[..col]) + 2 + chars(note) <= body)
+    {
+        let pad = " ".repeat(chars(&text[..col]));
+        return vec![
+            Line::default(),
+            Line::from(vec![gutter.fg(c.muted), text.to_string().into()]),
+            Line::from(vec![
+                blank.fg(c.muted),
+                Span::styled(format!("{pad}^ {note}"), style),
+            ]),
+        ];
+    }
+    let chunks: Vec<String> = wrap(Line::from(text.to_string()), body, Some(0))
+        .into_iter()
+        .map(|l| l.to_string())
+        .collect();
+    let (mut at, mut where_caret) = (0usize, (chunks.len().saturating_sub(1), 0usize));
+    for (i, ch) in chunks.iter().enumerate() {
+        let pos = text[at..].find(ch.as_str()).map_or(at, |o| at + o);
+        let end = pos + ch.len();
+        if col <= end {
+            where_caret = (i, chars(&text[pos..col.max(pos)]));
+            break;
+        }
+        at = end;
+    }
+    let mut out = vec![Line::default()];
+    for (i, ch) in chunks.iter().enumerate() {
+        let lead = if i == 0 { &gutter } else { &blank };
+        out.push(Line::from(vec![
+            lead.clone().fg(c.muted),
+            ch.clone().into(),
+        ]));
+        if i == where_caret.0 {
+            let pad = " ".repeat(where_caret.1.min(body.saturating_sub(2)));
+            let room = body.saturating_sub(chars(&pad) + 2);
+            if room >= 12 {
+                let lines = wrap(Line::from(note.to_string()), room, Some(0));
+                for (j, nl) in lines.into_iter().enumerate() {
+                    let mark = if j == 0 { "^ " } else { "  " };
+                    out.push(Line::from(vec![
+                        blank.clone().fg(c.muted),
+                        Span::styled(format!("{pad}{mark}{nl}"), style),
+                    ]));
+                }
+            } else {
+                out.push(Line::from(vec![
+                    blank.clone().fg(c.muted),
+                    Span::styled(format!("{pad}^"), style),
+                ]));
+                for nl in wrap(Line::from(note.to_string()), body, Some(0)) {
+                    out.push(Line::from(vec![
+                        blank.clone().fg(c.muted),
+                        Span::styled(nl.to_string(), style),
+                    ]));
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -669,5 +755,79 @@ mod tests {
         press(&mut app, K::Enter);
         assert!(matches!(app.popup, Popup::None) && !app.problems.open);
         assert_eq!(app.selected().unwrap().labels, ["uart4"]);
+    }
+
+    /// A kernel log on a kernel blob: the refused pin on its conflict's row, the other lines in
+    /// the boot group, and the popup that steps over the pin that has no row of its own.
+    #[test]
+    fn kernel_log_lines() {
+        let dir = format!("{FIXTURES}/linux/dmesg");
+        let log = PathBuf::from(format!("{dir}/boot.log"));
+        let mut app = open(&format!("{dir}/board.dtb"), Some(log), false).unwrap();
+        let (_, panel) = screen(&mut app);
+        has(
+            &panel,
+            &[
+                "The kernel refused it too:",
+                "boot · 7",
+                "▲ usbotg  490",
+                "○ pmic",
+                "boot.log:12",
+            ],
+        );
+        assert!(!panel.contains("PA9 is &dcmipp's"), "{panel}");
+        let checked = app.problems.report.checked.last().unwrap();
+        assert!(
+            checked.ends_with("boot.log (1 line names no node of this tree)"),
+            "{checked}"
+        );
+        // The OF line is the first boot row and the first line explained.
+        press(&mut app, K::Down);
+        let (_, panel) = screen(&mut app);
+        has(&panel, &["Enter explains this log line"]);
+        press(&mut app, K::Enter);
+        assert!(matches!(app.popup, Popup::Build(0)));
+        let (buf, _) = screen(&mut app);
+        let popup = text(&buf, Rect::new(0, 1, 160, 42));
+        has(
+            &popup,
+            &["Kernel log line explained", "boot.log:3   message 1 of 7"],
+        );
+        // Down skips the refused pin, the third line explained, told on the conflict's row.
+        press(&mut app, K::Down);
+        press(&mut app, K::Down);
+        assert!(matches!(app.popup, Popup::Build(3)));
+        let (buf, _) = screen(&mut app);
+        has(&text(&buf, Rect::new(0, 1, 160, 42)), &["message 3 of 7"]);
+        press(&mut app, K::Up);
+        assert!(matches!(app.popup, Popup::Build(1)));
+    }
+
+    #[test]
+    fn quote_wraps_long_log_line_keeping_gutter_and_caret() {
+        let c = Colors::default();
+        let line = "[    0.990127] stm32mp135-pinctrl soc:pinctrl@50002000: pin PA9 already requested by 5a000000.dcmipp; cannot claim for 4c000000.serial";
+        let got: Vec<String> = quote(
+            &c,
+            Style::new(),
+            Some(line),
+            6,
+            "4c000000.serial",
+            "4c000000.serial: pin PA9 is &dcmipp's already, so the kernel refused it to this device",
+            120,
+        )
+        .into_iter()
+        .map(|l| l.to_string())
+        .collect();
+        assert!(got.iter().all(|l| l.trim_end() != "         │"), "{got:?}");
+        assert_eq!(
+            got[1],
+            "       6 │ [    0.990127] stm32mp135-pinctrl soc:pinctrl@50002000: pin PA9 already requested by 5a000000.dcmipp; cannot"
+        );
+        assert_eq!(got[2], "         │ claim for 4c000000.serial");
+        assert!(
+            got[3].starts_with("         │           ^ 4c000000.serial:"),
+            "{got:?}"
+        );
     }
 }

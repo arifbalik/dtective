@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stands in for dtschema's dt-validate in tests: prints on stderr, for the blob named last, two
+# messages written after those dt-validate gives as Kbuild runs it.
+for last; do :; done
+cat >&2 <<END
+$last: /: 'model' is a required property
+	from schema \$id: http://devicetree.org/schemas/root-node.yaml
+$last: n: linux,phandle: 7 is not of type 'string'
+	from schema \$id: http://devicetree.org/schemas/dt-core.yaml
+END

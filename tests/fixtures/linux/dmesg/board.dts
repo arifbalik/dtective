@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0
+// A board for the kernel log tests: a clock and reset controller, an STM32MP13 pin controller whose
+// camera and second uart both take PA9, an I2C bus with a PMIC and a touch controller that takes a
+// PMIC supply, a USB controller without supplies, an Ethernet controller and a disabled crc.
+// Rebuild with dtc -@ -I dts -O dtb -o board.dtb board.dts
+/dts-v1/;
+
+/ {
+	model = "Acme Log Board";
+	compatible = "acme,log";
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	aliases {
+		i2c1 = &i2c1;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		rcc: rcc@50000000 {
+			compatible = "acme,rcc";
+			reg = <0x50000000 0x1000>;
+			#clock-cells = <1>;
+			#reset-cells = <1>;
+		};
+
+		pinctrl: pinctrl@50002000 {
+			compatible = "st,stm32mp135-pinctrl";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges = <0 0x50002000 0x8400>;
+
+			gpioa: gpio@50002000 {
+				gpio-controller;
+				#gpio-cells = <2>;
+				reg = <0x0 0x400>;
+				st,bank-name = "GPIOA";
+				ngpios = <16>;
+				gpio-ranges = <&pinctrl 0 0 16>;
+			};
+
+			// PA9, AF13
+			dcmipp_pins: dcmipp-0 {
+				pins {
+					pinmux = <0x090e>;
+				};
+			};
+
+			// PA9, AF7
+			usart1_pins: usart1-0 {
+				pins {
+					pinmux = <0x0908>;
+				};
+			};
+		};
+
+		uart4: serial@40010000 {
+			compatible = "acme,uart";
+			reg = <0x40010000 0x400>;
+			clocks = <&rcc 1>;
+		};
+
+		usart1: serial@4c000000 {
+			compatible = "acme,uart";
+			reg = <0x4c000000 0x400>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&usart1_pins>;
+		};
+
+		dcmipp: dcmipp@5a000000 {
+			compatible = "acme,camera";
+			reg = <0x5a000000 0x400>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&dcmipp_pins>;
+		};
+
+		i2c1: i2c@40012000 {
+			compatible = "acme,i2c";
+			reg = <0x40012000 0x400>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			pmic: pmic@33 {
+				compatible = "acme,pmic";
+				reg = <0x33>;
+
+				regulators {
+					ldo1: ldo1 {
+						regulator-name = "ldo1";
+					};
+				};
+			};
+
+			touch: touch@5d {
+				compatible = "acme,touch";
+				reg = <0x5d>;
+				vdd-supply = <&ldo1>;
+			};
+		};
+
+		usbotg: usb@49000000 {
+			compatible = "acme,otg";
+			reg = <0x49000000 0x1000>;
+		};
+
+		eth: ethernet@5800a000 {
+			compatible = "acme,eth";
+			reg = <0x5800a000 0x2000>;
+			resets = <&rcc 3>;
+		};
+
+		crc: crc@58009000 {
+			compatible = "acme,crc";
+			reg = <0x58009000 0x400>;
+			status = "disabled";
+		};
+	};
+};

@@ -71,7 +71,12 @@ pub struct Project {
     /// [`Slow::run`] gives them, or for a build, until both build scans are done.
     pub checks: Vec<Problem>,
     pub dtc: Option<Result<Vec<Problem>, String>>,
+    /// dt-validate's messages on a kernel build's blob, else the line that says why it did not
+    /// run; `None` while it runs, and on a tree it does not check ([`Project::validates`]).
+    pub schema: Option<Result<Vec<Problem>, String>>,
     pub explained: Option<Result<Vec<Explained>, String>>,
+    /// The lines of a kernel log that name no node of the tree, which [`crate::dmesg`] counts.
+    pub unmatched: usize,
     kinds: OnceCell<HashMap<String, kind::Kind>>,
     /// Nordic pin function names, read once from the build's Zephyr tree.
     functions: OnceCell<HashMap<u64, String>>,
@@ -134,7 +139,7 @@ pub fn locate(arg: &Path) -> Result<(Tree, PathBuf, Context)> {
             bail!(
                 "{shown}: this kernel build has no devicetree built yet; build them with the make \
                  line that configured it, then open one:\n  {}",
-                kernel::make_dtbs(&k)
+                kernel::make(&k, "dtbs")
             );
         }
         let all: Vec<String> = all
@@ -255,12 +260,15 @@ pub struct Slow {
     root: PathBuf,
     /// A live tree's blob, which dtc checks from a file of its own.
     fdt: Option<Vec<u8>>,
+    /// How dt-validate checks a kernel build's blob.
+    schema: Option<crate::schema::Validate>,
 }
 
 /// What [`Slow::run`] and the two halves of [`Scan`] give, one at a time, for [`Project::take`].
 #[expect(clippy::large_enum_variant, reason = "one of each per scan or check")]
 pub enum Done {
     Dtc(Result<Vec<Problem>, String>),
+    Schema(Result<Vec<Problem>, String>),
     Log(Result<Vec<Explained>, String>),
     Index(Result<Index, String>),
     Kconfig(Result<kconfig::Index, String>),
@@ -352,7 +360,9 @@ impl Project {
             kconfig: None,
             checks: Vec::new(),
             dtc: None,
+            schema: None,
             explained: None,
+            unmatched: 0,
             kinds: OnceCell::new(),
             functions: OnceCell::new(),
             cmake: OnceCell::new(),
@@ -529,6 +539,31 @@ impl Project {
             false => self.kernel_checks(),
         };
         (self.checks, self.dtc, self.explained) = (found, None, None);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let schema = match &self.context {
+            Context::Kernel(k) if self.validates() => {
+                Some(crate::schema::validate(k, &self.dts, &path))
+            }
+            _ => None,
+        };
+        self.schema = schema.clone().and_then(Result::err).map(Err);
+        // A kernel log is read against the tree and its pin conflicts here and now: it is quick.
+        let log = match (&self.log, self.live.as_ref().and_then(|l| l.log.as_ref())) {
+            _ if self.zephyr() => None,
+            (Some(f), _) => Some(fs::read(f).map_err(|e| format!("{}: {e}", crate::slashed(f)))),
+            (None, l) => l.map(|l| l.clone().map(String::into_bytes)),
+        };
+        if let Some(log) = log {
+            let log = log.map(|b| String::from_utf8_lossy(&b).into_owned());
+            // dt-validate's messages in a `make CHECK_DTBS=y` log, unless it checks the blob here.
+            if let (Ok(text), false) = (&log, matches!(schema, Some(Ok(_)))) {
+                let found = crate::schema::logged(text, self);
+                self.checks.extend(found.into_iter().map(|(_, q)| q));
+            }
+            let found = log.map(|t| crate::dmesg::explain(&t, self));
+            self.unmatched = found.as_ref().map_or(0, |f| f.1);
+            self.explained = Some(found.map(|f| f.0));
+        }
         let dir = match self.build() {
             Some(b) => b.dir.clone(),
             None => (self.log.as_ref())
@@ -560,7 +595,13 @@ impl Project {
             dts: self.dts.clone(),
             root: self.root.clone().unwrap_or_default(),
             fdt: self.live.as_ref().map(|l| l.snap.fdt.clone()),
+            schema: schema.and_then(Result::ok),
         }
+    }
+
+    /// Whether dt-validate checks the tree: a kernel build's, not a live tree's.
+    pub fn validates(&self) -> bool {
+        matches!(self.context, Context::Kernel(_)) && self.live.is_none()
     }
 
     /// The checks of a Zephyr tree: bindings, references, pin conflicts, writes that do nothing
@@ -652,6 +693,7 @@ impl Project {
     pub fn take(&mut self, d: Done) {
         match d {
             Done::Dtc(r) => self.dtc = Some(r),
+            Done::Schema(r) => self.schema = Some(r),
             Done::Log(r) => self.explained = Some(r),
             Done::Index(r) => {
                 self.index = Some(r);
@@ -745,11 +787,18 @@ impl Project {
         }
     }
 
-    /// The checks' problems and dtc's.
+    /// The log as the Problems panel names it: its file, else a live tree's `dmesg`.
+    pub fn log_name(&self) -> String {
+        self.log.as_deref().map_or("dmesg".into(), |l| self.rel(l))
+    }
+
+    /// The checks' problems, dtc's and dt-validate's.
     pub fn all_problems(&self) -> impl Iterator<Item = &Problem> {
+        let dtc = self.dtc.iter().flatten().flatten();
         self.checks
             .iter()
-            .chain(self.dtc.iter().flatten().flatten())
+            .chain(dtc)
+            .chain(self.schema.iter().flatten().flatten())
     }
 
     pub fn index(&self) -> Option<&Index> {
@@ -1099,8 +1148,8 @@ impl Scan {
 }
 
 impl Slow {
-    /// Run dtc, then explain the build log of a project without a build; `send` gets each result
-    /// as it is done.
+    /// Run dtc, then dt-validate on a kernel build's blob, then explain the build log of a project
+    /// without a build; `send` gets each result as it is done.
     pub fn run(self, mut send: impl FnMut(Done)) {
         let doc = source::parse(&self.text);
         // A live tree's blob is checked from a file of its own, removed once dtc is done.
@@ -1117,6 +1166,12 @@ impl Slow {
             )
             .map_err(|e| format!("{e:#}")),
         ));
+        if let Some(v) = &self.schema {
+            let found = v
+                .run(&doc, &self.root)
+                .map_err(|e| format!("dt-validate failed: {e}"));
+            send(Done::Schema(found));
+        }
         let Some(log) = self.log else { return };
         // Without a build next to the log, the errors are checked against the open file.
         let mut ctx = explain::Context::load(&self.dir);

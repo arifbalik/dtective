@@ -41,7 +41,7 @@ For syntax colours, also install a devicetree extension such as DeviceTree (`plo
 | Setting | Default | Meaning |
 |---------|---------|---------|
 | `dtective.path` | `""` | The dtective program, as a path or a name on the `PATH`. Empty: the one that comes with the extension, else `dtective` on the `PATH`. Changing it restarts the server. |
-| `dtective.builds` | `null` | Build directories to read, relative to the first workspace folder. Unset: `build/` and `build-*/` in each folder. |
+| `dtective.builds` | `null` | Zephyr build directories or `.dtb` files in kernel builds to read, relative to the first workspace folder. Unset: `build/` and `build-*/` in each folder. |
 | `dtective.inlayHints` | `true` | Show inlay hints in workspace files. |
 
 The extension starts when you open a `.dts`, `.dtsi`, `.dtso` or `.overlay` file, or when a workspace folder has a

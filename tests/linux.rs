@@ -30,8 +30,7 @@ fn scratch() -> (PathBuf, PathBuf, PathBuf) {
     (dir.join("out"), dir.join("a.dtb"), dir.join("a.dts"))
 }
 
-/// The commands for Zephyr builds stop with one line on a `.dtb` or a kernel build, while `pins`
-/// reads a kernel tree; a kernel build alone says how to build its devicetrees; a source file's
+/// A kernel build alone says how to build its devicetrees, to explain too; a source file's
 /// reports name its tree `dts`.
 #[test]
 fn not_zephyr() {
@@ -44,21 +43,14 @@ fn not_zephyr() {
         assert!(o.stdout.is_empty() && err.lines().count() == lines, "{err}");
         assert!(err.contains(want), "{args:?}: {err}");
     };
-    let on = |cmd: &str, what: &str| format!("{cmd} is Zephyr only; on {what} use node, find");
-    for build in [out.clone(), format!("{out}/arch")] {
+    let shown = out.replace('\\', "/");
+    for cmd in ["board", "explain"] {
         fails(
-            &["explain", "--build", &build, "-"],
-            &on("explain", "a kernel build"),
-            1,
+            &[cmd, "--build", &out],
+            &format!("make -C {shown} ARCH=arm dtbs"),
+            2,
         );
     }
-    fails(&["--log", &dts, &dtb], &on("--log", "a blob"), 1);
-    let shown = out.replace('\\', "/");
-    fails(
-        &["board", "--build", &out],
-        &format!("make -C {shown} ARCH=arm dtbs"),
-        2,
-    );
     let bad = dtb.replace("a.dtb", "bad.dtb");
     fails(
         &["board", "--build", &bad],
@@ -93,9 +85,11 @@ fn not_zephyr() {
     let o = c
         .args(["explain", "--build", "b.dtb", "-"])
         .current_dir(&st)
-        .output();
-    let err = String::from_utf8(o.unwrap().stderr).unwrap();
-    assert!(err.contains(&on("explain", "a kernel build")), "{err}");
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(text, "no line of stdin names a node of this tree\n");
     let o = run(&["board", "--build", &b]);
     let err = String::from_utf8(o.stderr).unwrap();
     assert_eq!(err.lines().count(), 1, "{err}");
@@ -186,4 +180,67 @@ fn kernel_pins() {
     );
     let board = out(&["board", "--build", dtb]);
     assert!(!board.contains("Pins"), "{board}");
+}
+
+/// A kernel log given to explain, from a file or stdin, and to problems with --log: each line
+/// that names a node decoded, the one that names another board's device counted, the pin the
+/// kernel refused said on the tree's own conflict.
+#[test]
+fn kernel_log() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/linux/dmesg");
+    let (dtb, log) = (format!("{dir}/board.dtb"), format!("{dir}/boot.log"));
+    let o = run(&["explain", "--build", &dtb, &log]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        text.ends_with("8 kernel log lines explained; 1 line names no node of this tree\n"),
+        "{text}"
+    );
+    assert!(text.contains("  40010000.serial  driver acme-uart failed to probe it: -22 (EINVAL, invalid argument)\n"), "{text}");
+    let o = run(&["explain", "--json", "--build", &dtb, &log]);
+    let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(
+        (&json["tree"], &json["unmatched"]),
+        (&"dtb".into(), &1.into()),
+        "{json}"
+    );
+    assert_eq!(json["errors"][0]["severity"], "warning");
+
+    let o = run(&["problems", "--log", &log, "--build", &dtb]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    let checked = format!(
+        "checked: dtc · references · pin conflicts · the other checks are Zephyr only · {}",
+        log.replace('\\', "/")
+    );
+    // The line wraps at the width.
+    let flat = text.replace("\n  ", " ");
+    let want = format!("{checked} (1 line names no node of this tree)\n");
+    assert!(flat.starts_with(&want), "{text}");
+    assert!(text.contains("\nboot · 7\n"), "{text}");
+    assert!(text.contains("The kernel refused it too:"), "{text}");
+    // Without a log there is nothing of it.
+    let o = run(&["problems", "--build", &dtb]);
+    assert!(!String::from_utf8(o.stdout).unwrap().contains("boot ·"));
+}
+
+/// dt-validate's messages in a `make CHECK_DTBS=y` log, given to explain and to problems with
+/// --log: the one for this blob decoded on its node, the one for another blob left out.
+#[test]
+fn schema_messages_in_a_build_log() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/linux/dmesg");
+    let (dtb, log) = (format!("{dir}/board.dtb"), format!("{dir}/check.log"));
+    let o = run(&["explain", "--build", &dtb, &log]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        text.contains("\n  serial@40010000  'interrupts' is a required property\n"),
+        "{text}"
+    );
+    assert!(text.ends_with("\n1 kernel log line explained\n"), "{text}");
+    let o = run(&["problems", "--log", &log, "--build", &dtb]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        text.contains("\nschema · 1\n  ▲ uart4   'interrupts' is a required property"),
+        "{text}"
+    );
 }

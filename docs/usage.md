@@ -331,26 +331,28 @@ Enter on a tooling line, or a click on a file name in Context, opens your editor
 
 ![The Problems panel with a pin conflict and the line that causes it](media/problems.png)
 
-`p` opens the Problems panel beside Nodes, with what dtective found in the merged tree in seven groups:
+`p` opens the Problems panel beside Nodes, with what dtective found in the merged tree in eight groups:
 
 | Group | Found by |
 |-------|----------|
 | binding | Checks against the Zephyr bindings, as edtlib makes them: required properties, types, enums, constants, and properties the binding does not declare, with the closest declared name. |
 | reference | Unknown labels, wrong cell counts, and references or chosen entries that name disabled nodes. |
 | dtc | `dtc` run on the merged tree with the flags Zephyr uses, its lines mapped back to the sources. |
+| schema | On a kernel build, dtschema's `dt-validate` run on the `.dtb` against the build's processed schema, as `make CHECK_DTBS=y` runs it. |
 | conflict | A pin, a register range, an interrupt or a DMA channel that two enabled nodes claim. |
 | override | Writes in the application's overlays that a later overlay replaces, blocks that write into a disabled node, and overlays in the application that the build did not read. |
-| boot | Devices that cannot be ready at boot because their driver uses a device that is not ready. |
+| boot | Devices that cannot be ready at boot because their driver uses a device that is not ready. On a kernel tree with a log, the lines of the kernel log that name a node. |
 | build | Devicetree errors in the build log, when there is one. |
 
-On a kernel tree dtc runs with four checks: references to disabled nodes that a driver needs, pin conflicts,
-overlapping registers, and writes in the board's `.dts` into nodes that stay disabled. A `.dtb` alone and a live tree
-have no sources, so they skip the last one. See [Zephyr only](#zephyr-only).
+On a kernel tree dtc and dt-validate run with four checks: references to disabled nodes that a driver needs, pin
+conflicts, overlapping registers, and writes in the board's `.dts` into nodes that stay disabled. A `.dtb` alone and a
+live tree have no sources, so they skip the last one. The kernel log is read when there is one. See
+[Zephyr only](#zephyr-only).
 
 Each row shows the node, a message and the line to fix, from the origin comments in `zephyr.dts`. The selected row also
 shows why it is a problem, what to change and the line with a caret under the place. Enter selects the node and closes
-the panel, and `e` opens your editor at the line. The checks run at start and each time the tree is read again. `dtc`
-and the build log run in the background, and the panel shows while they run.
+the panel, and `e` opens your editor at the line. The checks run at start and each time the tree is read again. `dtc`,
+`dt-validate` and the build log run in the background, and the panel shows while they run.
 
 ### Marks
 
@@ -430,6 +432,15 @@ dtective explain --build build build/build.log
 `dtective explain` reads the log from a file, or from standard input, checks it against the build in the current
 directory or `--build`, and prints each error's log line and what the popup shows, or JSON with `--json`.
 
+On a kernel tree, a `.dtb` or a live tree, `explain` and `--log` read a kernel log instead. It comes from a pipe, as in
+`dmesg | dtective explain --build <dtb>`, from a file, or on a live tree from the system's own `dmesg`, which dtective
+runs over the same ssh. dtective ties each line to its node by the device name, such as `40010000.serial`, or by the
+node's path, and says what the line means for the node: a probe still deferred at the end of boot and what it waits
+for, a failed probe with its error named, a supply the kernel replaced with a dummy regulator, an `OF:` message, a pin
+the kernel refused, a failed clock, reset or phy lookup, or a device link that fw_devlink could not make. When the
+tree already shows a refused pin as a conflict, the conflict's row says so. The lines form the boot group of the
+Problems panel. Lines of these kinds that name no node of the tree are only counted.
+
 ## Editing and live reload
 
 Sources is view-only: you edit in your editor, and `f` writes a problem's fix.
@@ -486,7 +497,7 @@ its key:
 |-----|--------|
 | Up, Down, PageUp, PageDown, Home, End | Move or scroll in the focused block. |
 | Left, Right | Fold and unfold nodes; scroll long lines in the text; switch between Kconfig and Context where they share a block. |
-| Enter | Open: from Nodes, move to the text; in the text, open a rule's file, go to a child or follow the first link; in Files, open the picked file; in Kconfig and Context, follow the picked link or open its line; in the Problems panel, go to the node or explain a build error. |
+| Enter | Open: from Nodes, move to the text; in the text, open a rule's file, go to a child or follow the first link; in Files, open the picked file; in Kconfig and Context, follow the picked link or open its line; in the Problems panel, go to the node, or explain a build error or a line of the kernel log. |
 | Esc | Close a popup, the palette, the Problems panel, the find or the filter; else go back to Nodes, and from Nodes quit. |
 | Backspace, Alt-Left | Go back to the view you left with the last jump. |
 | Alt-Right, Shift-Backspace | Go forward to the view the last Backspace left. Shift-Backspace works only in terminals that report it. |
@@ -578,15 +589,15 @@ The README shows the output of [each command](../README.md#command-line-and-ci).
 ### Commands
 
 ```text
-usage: dtective [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
-       dtective [--build DTB] ssh:HOST|/sys/firmware/fdt
-       dtective node LABEL|PATH|--all [--prop NAME] [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
-       dtective problems [--build DIR | [--build DTB] ssh:HOST] [--json | --format github|html|svg]
+usage: dtective [--log LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
+       dtective [--log LOG] [--build DTB] ssh:HOST|/sys/firmware/fdt
+       dtective node LABEL|PATH|--all [--prop NAME] [--log LOG] [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       dtective problems [--log LOG] [--build DIR | [--build DTB] ssh:HOST] [--json | --format github|html|svg]
        dtective pins [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
        dtective board [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
        dtective find TEXT [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
        dtective diff BUILD-A BUILD-B [--json | --format html|svg]
-       dtective explain [--build DIR] [--json | --format html|svg] [BUILD-LOG | -]
+       dtective explain [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg] [LOG | -]
        dtective lsp
        dtective help
 ```
@@ -600,7 +611,7 @@ usage: dtective [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICE
 | `board` | The memory map, the buses with their devices by address, and the roles that `/chosen` gives nodes. |
 | `find TEXT` | Each node that `/` finds in Tree, see [Find](#find), in tree order: its label or name, its path and the reason. The words after `find` are joined with spaces, so `find irq 53` needs no quotes. When it finds nothing, it prints nothing, or `[]` with `--json`, and exits with status 1. |
 | `diff A B` | What changed from build A to build B: nodes only one has, status changes, property values that differ, and the problems B adds or no longer has. |
-| `explain` | The devicetree errors in a build log, see [Build errors](#build-errors). |
+| `explain` | The devicetree errors in a build log, see [Build errors](#build-errors). On a kernel tree, a `.dtb` or a live tree, the lines of a kernel log that name its nodes. |
 | `lsp` | Nothing: it runs the language server over standard input and output, see [editors.md](editors.md). |
 | `help` | Every command and option. |
 
@@ -609,7 +620,7 @@ usage: dtective [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICE
 | Option | Meaning |
 |--------|---------|
 | `--build DIR` | The build, application directory, devicetree file, `.dtb` or `ssh:HOST` to read. The default is the current directory. Beside a live tree, it takes the `.dtb` of the kernel build the system runs. |
-| `--log FILE` | A build log for the Problems panel. The default is the build's `build.log`. |
+| `--log FILE` | A build log for `node`, `problems` and the Problems panel, or a kernel log on a kernel tree. The default is the build's `build.log`. On a live tree the terminal interface reads the system's kernel log instead. |
 | `--at FILE:LINE` | Opens the terminal interface on the node this line of an overlay, `.dts` or `.dtsi` writes, with the Sources cursor on the line. When the line writes no node, dtective opens as usual and says so. |
 | `--prop NAME` | With `node`: also the property's binding, the file whose value takes effect, and its C macros and CMake calls with their values, such as `DT_PROP(node, current_speed) = 115200`. |
 | `--all` | With `node`, in place of the name: every node in file order, after one scan of the build, as one JSON array with `--json`. |
@@ -685,7 +696,10 @@ says it is one, such as `clocks` or `interrupt-parent`.
 
 Files names the schema under `Documentation/devicetree/bindings` that lists the node's compatible, with the property
 under the cursor and the first sentence of its description. dtective looks for the tree's compatibles at each start
-and keeps no cache. A kernel binding never makes a problem.
+and keeps no cache. dtschema's `dt-validate` checks the tree against the bindings when it is on the `PATH` and the
+build has `Documentation/devicetree/bindings/processed-schema.json`, and each of its messages shows as a warning in the
+schema group of Problems. When either is missing, the checked line at the top of Problems names what is missing and
+the command that provides it.
 
 ### Used by
 

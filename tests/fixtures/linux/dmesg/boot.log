@@ -1,0 +1,12 @@
+[    0.000000] Booting Linux on physical CPU 0x0
+[    0.000000] OF: fdt: Machine model: Acme Log Board
+[    0.031822] OF: /soc/serial@4c000000: could not find phandle 7
+[    0.717980] stm32mp135-pinctrl soc:pinctrl@50002000: GPIOA bank added
+[    0.807112] dwc2 49000000.usb: supply vusb_d not found, using dummy regulator
+[    0.990127] stm32mp135-pinctrl soc:pinctrl@50002000: pin PA9 already requested by 5a000000.dcmipp; cannot claim for 4c000000.serial
+[    1.024513] acme-uart 40010000.serial: probe with driver acme-uart failed with error -22
+[    1.300410] acme-eth 5800a000.ethernet: error -ENOENT: failed to get reset
+[    1.311400] fec 30be0000.ethernet: supply phy not found, using dummy regulator
+[    2.115800] acme-touch 1-005d: Failed to create device link (0x180) with supplier 1-0033 for /soc/i2c@40012000/touch@5d
+[    9.512071] platform 1-005d: deferred probe pending: acme-touch: wait for supplier /soc/i2c@40012000/pmic@33/regulators/ldo1
+[   31.004921] acme-pmic 1-0033: sync_state() pending due to 1-005d

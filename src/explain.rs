@@ -64,6 +64,12 @@ pub struct Explained {
     pub used_at: Option<Loc>,
     pub checks: Vec<Check>,
     pub fix: Option<Fix>,
+    /// A kernel log line's severity; a build error has none, and is an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<crate::check::Severity>,
+    /// The pin a kernel log line says the kernel refused to the node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 /// The build data errors are checked against. Any part may be empty: a failed configure leaves no
@@ -574,6 +580,8 @@ impl Sources<'_> {
             used_at,
             checks: Vec::new(),
             fix: None,
+            severity: None,
+            pin: None,
         };
         let Some(m) = m else {
             e.meaning = format!("not a devicetree macro {} can decode", crate::NAME);
@@ -1041,6 +1049,8 @@ impl Sources<'_> {
             used_at: used_at.clone(),
             checks: Vec::new(),
             fix: None,
+            severity: None,
+            pin: None,
         };
         let fail = |what: String, at: Option<Loc>| Check {
             ok: false,
@@ -1276,6 +1286,8 @@ impl Sources<'_> {
             used_at: None,
             checks: Vec::new(),
             fix: None,
+            severity: None,
+            pin: None,
         };
         let target = match (e.labels.first(), &e.node) {
             (Some(l), _) => format!("&{l}"),
@@ -1405,7 +1417,7 @@ impl Sources<'_> {
 
 impl Loc {
     /// `file` (made absolute-clean) at `line`, with the line's text when the file can be read.
-    fn read(file: &Path, line: usize) -> Loc {
+    pub(crate) fn read(file: &Path, line: usize) -> Loc {
         let file = normalize(file);
         let text = fs::read_to_string(&file).ok().and_then(|t| {
             t.lines()

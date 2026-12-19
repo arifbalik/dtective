@@ -6,6 +6,7 @@ use std::io::IsTerminal;
 use crate::tui::config::{Colors, Config};
 use dtective::NAME;
 use dtective::check::Severity;
+use dtective::dmesg::unmatched;
 use dtective::project::Project;
 use dtective::report::{self, Found, NodeReport, PinRow, PinUser, Problems};
 use ratatui::backend::IntoCrossterm;
@@ -487,17 +488,19 @@ pub fn explain(ink: Ink, r: &report::BuildLog) -> String {
     let mut out: String = r.note.iter().map(|n| format!("{n}\n\n")).collect();
     for e in &r.errors {
         let at = format!("{}:{}  ", r.log, e.line).fg(c.muted);
-        out += &ink.text([Line::from(vec![at, e.raw[0].clone().fg(c.error)])]);
+        let style = super::problems::mark(c, e.severity.unwrap_or(Severity::Error)).style;
+        out += &ink.text([Line::from(vec![at, Span::styled(e.raw[0].clone(), style)])]);
         out += "\n";
         out += &ink.text(super::problems::explained(c, e, &|f| dtective::slashed(f)));
         out += "\n";
     }
-    out + &match r.errors.len() {
-        0 => format!("no devicetree errors in {}\n", r.log),
-        n => format!(
-            "{n} devicetree error{} explained\n",
-            if n == 1 { "" } else { "s" }
-        ),
+    let s = |n| if n == 1 { "" } else { "s" };
+    out + &match (r.errors.len(), r.unmatched) {
+        (0, None) => format!("no devicetree errors in {}\n", r.log),
+        (n, None) => format!("{n} devicetree error{} explained\n", s(n)),
+        (0, Some(0)) => format!("no line of {} names a node of this tree\n", r.log),
+        (n, Some(0)) => format!("{n} kernel log line{} explained\n", s(n)),
+        (n, Some(m)) => format!("{n} kernel log line{} explained; {}\n", s(n), unmatched(m)),
     }
 }
 

@@ -278,6 +278,26 @@ fn kernel(g: &mut Gallery, w: u16) {
         "whole screen · ethernet1 · 220x55".into(),
         draw(&mut app, 220, 55),
     );
+    // Problems as the build has it, then with the messages dt-validate gives on this tree.
+    app.problems.open = true;
+    g.tile(
+        "Problems · as the build has it".into(),
+        draw(&mut app, 150, 42),
+    );
+    let lines =
+        "stm32mp135f-dk.dtb: adc@48004000 (st,stm32mp13-adc-core): adc@0:interrupts: 0 was expected
+\tfrom schema $id: http://devicetree.org/schemas/iio/adc/st,stm32-adc.yaml
+stm32mp135f-dk.dtb: adc@48003000 (st,stm32mp13-adc-core): adc@0:interrupts: 0 was expected
+\tfrom schema $id: http://devicetree.org/schemas/iio/adc/st,stm32-adc.yaml
+";
+    let source = app.p.root.clone().unwrap_or_default();
+    let found = dtective::schema::problems(&app.p.merged, &dtective::schema::parse(lines), &source);
+    app.p.take(dtective::project::Done::Schema(Ok(found)));
+    app.refresh();
+    g.tile(
+        "Problems · dt-validate's messages (injected)".into(),
+        draw(&mut app, 150, 42),
+    );
 }
 
 /// Each Nodes view `w` by `h`, the tree also with each filter on and Kind and Board with okay
@@ -646,6 +666,8 @@ fn gallery() {
     // 5. Problems panel and the build error popup.
     g.section("Problems");
     problems(&mut g);
+    g.section("Problems · a kernel log (dmesg fixture board and boot.log)");
+    kernel_log(&mut g);
 
     // 6. The Sources block and the layout.
     g.section("Sources block: the selected node in each file that writes it, then merged");
@@ -1626,6 +1648,33 @@ fn pin_grids(g: &mut Gallery) {
 }
 
 /// The Problems panel on the fixtures, then the build error popup for each fixture log.
+/// The Problems panel on the kernel log fixture: the pin conflict the kernel refused too, the
+/// boot rows, and each line's popup.
+fn kernel_log(g: &mut Gallery) {
+    let dir = format!("{FIXTURES}/linux/dmesg");
+    let log = PathBuf::from(format!("{dir}/boot.log"));
+    let mut app = App::open(
+        Path::new(&format!("{dir}/board.dtb")),
+        Some(log),
+        Config::default(),
+    )
+    .unwrap();
+    settle(&mut app);
+    app.problems.open = true;
+    g.tile(
+        "panel · first row (conflict)".into(),
+        draw(&mut app, 160, 45),
+    );
+    press(&mut app, K::Down);
+    g.tile("panel · first boot row".into(), draw(&mut app, 160, 45));
+    let n = app.p.explained.iter().flatten().flatten().count();
+    for i in 0..n {
+        app.popup = Popup::Build(i);
+        g.tile(format!("popup · line {}", i + 1), draw(&mut app, 160, 45));
+    }
+    app.popup = Popup::None;
+}
+
 fn problems(g: &mut Gallery) {
     if !Path::new(&in_workspace(ZEPHYR)).is_dir() {
         return g.note("Problems".into(), format!("no Zephyr tree at {ZEPHYR}"));

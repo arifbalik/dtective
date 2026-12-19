@@ -183,6 +183,7 @@ pub(super) mod tests {
             labels: Default::default(),
             build: None,
             boot: Default::default(),
+            log: None,
         });
         let mut app = App::with(p, Config::default());
         let n = app.p.merged.find_path("/soc/i2c@2000/touch@5d").unwrap();
@@ -294,6 +295,7 @@ pub(super) mod tests {
             labels: Default::default(),
             build: None,
             boot: Default::default(),
+            log: None,
         });
         let mut app = App::with(p, Config::default());
         app.focus = crate::tui::config::Block::Nodes;

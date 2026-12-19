@@ -19,6 +19,7 @@ use tui::text::Ink;
 fn help() -> String {
     format!(
         "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
+       {NAME} [--build DTB] ssh:HOST|/sys/firmware/fdt
        {NAME} node LABEL|PATH|--all [--prop NAME] [--build DIR] [--json | --format html|svg]
        {NAME} problems [--build DIR] [--json | --format github|html|svg]
        {NAME} pins [--build DIR] [--json | --format html|svg]
@@ -31,7 +32,8 @@ fn help() -> String {
 
 commands:
   (none)         open the explorer on a Zephyr build, an application with a build/ directory, a
-                 .dtb in a Linux kernel build, a .dtb alone or a devicetree file
+                 .dtb in a Linux kernel build, a .dtb alone or a devicetree file, or on the live
+                 tree of a running Linux system: /sys/firmware/fdt here, ssh:HOST over ssh
   node           a node's files, binding, Kconfig symbols, uses, problems and macros
   problems       every problem the checks find, only dtc's and pin conflicts on a .dtb; exits with
                  1 when one is an error
@@ -40,14 +42,16 @@ commands:
   find           the nodes whose name, label or compatible holds TEXT, that claim pin TEXT,
                  whose registers hold address TEXT (0x...), that sit on bus TEXT or take
                  interrupt TEXT (irq N); exits with 1 when it finds none
-  diff           the nodes, status, property values and problems that differ between two builds;
-                 exits with 1 when they differ
+  diff           the nodes, status, property values and problems that differ between two builds,
+                 or between a .dtb and a live tree; exits with 1 when they differ
   explain        the devicetree errors in a Zephyr build log, from stdin with - or when piped
   lsp            the language server for editors, on stdin and stdout, for Zephyr builds
   help           this text
 
 options:
-  --build DIR    the build, application directory, .dtb or devicetree file to read (default: .)
+  --build DIR    the build, application directory, .dtb, devicetree file or live tree to read
+                 (default: .); beside a live tree, the .dtb of its kernel build, for its bindings
+                 and drivers
   --log FILE     a build log for the Problems panel (default: the build's build.log)
   --at FILE:LINE open on the node, and the property, that this line of a source file writes
   --prop NAME    with node: also what the binding says of this property, and its macros
@@ -549,9 +553,34 @@ fn wrap(raw: Vec<OsString>) -> i32 {
     code
 }
 
+/// The start of the log stdin holds without `-`: nothing read yet from a pipe or a file with data,
+/// the first bytes of a socket that sends some within a second (Node hands a child a socket). A
+/// terminal, `/dev/null` or a socket that an agent's shell leaves open hold none.
+fn piped() -> Option<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::FileTypeExt;
+        let fd = std::io::stdin().as_fd().try_clone_to_owned().ok()?;
+        let meta = std::fs::File::from(fd.try_clone().ok()?).metadata().ok()?;
+        if meta.file_type().is_socket() {
+            let mut s = std::os::unix::net::UnixStream::from(fd);
+            let mut first = vec![0; 1 << 16];
+            let n = s.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+            let n = n.and_then(|()| s.read(&mut first));
+            let _ = s.set_read_timeout(None);
+            first.truncate(n.ok()?);
+            return (!first.is_empty()).then_some(first);
+        }
+        (meta.file_type().is_fifo() || (meta.is_file() && meta.len() > 0)).then(Vec::new)
+    }
+    #[cfg(not(unix))]
+    (!std::io::stdin().is_terminal()).then(Vec::new)
+}
+
 /// `explain [--build DIR] [FILE | -]`: decode the devicetree errors in a build log, checked against
 /// the build in DIR (default: the current directory). Reads stdin for `-`, or when no file is given
-/// and stdin is not a terminal. Finding errors is not a failure.
+/// and stdin is a pipe, a file or a socket that sends. Finding errors is not a failure.
 fn explain(a: Args) -> anyhow::Result<()> {
     let dir = a.build.unwrap_or(".".into());
     let (name, bytes) = match a.words.into_iter().next() {
@@ -560,9 +589,13 @@ fn explain(a: Args) -> anyhow::Result<()> {
             let bytes = std::fs::read(&f).with_context(|| dtective::slashed(&f))?;
             (dtective::slashed(&f), bytes)
         }
-        None if std::io::stdin().is_terminal() => bail!("explain needs a build log or a pipe"),
-        _ => {
-            let mut bytes = Vec::new();
+        word => {
+            let mut bytes = match word {
+                Some(_) => Vec::new(),
+                None => piped().context(
+                    "explain waits for a build log: name its file, pipe the build into it, or give -",
+                )?,
+            };
             std::io::stdin()
                 .read_to_end(&mut bytes)
                 .context("reading stdin")?;

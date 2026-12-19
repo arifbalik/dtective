@@ -526,7 +526,7 @@ impl Project {
     pub fn check(&mut self) -> Slow {
         let found = match self.zephyr() {
             true => self.zephyr_checks(),
-            false => conflict::pins(&self.merged, &self.claims(), true),
+            false => self.kernel_checks(),
         };
         (self.checks, self.dtc, self.explained) = (found, None, None);
         let dir = match self.build() {
@@ -611,6 +611,18 @@ impl Project {
         // Without bindings every node would lack one.
         if !self.has_bindings() {
             found.retain(|p| p.kind != Check::Binding);
+        }
+        found
+    }
+
+    /// The checks of a tree that is not Zephyr's: pin conflicts, suppliers that are not okay,
+    /// and, with the sources, overlapping registers and a board's writes that have no effect.
+    fn kernel_checks(&self) -> Vec<Problem> {
+        let mut found = conflict::pins(&self.merged, &self.claims(), true);
+        found.extend(check::suppliers(&self.merged));
+        if self.tree == Tree::Annotated {
+            found.extend(conflict::registers(&self.merged, true));
+            found.extend(effect::kernel_writes(&self.built, &self.merged));
         }
         found
     }

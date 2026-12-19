@@ -72,45 +72,13 @@ pub fn overrides(
                 && let Some(off) = off(merged, m)
                 && !usage.is_some_and(|u| read(u, merged, m))
             {
-                let status = off.status();
-                let (message, fix) = match off.path == m.path {
-                    true => (
-                        format!("{} is {status}, so this block has no effect", who(m)),
-                        format!(
-                            "add `status = \"okay\";` to it, or remove it, in {}",
-                            show(&layer.file)
-                        ),
-                    ),
-                    false => (
-                        format!(
-                            "{} is inside {status} {}, so it has no effect",
-                            who(m),
-                            who(off)
-                        ),
-                        format!(
-                            "enable {}, or remove this block, in {}",
-                            who(off),
-                            show(&layer.file)
-                        ),
-                    ),
-                };
-                out.push(Problem {
-                    severity: Severity::Note,
-                    kind: Check::Override,
-                    node: m.path.clone(),
-                    property: None,
-                    message,
-                    why: format!(
-                        "Zephyr makes devices only for okay nodes and no later file enables {}, \
-                         so no driver reads what this block sets.",
-                        who(off)
-                    ),
-                    fix,
-                    at: at(layer.line),
-                    row: m.row,
-                    edit: None,
-                    chain: Vec::new(),
-                });
+                out.push(no_effect(
+                    "Zephyr",
+                    m,
+                    off,
+                    &show(&layer.file),
+                    at(layer.line),
+                ));
                 continue;
             }
             for p in &layer.props {
@@ -150,6 +118,79 @@ pub fn overrides(
         }
     }
     out
+}
+
+/// The blocks of a kernel board's `.dts` files that write into a node that stays off, from
+/// `built`, the preprocessed tree with every block in build order. A `.dtsi` describes a SoC, a
+/// module or a family of boards, whose nodes a board enables or leaves off, so its writes are
+/// never named. Left alone: a node a `.dts` disables on purpose, a simple framebuffer, which the
+/// bootloader enables, and a node under one this check names already.
+pub fn kernel_writes(built: &Built, merged: &Doc) -> Vec<Problem> {
+    let board =
+        |o: Option<&Origin>| o.is_some_and(|o| o.file.extension().is_some_and(|e| e == "dts"));
+    let mut out: Vec<Problem> = Vec::new();
+    for m in merged
+        .walk()
+        .filter(|m| m.path != "/" && !m.path.starts_with("/__"))
+    {
+        let Some(off) = off(merged, m) else { continue };
+        let on_purpose = board(off.prop("status").and_then(|p| p.origin.as_ref()));
+        let simplefb = m.compatibles().any(|c| c.ends_with("simple-framebuffer"));
+        let under = |p: &Problem| m.path.starts_with(&format!("{}/", p.node));
+        if on_purpose || simplefb || out.iter().any(under) {
+            continue;
+        }
+        for layer in built.layers(merged, &m.path) {
+            let at = Origin {
+                file: layer.file,
+                line: layer.line,
+            };
+            let writes = !layer.props.is_empty() && layer.props.iter().all(|p| p.name != "status");
+            if !writes || !board(Some(&at)) {
+                continue;
+            }
+            let file = crate::slashed(&at.file);
+            out.push(no_effect("The kernel", m, off, &file, Some(at)));
+        }
+    }
+    out
+}
+
+/// A block in `file` that writes into `m`, which stays off below `off`, as a note; `maker` makes
+/// the devices.
+fn no_effect(maker: &str, m: &Node, off: &Node, file: &str, at: Option<Origin>) -> Problem {
+    let status = off.status();
+    let (message, fix) = match off.path == m.path {
+        true => (
+            format!("{} is {status}, so this block has no effect", who(m)),
+            format!("add `status = \"okay\";` to it, or remove it, in {file}"),
+        ),
+        false => (
+            format!(
+                "{} is inside {status} {}, so it has no effect",
+                who(m),
+                who(off)
+            ),
+            format!("enable {}, or remove this block, in {file}", who(off)),
+        ),
+    };
+    Problem {
+        severity: Severity::Note,
+        kind: Check::Override,
+        node: m.path.clone(),
+        property: None,
+        message,
+        why: format!(
+            "{maker} makes devices only for okay nodes and no later file enables {}, so no driver \
+             reads what this block sets.",
+            who(off)
+        ),
+        fix,
+        at,
+        row: m.row,
+        edit: None,
+        chain: Vec::new(),
+    }
 }
 
 /// Why Zephyr skipped an overlay.
@@ -560,7 +601,7 @@ fn target<'a>(merged: &'a Doc, path: &str) -> Option<&'a Node> {
 }
 
 /// The node or its nearest ancestor that is not okay, unless "reserved" (another core owns it).
-fn off<'a>(merged: &'a Doc, node: &'a Node) -> Option<&'a Node> {
+pub(crate) fn off<'a>(merged: &'a Doc, node: &'a Node) -> Option<&'a Node> {
     let mut path = node.path.as_str();
     loop {
         let n = merged.find_path(path)?;
@@ -915,5 +956,48 @@ mod tests {
                 assert!(!usage.takes(&uart136.path, "/clocks/fll16m"));
             }
         }
+    }
+
+    /// A kernel board's `.dts` block that writes into a node the SoC include leaves disabled, and
+    /// a child it adds under one; not the SoC include's own writes, a node the `.dts` disables
+    /// itself, nor a simple framebuffer.
+    #[test]
+    fn kernel_board_writes() {
+        let pre = "# 1 \"/k/soc.dtsi\"\n/ {\n\tu1: uart1 { status = \"disabled\"; };\n\
+                   \tu2: uart2 { };\n\tbus: bus { status = \"disabled\"; };\n\
+                   \tfb: fb { compatible = \"simple-framebuffer\"; status = \"disabled\"; };\n};\n\
+                   &u1 { clock-frequency = <1>; };\n\
+                   # 1 \"/k/board.dts\"\n&u1 { current-speed = <2>; };\n\
+                   &u2 { current-speed = <2>; };\n&u2 { status = \"disabled\"; };\n\
+                   &bus { dev { reg = <1>; }; };\n&fb { width = <1>; };\n";
+        let merged = source::parse(
+            "/ {\n\tu1: uart1 {\n\t\tstatus = \"disabled\"; /* in /k/soc.dtsi:3 */\n\
+             \t\tclock-frequency = <1>; /* in /k/soc.dtsi:8 */\n\
+             \t\tcurrent-speed = <2>; /* in /k/board.dts:1 */\n\t};\n\
+             \tu2: uart2 {\n\t\tcurrent-speed = <2>; /* in /k/board.dts:2 */\n\
+             \t\tstatus = \"disabled\"; /* in /k/board.dts:3 */\n\t};\n\
+             \tbus: bus {\n\t\tstatus = \"disabled\"; /* in /k/soc.dtsi:5 */\n\
+             \t\tdev { reg = <1>; /* in /k/board.dts:4 */ };\n\t};\n\
+             \tfb: fb {\n\t\tcompatible = \"simple-framebuffer\"; /* in /k/soc.dtsi:6 */\n\
+             \t\tstatus = \"disabled\"; /* in /k/soc.dtsi:6 */\n\
+             \t\twidth = <1>; /* in /k/board.dts:5 */\n\t};\n};\n",
+        );
+        let built = Built::new(pre, Path::new("/k/board.dtb"));
+        let found: Vec<(String, String)> = (kernel_writes(&built, &merged).into_iter())
+            .map(|p| (p.message, place(p.at.as_ref())))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "u1 is disabled, so this block has no effect".to_string(),
+                    "/k/board.dts:1".to_string()
+                ),
+                (
+                    "dev is inside disabled bus, so it has no effect".into(),
+                    "/k/board.dts:4".into()
+                ),
+            ]
+        );
     }
 }

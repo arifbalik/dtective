@@ -363,7 +363,8 @@ implemented by
 
 `dtective ssh:root@HOST` opens the live tree of a running system and marks each node with what the kernel made of it:
 a bound driver, a device without one, a deferred probe or no device. `node`, `find`, `board`, `pins`, `problems` and
-`diff` work on kernel trees too, with dtc's messages and pin conflicts as the checks.
+`diff` work on kernel trees too. There `problems` runs dtc and checks for references to disabled nodes, pin conflicts,
+overlapping registers and writes in the board's `.dts` that have no effect.
 [docs/usage.md](docs/usage.md#linux-kernel-trees) covers a `.dtb` alone, the live tree and what stays Zephyr only.
 
 ## Documentation

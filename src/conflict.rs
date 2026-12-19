@@ -440,80 +440,12 @@ pub fn problems(doc: &Doc, binding_of: &dyn Fn(&Node) -> Option<Binding>) -> Vec
         &claims(doc, &HashMap::new(), &|_| None, false, Some(false)),
         false,
     );
+    out.extend(registers(doc, false));
     let all = nodes(doc);
     let live: Vec<(&[&Node], &Node)> = (all.iter())
         .filter(|(_, okay)| *okay)
         .map(|(c, _)| (c.as_slice(), c[c.len() - 1]))
         .collect();
-
-    // Registers of devices in the CPU's address space: every node between the root and the node
-    // maps its children's addresses with ranges. A node without a compatible has no driver, such
-    // as a bus range or a flash bank. Native boards (`zephyr,posix`) run on the host and their
-    // emulated devices have no address space to share.
-    type Reg<'a> = (u128, u128, &'a Node, &'a Property);
-    let mut regs: Vec<Reg> = Vec::new();
-    let native = |chain: &[&Node]| chain[0].compatibles().any(|c| c == "zephyr,posix");
-    for &(chain, n) in live.iter().filter(|(chain, _)| !native(chain)) {
-        let above = &chain[1..chain.len().saturating_sub(1).max(1)];
-        let mapped = above.iter().all(|a| a.prop("ranges").is_some());
-        let device = n.prop("compatible").is_some() && chain.len() > 1;
-        let Some(p) = n.prop("reg").filter(|_| mapped && device) else {
-            continue;
-        };
-        let Some(r) = binding::regs(p, Some(chain[chain.len() - 2])) else {
-            continue;
-        };
-        for (address, size) in r {
-            let start = binding::translate(address, chain);
-            if let Some(size) = size.filter(|s| *s > 0) {
-                regs.push((start, start.saturating_add(size), n, p));
-            }
-        }
-    }
-    regs.sort_by_key(|r| (r.0, r.2.row));
-    let mut seen = Vec::new();
-    for (i, a) in regs.iter().enumerate() {
-        for b in regs[i + 1..].iter().take_while(|b| b.0 < a.1) {
-            let (x, y) = later(a, b, |r| r.2);
-            // A memory region inside another range is a window onto it or another view of the
-            // same memory, as an XSPI controller's mapped PSRAM is.
-            let inside = |p: &Reg, q: &Reg| q.0 <= p.0 && p.1 <= q.1;
-            let memory = |r: &Reg| {
-                r.2.prop("zephyr,memory-region").is_some()
-                    || r.2.compatibles().any(|c| c == "mmio-sram")
-            };
-            let window = (memory(x) || memory(y)) && (inside(x, y) || inside(y, x));
-            let skip = window || family(x.2, y.2) || by_design(x.3, y.3);
-            if skip || seen.contains(&(&x.2.path, &y.2.path)) {
-                continue;
-            }
-            seen.push((&x.2.path, &y.2.path));
-            let why = match memory(x) && memory(y) {
-                true => "the linker may place both regions' sections in the shared part",
-                false => "two drivers on the same registers undo each other's settings",
-            };
-            out.push(problem(
-                Severity::Warning,
-                y.2,
-                y.3,
-                format!("{} overlaps {} at {:#x}", who(y.2), who(x.2), b.0),
-                format!(
-                    "{} covers {:#x}..{:#x} and {} {:#x}..{:#x}: {why}.",
-                    who(x.2),
-                    x.0,
-                    x.1,
-                    who(y.2),
-                    y.0,
-                    y.1
-                ),
-                format!(
-                    "fix the reg of {} or disable one of the two, at {}",
-                    who(y.2),
-                    place(y.3.origin.as_ref())
-                ),
-            ));
-        }
-    }
 
     // Interrupts by controller and the cells that pick the line.
     let mut irqs = Vec::new();
@@ -596,6 +528,92 @@ pub fn problems(doc: &Doc, binding_of: &dyn Fn(&Node) -> Option<Binding>) -> Vec
                 place(b.1.origin.as_ref())
             ),
         ));
+    }
+    out
+}
+
+/// Registers two enabled nodes of `doc` both cover, as problems; `linux` reads `doc` as a kernel
+/// tree.
+pub fn registers(doc: &Doc, linux: bool) -> Vec<Problem> {
+    let mut out = Vec::new();
+    let all = nodes(doc);
+    let live: Vec<(&[&Node], &Node)> = (all.iter())
+        .filter(|(_, okay)| *okay)
+        .map(|(c, _)| (c.as_slice(), c[c.len() - 1]))
+        .collect();
+    // Registers of devices in the CPU's address space: every node between the root and the node
+    // maps its children's addresses with ranges. A node without a compatible has no driver, such
+    // as a bus range or a flash bank. Native boards (`zephyr,posix`) run on the host and their
+    // emulated devices have no address space to share.
+    type Reg<'a> = (u128, u128, &'a Node, &'a Property);
+    let mut regs: Vec<Reg> = Vec::new();
+    let native = |chain: &[&Node]| chain[0].compatibles().any(|c| c == "zephyr,posix");
+    for &(chain, n) in live.iter().filter(|(chain, _)| !native(chain)) {
+        let above = &chain[1..chain.len().saturating_sub(1).max(1)];
+        let mapped = above.iter().all(|a| a.prop("ranges").is_some());
+        let device = n.prop("compatible").is_some() && chain.len() > 1;
+        let Some(p) = n.prop("reg").filter(|_| mapped && device) else {
+            continue;
+        };
+        let Some(r) = binding::regs(p, Some(chain[chain.len() - 2])) else {
+            continue;
+        };
+        for (address, size) in r {
+            let start = binding::translate(address, chain);
+            if let Some(size) = size.filter(|s| *s > 0) {
+                regs.push((start, start.saturating_add(size), n, p));
+            }
+        }
+    }
+    regs.sort_by_key(|r| (r.0, r.2.row));
+    let mut seen = Vec::new();
+    for (i, a) in regs.iter().enumerate() {
+        for b in regs[i + 1..].iter().take_while(|b| b.0 < a.1) {
+            let (x, y) = later(a, b, |r| r.2);
+            // A memory region inside another range is a window onto it or another view of the
+            // same memory, as an XSPI controller's mapped PSRAM is.
+            let inside = |p: &Reg, q: &Reg| q.0 <= p.0 && p.1 <= q.1;
+            let memory = |r: &Reg| {
+                r.2.prop("zephyr,memory-region").is_some()
+                    || r.2.compatibles().any(|c| c == "mmio-sram")
+            };
+            let window = (memory(x) || memory(y)) && (inside(x, y) || inside(y, x));
+            // A kernel tree names many ranges twice by design: a node's own entries, a block
+            // inside a container's range such as a bus's or a system controller's registers,
+            // and the nodes a syscon or simple-mfd shares its registers with.
+            let mfd = |r: &Reg| (r.2.compatibles()).any(|c| c == "syscon" || c == "simple-mfd");
+            let kernel =
+                linux && (x.2.path == y.2.path || inside(x, y) || inside(y, x) || mfd(x) || mfd(y));
+            let skip = window || kernel || family(x.2, y.2) || by_design(x.3, y.3);
+            if skip || seen.contains(&(&x.2.path, &y.2.path)) {
+                continue;
+            }
+            seen.push((&x.2.path, &y.2.path));
+            let why = match memory(x) && memory(y) {
+                true => "the linker may place both regions' sections in the shared part",
+                false => "two drivers on the same registers undo each other's settings",
+            };
+            out.push(problem(
+                Severity::Warning,
+                y.2,
+                y.3,
+                format!("{} overlaps {} at {:#x}", who(y.2), who(x.2), b.0),
+                format!(
+                    "{} covers {:#x}..{:#x} and {} {:#x}..{:#x}: {why}.",
+                    who(x.2),
+                    x.0,
+                    x.1,
+                    who(y.2),
+                    y.0,
+                    y.1
+                ),
+                format!(
+                    "fix the reg of {} or disable one of the two, at {}",
+                    who(y.2),
+                    place(y.3.origin.as_ref())
+                ),
+            ));
+        }
     }
     out
 }
@@ -938,6 +956,29 @@ mod tests {
         };
         let found = |file| problems(&tree(file), &|_| None).len();
         assert_eq!((found("soc_peripherals.dtsi"), found("board.dts")), (0, 1));
+    }
+
+    /// A kernel tree's registers that two nodes cover in part; not a node's own entries, a block
+    /// inside another's range, nor what a syscon shares.
+    #[test]
+    fn kernel_register_overlaps() {
+        let doc = parse(
+            "/ { soc { #address-cells = <1>; #size-cells = <1>; ranges;
+                gic { compatible = \"g\"; reg = <0x100 0x200>, <0x200 0x100>; };
+                bus { compatible = \"b\"; reg = <0x1000 0x1000>; };
+                uart { compatible = \"u\"; reg = <0x1100 0x100>; };
+                sys { compatible = \"syscon\"; reg = <0x3000 0x100>; };
+                rng { compatible = \"r\"; reg = <0x3080 0x100>; };
+                spi { compatible = \"s\"; reg = <0x5000 0x100>; };
+                i2c { compatible = \"i\"; reg = <0x5080 0x100>; };
+            }; };",
+        );
+        let found: Vec<(String, String)> = (registers(&doc, true).into_iter())
+            .map(|p| (p.message, p.fix))
+            .collect();
+        let fix = "fix the reg of i2c or disable one of the two, at the source";
+        assert_eq!(found, [("i2c overlaps spi at 0x5080".into(), fix.into())]);
+        assert_eq!(registers(&doc, false).len(), 4);
     }
 
     /// Nodes that share one key pair each with the first of them, not with every other.

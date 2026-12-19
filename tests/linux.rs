@@ -122,6 +122,26 @@ fn not_zephyr() {
             .ends_with("is missing")
     );
 
+    // A blob alone gets the checks that need no sources, through the phandles it holds itself;
+    // register overlaps and writes with no effect need sources to tell .dtsi pairs apart.
+    let f = PathBuf::from(&dtb).with_file_name("faults.dtb");
+    std::fs::copy(fixture.replace("values", "faults"), &f).unwrap();
+    let o = run(&["problems", "--json", "--build", f.to_str().unwrap()]);
+    let json: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let checked = json["checked"].as_array().unwrap();
+    assert!(!checked.contains(&"register overlaps".into()), "{json}");
+    assert!(!checked.contains(&"writes with no effect".into()), "{json}");
+    let rows = json["rows"].as_array().unwrap();
+    let want = "okay i2c@40012000 references disabled dma@48000000 (dmas)";
+    let row = rows.iter().find(|r| r["message"] == want).expect(want);
+    assert!(
+        row["fix"]
+            .as_str()
+            .unwrap()
+            .ends_with("or remove dmas from i2c@40012000"),
+        "{row}"
+    );
+
     // dtc's problems on a blob name no line in it, nor Zephyr.
     if Command::new("dtc").arg("--version").output().is_ok() {
         let c = PathBuf::from(&dtb).with_file_name("c.dtb");

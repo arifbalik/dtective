@@ -343,7 +343,9 @@ Enter on a tooling line, or a click on a file name in Context, opens your editor
 | boot | Devices that cannot be ready at boot because their driver uses a device that is not ready. |
 | build | Devicetree errors in the build log, when there is one. |
 
-On a kernel tree only dtc and the pin conflicts run, see [Zephyr only](#zephyr-only).
+On a kernel tree dtc runs with four checks: references to disabled nodes that a driver needs, pin conflicts,
+overlapping registers, and writes in the board's `.dts` into nodes that stay disabled. A `.dtb` alone and a live tree
+have no sources, so they skip the last one. See [Zephyr only](#zephyr-only).
 
 Each row shows the node, a message and the line to fix, from the origin comments in `zephyr.dts`. The selected row also
 shows why it is a problem, what to change and the line with a caret under the place. Enter selects the node and closes

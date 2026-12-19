@@ -35,8 +35,8 @@ commands:
                  .dtb in a Linux kernel build, a .dtb alone or a devicetree file, or on the live
                  tree of a running Linux system: /sys/firmware/fdt here, ssh:HOST over ssh
   node           a node's files, binding, Kconfig symbols, uses, problems and macros
-  problems       every problem the checks find, only dtc's and pin conflicts on a .dtb; exits with
-                 1 when one is an error
+  problems       every problem the checks find, on a .dtb those that need no Zephyr build; exits
+                 with 1 when one is an error
   pins           the pins the nodes claim, conflicts marked
   board          the memory map, the buses with their devices, the roles /chosen gives
   find           the nodes whose name, label or compatible holds TEXT, that claim pin TEXT,

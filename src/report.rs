@@ -1269,7 +1269,8 @@ pub fn problems(p: &Project) -> Problems {
             edit: None,
         });
     }
-    // Only dtc and the pin conflict check read a kernel's tree or a blob.
+    // A kernel's tree or a blob gets dtc and the checks that need no binding, and the one for
+    // writes with no effect when the tree has its sources.
     let mut checked = match (p.zephyr(), p.has_bindings()) {
         (false, _) => Vec::new(),
         (true, true) => vec!["bindings, references".to_string()],
@@ -1281,7 +1282,12 @@ pub fn problems(p: &Project) -> Problems {
         Some(Err(e)) => format!("dtc failed: {e}"),
     });
     if !p.zephyr() {
-        checked.extend(["pin conflicts", "the other checks are Zephyr only"].map(String::from));
+        let mut kernel = vec!["references", "pin conflicts"];
+        if p.tree == Tree::Annotated {
+            kernel.extend(["register overlaps", "writes with no effect"]);
+        }
+        kernel.push("the other checks are Zephyr only");
+        checked.extend(kernel.into_iter().map(String::from));
     }
     if let Some(log) = &p.log {
         let log = p.rel(log);
@@ -2387,7 +2393,7 @@ mod tests {
 
     /// The MP135F-DK kernel tree: kinds from the kernel's schema folders, the I2C buses with
     /// their devices, the console `/chosen` names through an alias, no merged node at a line of
-    /// the blob, and only dtc's messages and pin conflicts checked.
+    /// the blob, and the kernel checks named, the one for writes with no effect too.
     #[test]
     fn the_mp135_kernel_tree() {
         let Some(build) = crate::kernel::linux_build() else {
@@ -2413,7 +2419,13 @@ mod tests {
         assert!(checked[0].starts_with("dtc"), "{checked:?}");
         assert_eq!(
             checked[1..],
-            ["pin conflicts", "the other checks are Zephyr only"]
+            [
+                "references",
+                "pin conflicts",
+                "register overlaps",
+                "writes with no effect",
+                "the other checks are Zephyr only"
+            ]
         );
     }
 

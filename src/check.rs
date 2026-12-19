@@ -891,69 +891,59 @@ impl<'a> Ctx<'a> {
 
     fn disabled(&mut self, node: &'a Node, p: &'a Property, target: &'a Node) {
         let state = target.status();
-        let enable = format!(
-            "enable it with `{} {{ status = \"okay\"; }};` in {}",
-            target.reference(),
-            self.overlay
-        );
-        let (message, why, fix) = match node.path.as_str() {
-            "/chosen" | "/aliases" => {
-                let read = match node.path.as_str() {
-                    "/chosen" => format!("DT_CHOSEN({})", crate::usage::ident(&p.name)),
-                    _ => format!("DT_ALIAS({})", crate::usage::ident(&p.name)),
-                };
-                let owner = match state {
-                    "reserved" => " (reserved: another core or domain owns it)",
-                    _ => "",
-                };
-                (
-                    format!(
-                        "{} {} points to {state} {}",
-                        &node.path[1..],
-                        p.name,
-                        who(target)
-                    ),
-                    format!(
-                        "Zephyr makes devices only for okay nodes, so {}{owner} has none. \
-                         Code that reads {} with DEVICE_DT_GET({read}) fails to link (undefined \
-                         __device_dts_ord_N); a build whose code does not read it is not affected.",
-                        who(target),
-                        p.name
-                    ),
-                    match state {
-                        "reserved" => format!("point {} at an okay node", p.name),
-                        _ => format!(
-                            "if code reads {0}: {enable}, or point {0} at an okay node",
-                            p.name
-                        ),
-                    },
-                )
-            }
-            _ => (
+        if !matches!(node.path.as_str(), "/chosen" | "/aliases") {
+            let has = format!(
+                "Zephyr has no device for it; DEVICE_DT_GET on it fails to link, or the driver of \
+                 {} runs without it",
+                who(node)
+            );
+            let r = refers(
+                Severity::Warning,
+                node,
+                p,
+                target,
+                target,
+                &has,
+                self.overlay,
+            );
+            self.out.push(r);
+        } else {
+            let read = match node.path.as_str() {
+                "/chosen" => format!("DT_CHOSEN({})", crate::usage::ident(&p.name)),
+                _ => format!("DT_ALIAS({})", crate::usage::ident(&p.name)),
+            };
+            let owner = match state {
+                "reserved" => " (reserved: another core or domain owns it)",
+                _ => "",
+            };
+            self.prop_problem(
+                Severity::Warning,
+                Check::Reference,
+                node,
+                p,
                 format!(
-                    "okay {} references {state} {} ({})",
-                    who(node),
+                    "{} {} points to {state} {}",
+                    &node.path[1..],
+                    p.name,
+                    who(target)
+                ),
+                format!(
+                    "Zephyr makes devices only for okay nodes, so {}{owner} has none. Code that \
+                     reads {} with DEVICE_DT_GET({read}) fails to link (undefined \
+                     __device_dts_ord_N); a build whose code does not read it is not affected.",
                     who(target),
                     p.name
                 ),
-                format!(
-                    "{} is {state}, so Zephyr has no device for it; DEVICE_DT_GET on it fails to \
-                     link, or the driver of {} runs without it.",
-                    who(target),
-                    who(node)
-                ),
-                format!("{enable}, or remove {} from {}", p.name, who(node)),
-            ),
-        };
-        self.prop_problem(
-            Severity::Warning,
-            Check::Reference,
-            node,
-            p,
-            message,
-            why,
-            fix,
-        );
+                match state {
+                    "reserved" => format!("point {} at an okay node", p.name),
+                    _ => format!(
+                        "if code reads {0}: {1}, or point {0} at an okay node",
+                        p.name,
+                        enable(target, self.overlay)
+                    ),
+                },
+            );
+        }
         self.last_edit((state != "reserved").then(|| Edit::Enable(target.path.clone())));
     }
 
@@ -997,6 +987,177 @@ impl<'a> Ctx<'a> {
             chain: Vec::new(),
         });
     }
+}
+
+/// Whether the kernel takes property `name` as naming a supplier, by its own list,
+/// `of_supplier_bindings` in drivers/of/property.c: `Some(true)` for the three it marks optional,
+/// which fw_devlink does not wait for, and for `clocks`, whose `-ENOENT` on a disabled provider
+/// drivers often accept through `clk_get_optional`. `remote-endpoint` is left out, since
+/// of_graph's lookups skip a remote that is not available, and `post-init-providers` and
+/// `interrupt-map` too: the first makes no wait, the second is a nexus map. `interrupts` goes by
+/// its interrupt parent.
+fn supplier(name: &str) -> Option<bool> {
+    const REQUIRED: [&str; 22] = [
+        "interconnects",
+        "mboxes",
+        "io-channels",
+        "io-backends",
+        "power-domains",
+        "hwlocks",
+        "extcon",
+        "nvmem-cells",
+        "phys",
+        "wakeup-parent",
+        "pwms",
+        "resets",
+        "leds",
+        "backlight",
+        "panel",
+        "msi-parent",
+        "access-controllers",
+        "pses",
+        "power-supplies",
+        "mmc-pwrseq",
+        "gpio",
+        "gpios",
+    ];
+    let pinctrl = name
+        .strip_prefix("pinctrl-")
+        .and_then(|n| n.parse::<u32>().ok());
+    let suffix = name.ends_with("-supply") || name.ends_with("-gpio") || name.ends_with("-gpios");
+    match name {
+        "clocks" | "iommus" | "iommu-map" | "dmas" => Some(true),
+        _ if REQUIRED.contains(&name) || pinctrl.is_some() => Some(false),
+        "interrupts-extended" => Some(false),
+        _ if suffix && !name.ends_with(",nr-gpios") => Some(false),
+        _ => None,
+    }
+}
+
+/// A kernel tree's enabled nodes that name a node that is not okay, or one inside such a node,
+/// through a property the kernel takes as naming a supplier (see [`supplier`]): the kernel makes
+/// no device for that node, so what it provides is never registered and the driver cannot get
+/// it: the getter defers (regulators, resets, GPIOs) or refuses at once (clocks, a phy that is
+/// off). A warning, a note for a supplier the kernel marks optional. A CPU gets no driver that
+/// waits, and a clock controller's clocks are its parents, which the clock core leaves orphaned
+/// rather than waiting for.
+pub fn suppliers(doc: &Doc) -> Vec<Problem> {
+    let mut out = Vec::new();
+    for (chain, okay) in crate::conflict::nodes(doc) {
+        let node = chain[chain.len() - 1];
+        if !okay || node.path.starts_with("/__") || node.path.starts_with("/cpus/") {
+            continue;
+        }
+        let parents = node.prop("#clock-cells").is_some();
+        let hog = node.prop("gpio-hog").is_some();
+        let mut named: Vec<(&Property, &Node, bool)> = Vec::new();
+        for p in &node.props {
+            let skip = match p.name.as_str() {
+                "clocks" => parents,
+                "gpio" | "gpios" => hog,
+                _ => false,
+            };
+            if let Some(optional) = supplier(&p.name).filter(|_| !skip) {
+                let to = p
+                    .refs()
+                    .into_iter()
+                    .filter_map(|r| crate::binding::target(doc, r));
+                named.extend(to.map(|t| (p, t, optional)));
+            }
+        }
+        // An interrupt goes to the interrupt parent, the node's own or one above it.
+        let irq = node
+            .prop("interrupts")
+            .filter(|_| node.prop("interrupts-extended").is_none());
+        if let Some(p) = irq {
+            named.extend(crate::binding::interrupt_parent(&chain, doc).map(|t| (p, t, false)));
+        }
+        let mut seen = HashSet::new();
+        for (p, target, optional) in named {
+            let Some(off) = crate::effect::off(doc, target) else {
+                continue;
+            };
+            if !seen.insert((&p.name, &target.path)) {
+                continue;
+            }
+            let (name, of) = (&p.name, who(node));
+            let (severity, then) = match optional {
+                false => (
+                    Severity::Warning,
+                    format!(
+                        "the driver of {of} cannot get its {name}, so it does not probe, or runs without it"
+                    ),
+                ),
+                true if name == "clocks" => (
+                    Severity::Note,
+                    format!(
+                        "drivers often take {name} as optional, so the driver of {of} may run without it"
+                    ),
+                ),
+                true => (
+                    Severity::Note,
+                    format!(
+                        "the kernel takes {name} as optional, so the driver of {of} may run without it"
+                    ),
+                ),
+            };
+            let has = format!("the kernel makes no device for it; {then}");
+            out.push(refers(
+                severity,
+                node,
+                p,
+                target,
+                off,
+                &has,
+                "the board's .dts",
+            ));
+        }
+    }
+    out
+}
+
+/// An okay node's reference through `p` to `target`, which is not okay or lies inside `off` that
+/// is not, as the Zephyr and kernel reference checks word it: `has` says what the system makes
+/// of `off` and what follows for the driver, `place` where to enable it.
+fn refers(
+    severity: Severity,
+    node: &Node,
+    p: &Property,
+    target: &Node,
+    off: &Node,
+    has: &str,
+    place: &str,
+) -> Problem {
+    let state = off.status();
+    let whom = match off.path == target.path {
+        true => format!("{state} {}", who(target)),
+        false => format!("{} inside {state} {}", who(target), who(off)),
+    };
+    Problem {
+        severity,
+        kind: Check::Reference,
+        node: node.path.clone(),
+        property: Some(p.name.clone()),
+        message: format!("okay {} references {whom} ({})", who(node), p.name),
+        why: format!("{} is {state}, so {has}.", who(off)),
+        fix: format!(
+            "{}, or remove {} from {}",
+            enable(off, place),
+            p.name,
+            who(node)
+        ),
+        at: p.origin.clone(),
+        row: p.row,
+        edit: None,
+        chain: Vec::new(),
+    }
+}
+
+fn enable(n: &Node, place: &str) -> String {
+    format!(
+        "enable it with `{} {{ status = \"okay\"; }};` in {place}",
+        n.reference()
+    )
 }
 
 /// A property edtlib accepts on any node without a binding declaring it.
@@ -1475,6 +1636,50 @@ mod tests {
             .map(|p| p.message)
             .collect();
         assert_eq!(found, ["okay header references disabled off (clocks)"]);
+    }
+
+    /// A kernel tree's supplier that is off: a warning for a wait, a note for an optional one,
+    /// once per property and supplier, through an inherited interrupt parent and into a node
+    /// inside a disabled one; nothing for a CPU, a clock controller's parents, a hog, a disabled
+    /// consumer or a property the kernel does not take as a supplier.
+    #[test]
+    fn kernel_suppliers() {
+        let doc = parse(
+            r#"/ {
+	cpus { cpu@0 { clocks = < &clk >; }; };
+	clk: clk { #clock-cells = < 0 >; status = "disabled"; };
+	gpio: gpio { gpio-controller; #gpio-cells = < 2 >; interrupt-controller; status = "disabled";
+		hog { gpio-hog; gpios = < 1 0 >; }; };
+	dma: dma { #dma-cells = < 1 >; status = "disabled"; };
+	pctl: pinctrl { status = "disabled"; uart_pins: pins { }; };
+	rcc: rcc { #clock-cells = < 1 >; clocks = < &clk >; };
+	bus { interrupt-parent = < &gpio >;
+		uart { clocks = < &clk &clk >; dmas = < &dma 1 >; pinctrl-0 = < &uart_pins >;
+			interrupts = < 4 >; reset-gpios = < &gpio 1 0 >; foo = < &clk >; };
+	};
+	off { status = "disabled"; clocks = < &clk >; };
+};"#,
+        );
+        let all = suppliers(&doc);
+        assert_eq!(
+            all[0].why,
+            "clk is disabled, so the kernel makes no device for it; drivers often take \
+             clocks as optional, so the driver of uart may run without it."
+        );
+        let found: Vec<(Severity, String)> =
+            (all.into_iter()).map(|p| (p.severity, p.message)).collect();
+        let w = |m: &str| (Severity::Warning, m.to_string());
+        let n = |m: &str| (Severity::Note, m.to_string());
+        assert_eq!(
+            found,
+            [
+                n("okay uart references disabled clk (clocks)"),
+                n("okay uart references disabled dma (dmas)"),
+                w("okay uart references uart_pins inside disabled pctl (pinctrl-0)"),
+                w("okay uart references disabled gpio (reset-gpios)"),
+                w("okay uart references disabled gpio (interrupts)"),
+            ]
+        );
     }
 
     /// A misspelt property: `_` for `-` or another case, else one or two letters off a long name,

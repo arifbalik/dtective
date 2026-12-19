@@ -436,18 +436,25 @@ impl Project {
     }
 
     /// The preprocessed source: a Zephyr build's `zephyr.dts.pre`, a kernel build's
-    /// `.<name>.dtb.dts.tmp` with the files dtc's `/include/` reads, else the merged text as the
-    /// one file.
+    /// `.<name>.dtb.dts.tmp` with the files dtc's `/include/` reads (for a live tree, its
+    /// `--build` `.dtb`'s), else the merged text as the one file.
     fn read_built(&mut self) {
         let read = |p: PathBuf| fs::read_to_string(p).ok();
         let pre = match &self.context {
             Context::Zephyr(b) => read(b.dir.join("zephyr/zephyr.dts.pre")),
-            Context::Kernel(k) => read(dtc::preprocessed(&self.dts))
-                .map(|t| dtc::include(&t, &self.dts, &k.dir, &k.source)),
+            Context::Kernel(k) => {
+                let dtb = self
+                    .live
+                    .as_ref()
+                    .and_then(|l| l.build.as_deref())
+                    .unwrap_or(&self.dts);
+                read(dtc::preprocessed(dtb)).map(|t| dtc::include(&t, dtb, &k.dir, &k.source))
+            }
             Context::Alone => None,
         };
         self.built = match pre {
             Some(t) => Built::new(&t, &self.dts),
+            None if self.live.is_some() => Built::default(),
             None => Built::new(&self.merged_text, &self.dts),
         };
         self.written = RefCell::default();

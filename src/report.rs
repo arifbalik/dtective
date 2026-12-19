@@ -332,6 +332,10 @@ pub struct Files {
     pub layers: Vec<Layer>,
     /// The merged node in `zephyr.dts`, when other files built it.
     pub merged: Option<Origin>,
+    /// Where the layers came from when not the opened tree itself, such as a live tree's
+    /// `--build`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 /// One file's block of the node and what it changes from the values the blocks above it left.
@@ -368,8 +372,9 @@ pub struct Write {
 /// Each block that writes node `n`, with what it changes; a write that keeps the value is left
 /// out, and so is a later block that changes nothing.
 pub fn sources(p: &Project, n: &Node) -> Files {
-    // A blob has no blocks to show.
-    if p.tree == Tree::Blob {
+    // A blob alone has no blocks to show; a live tree with --build shows the build's.
+    let from_build = p.live.as_ref().and_then(|l| l.build.as_ref()).is_some();
+    if p.tree == Tree::Blob && !from_build {
         return Files::default();
     }
     let layers = p.built.layers(&p.merged, &n.path);
@@ -444,9 +449,11 @@ pub fn sources(p: &Project, n: &Node) -> Files {
         file: p.dts.clone(),
         line: n.row + 1,
     });
+    let from = (from_build && !out.is_empty()).then(|| "from --build".into());
     Files {
         layers: out,
         merged,
+        from,
     }
 }
 

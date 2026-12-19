@@ -441,6 +441,9 @@ pub(super) fn file_rows(
         let note = " ←\u{a0}in\u{a0}effect";
         (x.in_effect && Some(x.name.as_str()) == cursor).then(|| note.fg(colors.accent))
     };
+    if let Some(from) = &s.from {
+        out.push((dim(colors, from.clone()), Vec::new()));
+    }
     for (i, l) in s.layers.iter().enumerate() {
         // A blank row between files, the tree's line going on through it.
         if !out.is_empty() {
@@ -460,7 +463,7 @@ pub(super) fn file_rows(
             .map(|x| [vec![name(&x.name)], effect(x).into_iter().collect()].concat());
         let groups = [
             ("+".fg(colors.ok), adds.collect::<Vec<_>>()),
-            ("-".fg(colors.muted), dels.collect()),
+            ("-".fg(colors.error), dels.collect()),
         ];
         for (sign, items) in groups {
             for (j, item) in items.into_iter().enumerate() {

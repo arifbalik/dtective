@@ -327,6 +327,13 @@ fn diff_compares_live_numbers_by_node() {
             String::from_utf8_lossy(&o.stderr)
         );
     }
+    // A live tree with --build shows the build's file history, labelled as coming from --build.
+    let o = run(&dir, &["node", "/router@3000", "ssh:live", "--build", dtb]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        text.contains("from --build") && text.contains("dma-masters"),
+        "{text}"
+    );
     fs::remove_dir_all(&dir).unwrap();
 }
 

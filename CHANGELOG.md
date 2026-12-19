@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/arifbalik/dtective/compare/v0.2.2...v0.3.0) - 2026-12-19
+
+### Added
+
+- *(linux)* open `.dtb` files from kernel builds (5.10+), standalone blobs, and live boards (`ssh:HOST`,
+  `/sys/firmware/fdt`) with `--dtb` alias for `--build`
+- *(linux)* read kernel YAML bindings, `dt-validate` schema checks, drivers, Kconfig symbols and why-not-built traces,
+  and kernel log decoding (`explain` / `--log`)
+- *(linux)* decode kernel pin maps and conflicts for STM32, Rockchip, Samsung, BCM2835, Atmel, `pinctrl-single` and
+  string-based controllers, plus live pin owners from debugfs
+- *(linux)* run disabled-supplier, board-override and register-overlap checks on kernel trees
+- *(lsp)* serve devicetree sources of a kernel build's `.dtb`
+- *(release)* add a static armv7 Linux binary
+- *(tui)* show link hover and keyboard navigation for clickable words; nest reserved memory under its parent region
+
+### Fixed
+
+- *(live)* load file history from `--dtb` beside a live tree and classify `mmc-pwrseq-*` nodes as System
+- *(tui)* colour deleted properties red in Files and trim long paths in Problems and explained popups
+
 ## [0.2.2](https://github.com/arifbalik/dtective/compare/v0.2.1...v0.2.2) - 2026-12-13
 
 ### Fixed

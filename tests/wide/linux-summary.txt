@@ -1,0 +1,104 @@
+arm64-defconfig: 1919 dtbs, Linux 7.3.9, Version: DTC 1.7.2-g53373d13
+
+command runs
+   1919 node ok
+   1919 problems ok
+0 with a panic
+
+facts, as count and key, by category
+
+problem
+     17  dtc warning
+
+read
+   1595  with origins
+    324  from the blob: no source lines: fdtoverlay built it from … and overlays
+
+tree unlike the blob
+      5  fewer properties
+      2  more properties
+
+slowest dtbs, milliseconds for both commands
+   1267  arm64:boot:dts:qcom:x1e80100-crd.dtb
+   1228  arm64:boot:dts:qcom:hamoa-iot-evk.dtb
+   1224  arm64:boot:dts:qcom:purwa-iot-evk.dtb
+   1217  arm64:boot:dts:qcom:x1e80100-dell-inspiron-14-plus-7441.dtb
+   1217  arm64:boot:dts:qcom:x1e78100-lenovo-thinkpad-t14s.dtb
+   1199  arm64:boot:dts:qcom:x1e78100-lenovo-thinkpad-t14s-oled.dtb
+   1198  arm64:boot:dts:qcom:x1e80100-asus-vivobook-s15.dtb
+   1197  arm64:boot:dts:qcom:x1e80100-asus-zenbook-a14.dtb
+   1183  arm64:boot:dts:qcom:x1e80100-dell-latitude-7455.dtb
+   1179  arm64:boot:dts:qcom:x1e001de-devkit.dtb
+
+time: 470.4 s in the commands, 34.3 s wall clock
+
+
+arm-multi_v7: 1455 dtbs, Linux 7.3.9, Version: DTC 1.7.2-g53373d13
+
+command runs
+   1455 node ok
+   1455 problems ok
+0 with a panic
+
+facts, as count and key, by category
+
+problem
+      3  dtc warning
+
+read
+   1416  with origins
+     39  from the blob: no source lines: fdtoverlay built it from … and overlays
+
+tree unlike the blob
+    111  fewer properties
+     41  more properties
+
+slowest dtbs, milliseconds for both commands
+    768  arm:boot:dts:aspeed:aspeed-bmc-ibm-sbp1.dtb
+    755  arm:boot:dts:ti:omap:am572x-idk.dtb
+    745  arm:boot:dts:ti:omap:am57xx-beagle-x15-revc.dtb
+    735  arm:boot:dts:ti:omap:am57xx-beagle-x15.dtb
+    718  arm:boot:dts:ti:omap:am574x-idk.dtb
+    709  arm:boot:dts:ti:omap:am57xx-beagle-x15-revb1.dtb
+    703  arm:boot:dts:ti:omap:am571x-idk.dtb
+    694  arm:boot:dts:ti:omap:am57xx-cl-som-am57x.dtb
+    690  arm:boot:dts:ti:omap:am5729-beagleboneai.dtb
+    682  arm:boot:dts:ti:omap:dra7-evm.dtb
+
+time: 207.1 s in the commands, 15.8 s wall clock
+
+
+arm-multi_v7-5.10: 1009 dtbs, Linux 5.10.276, Version: DTC 1.6.0-gcbca977e
+
+command runs
+   1009 node ok
+   1009 problems ok
+0 with a panic
+
+facts, as count and key, by category
+
+problem
+     12  dtc warning
+
+read
+   1009  with origins
+
+tree unlike the blob
+    100  fewer properties
+     13  more properties
+
+slowest dtbs, milliseconds for both commands
+    610  arm:boot:dts:am572x-idk.dtb
+    598  arm:boot:dts:am5729-beagleboneai.dtb
+    593  arm:boot:dts:dra76-evm.dtb
+    592  arm:boot:dts:am574x-idk.dtb
+    578  arm:boot:dts:am57xx-beagle-x15-revc.dtb
+    572  arm:boot:dts:am57xx-beagle-x15.dtb
+    570  arm:boot:dts:am57xx-beagle-x15-revb1.dtb
+    569  arm:boot:dts:dra7-evm.dtb
+    566  arm:boot:dts:dra72-evm.dtb
+    566  arm:boot:dts:am571x-idk.dtb
+
+time: 118.8 s in the commands, 9.2 s wall clock
+
+

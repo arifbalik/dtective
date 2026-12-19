@@ -58,22 +58,15 @@ pub fn annotated(dtb: &Path, build: &Path, source: &Path) -> Result<String, NoOr
     if !tmp.is_file() {
         return Err(NoOrigins::Preprocessed(tmp));
     }
-    let (dtc, kbuild) = (program(&build), kbuild(&dtb, &build));
+    let dtc = program(&build);
     let mut run = Command::new(&dtc);
     run.current_dir(&build)
         .args(["-q", "-I", "dts", "-O", "dts", "-T", "-T"]);
-    if let Some(kbuild) = kbuild {
-        run.args(
-            kbuild
-                .split_whitespace()
-                .filter(|a| a.starts_with("-i") || *a == "-@"),
-        );
-    } else {
-        if let Some(dir) = dtb.parent().and_then(|d| d.strip_prefix(&build).ok()) {
-            run.arg("-i").arg(source.join(dir));
-        }
-        run.arg("-i")
-            .arg(source.join("scripts/dtc/include-prefixes"));
+    for dir in includes(&dtb, &build, &source) {
+        run.arg("-i").arg(dir);
+    }
+    if kbuild(&dtb, &build).is_some_and(|k| k.split_whitespace().any(|a| a == "-@")) {
+        run.arg("-@");
     }
     let out = run.arg(&tmp).output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => NoOrigins::Dtc,
@@ -85,6 +78,65 @@ pub fn annotated(dtb: &Path, build: &Path, source: &Path) -> Result<String, NoOr
         return Err(NoOrigins::Failed(dtc, line.trim().to_string()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The directories dtc looks in for a file that `/include/` names, after the including file's
+/// own: those Kbuild gave it for `dtb` with `-i`, relative to `build`, else the two Kbuild always
+/// gives, the dts's own directory in `source` and its include-prefixes.
+fn includes(dtb: &Path, build: &Path, source: &Path) -> Vec<PathBuf> {
+    if let Some(kbuild) = kbuild(dtb, build) {
+        let dirs = kbuild
+            .split_whitespace()
+            .filter_map(|a| a.strip_prefix("-i"));
+        return dirs.map(|d| build.join(d)).collect();
+    }
+    let dir = dtb.parent().and_then(|d| d.strip_prefix(build).ok());
+    let dts = dir.map(|d| source.join(d));
+    dts.into_iter()
+        .chain([source.join("scripts/dtc/include-prefixes")])
+        .collect()
+}
+
+/// `text`, the preprocessed source of `dtb`, with each file dtc's own `/include/` reads put in
+/// place of that line between line markers, as the preprocessor puts a `#include`, so that its
+/// blocks are layers too. dtc looks for the file beside the one it reads, the preprocessed source
+/// in `build` or an included file, then in [`includes`]; a file it cannot find stays out.
+pub fn include(text: &str, dtb: &Path, build: &Path, source: &Path) -> String {
+    let mut out = String::new();
+    let dirs = includes(dtb, build, source);
+    splice(text, &preprocessed(dtb), &dirs, &mut out, 0);
+    out
+}
+
+fn splice(text: &str, file: &Path, dirs: &[PathBuf], out: &mut String, depth: usize) {
+    let own = file.parent().map(Path::to_path_buf);
+    // The file and line of the row at hand, as the line markers give them, to come back to.
+    let (mut at, mut line) = (file.to_string_lossy().into_owned(), 1);
+    for l in text.lines() {
+        let name = l.trim().strip_prefix("/include/").map(str::trim_start);
+        let name = name.and_then(|n| source::quoted(n.strip_prefix('"')?));
+        let found = name.filter(|_| depth < 32).and_then(|n| {
+            let p = own
+                .iter()
+                .chain(dirs)
+                .map(|d| d.join(&n))
+                .find(|p| p.is_file())?;
+            Some((std::fs::read_to_string(&p).ok()?, p))
+        });
+        if let Some((text, p)) = found {
+            out.push_str(&format!("# 1 {:?}\n", p.to_string_lossy()));
+            splice(&text, &p, dirs, out, depth + 1);
+            line += 1;
+            out.push_str(&format!("# {line} {at:?}\n"));
+            continue;
+        }
+        match source::marker(l) {
+            Some((n, f)) => (at, line) = (f, n),
+            None => line += 1,
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
 }
 
 /// The preprocessed source Kbuild leaves next to `dtb`: `.<name>.dts.tmp`, each comma in the
@@ -335,7 +387,7 @@ mod tests {
             -i/k/dts/st/ -i/k/inc -Wno-x -E y -@ -d d t ; cat d > e\nsource_a,b.dtb := a.dts\n";
         fs::write(dts.join(".a,b.dtb.cmd"), cmd).unwrap();
         let args = format!(
-            "-q -I dts -O dts -T -T -i/k/dts/st/ -i/k/inc -@ {}\n",
+            "-q -I dts -O dts -T -T -i /k/dts/st/ -i /k/inc -@ {}\n",
             tmp.display()
         );
         assert_eq!(run().unwrap(), args);
@@ -377,6 +429,46 @@ mod tests {
         let err = annotated(&gone.join("a.dtb"), &gone, &src).unwrap_err();
         assert!(matches!(&err, NoOrigins::Build(p) if *p == gone), "{err}");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A file dtc's `/include/` reads, found in the dts's directory of the kernel tree, and one it
+    /// includes beside itself, are layers with their own lines; the rows after an include keep
+    /// theirs.
+    #[test]
+    fn dtc_includes_are_layers() {
+        let root = std::path::absolute(format!(
+            "target/{}-incl-{}",
+            crate::NAME,
+            std::process::id()
+        ));
+        let root = root.unwrap();
+        let (build, src) = (root.join("build"), root.join("src"));
+        let (out, dts) = (
+            build.join("arch/arm/boot/dts"),
+            src.join("arch/arm/boot/dts"),
+        );
+        fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(dts.join("sub")).unwrap();
+        let common = "/ {\n\tpmic {\n\t\treg = <1>;\n\t};\n\t/include/ \"sub/clk.dtsi\"\n};\n";
+        fs::write(dts.join("common.dtsi"), common).unwrap();
+        fs::write(dts.join("sub/clk.dtsi"), "clk {\n\tx;\n};\n").unwrap();
+        let tmp = "# 1 \"/k/b.dts\"\n/dts-v1/;\n/include/ \"common.dtsi\"\n&{/pmic} {\n\ty;\n};\n";
+        let text = include(tmp, &out.join("b.dtb"), &build, &src);
+        fs::remove_dir_all(&root).unwrap();
+        let built = source::Built::new(&text, Path::new("b.dtb"));
+        assert!(built.doc.errors.is_empty(), "{:?}", built.doc.errors);
+        let merged = source::parse("/ { pmic { reg = <1>; y; }; clk { x; }; };");
+        let seen = |path| {
+            let layers = built.layers(&merged, path);
+            let at = layers
+                .iter()
+                .flat_map(|l| &l.props)
+                .map(|p| p.origin.clone().unwrap());
+            at.map(|o| (o.file, o.line)).collect::<Vec<_>>()
+        };
+        let (common, clk) = (dts.join("common.dtsi"), dts.join("sub/clk.dtsi"));
+        assert_eq!(seen("/pmic"), [(common, 3), ("/k/b.dts".into(), 4)]);
+        assert_eq!(seen("/clk"), [(clk, 2)]);
     }
 
     /// An origin through a link, as in `scripts/dtc/include-prefixes`, names the real file.

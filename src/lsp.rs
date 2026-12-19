@@ -298,7 +298,7 @@ impl Server {
             };
             if p.watch.due() && p.watch.look().is_some() {
                 again.push((dir.clone(), true));
-            } else if !s.loading && (p.build.as_ref()).is_some_and(|b| stale(b) != s.stale) {
+            } else if !s.loading && p.build().is_some_and(|b| stale(b) != s.stale) {
                 again.push((dir.clone(), false));
             }
         }
@@ -316,7 +316,7 @@ impl Server {
         let Some(Some(p)) = self.slots.get(dir).map(|s| &s.p) else {
             return;
         };
-        let stale = p.build.as_ref().map(stale).unwrap_or_default();
+        let stale = p.build().map(stale).unwrap_or_default();
         let rows: Vec<(PathBuf, ProblemRow)> = (report::problems(p).rows.into_iter())
             .map(|r| (real(&r.file), r))
             .collect();
@@ -538,7 +538,7 @@ impl Server {
             Some(prop) => prop_hover(p, n, prop, &f),
             None => {
                 let name = (self.candidates.iter())
-                    .find(|c| Some(&c.dir) == p.build.as_ref().map(|b| &b.dir))
+                    .find(|c| Some(&c.dir) == p.build().map(|b| &b.dir))
                     .map_or("", |c| c.name.as_str());
                 node_hover(p, n, &f, line, name)
             }
@@ -557,7 +557,7 @@ impl Server {
         let Some((f, p)) = f.and_then(|f| Some((f.clone(), self.project(&f)?))) else {
             return Vec::new();
         };
-        let Some(b) = p.build.as_ref() else {
+        let Some(b) = p.build() else {
             return Vec::new();
         };
         let overlay = build::edit_overlay(b);
@@ -800,7 +800,7 @@ fn node_hover(p: &Project, n: &Node, f: &Path, line: Option<usize>, name: &str) 
         out += &format!("\n\nUsed by&nbsp;&nbsp;{}", users.join(" · "));
     }
     let (file, line) = line.map_or(last, |l| (f.to_path_buf(), l));
-    let args = json!([{"build": p.build.as_ref().map(|b| &b.dir), "file": file, "line": line}]);
+    let args = json!([{"build": p.build().map(|b| &b.dir), "file": file, "line": line}]);
     let open = format!("command:{NAME}.open?{}", encode(&args.to_string()));
     out + &format!("  \n[Open in {NAME}]({open})&nbsp;&nbsp;build {}", md(name))
 }

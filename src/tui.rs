@@ -258,7 +258,7 @@ impl App {
         }
         match (self.origin(), &self.p.root) {
             (Some(o), Some(root)) => Ok((root.join(&o.file), o.line.max(1))),
-            _ if self.p.build.is_none() => {
+            _ if self.p.build().is_none() => {
                 let line = at.map(|a| a.line);
                 let line = line.or(self.selected().map(|n| n.row + 1));
                 Ok((self.p.dts.clone(), line.unwrap_or(1)))
@@ -748,7 +748,7 @@ impl App {
             let parts: Vec<_> = p.iter().map(|c| c.to_string_lossy()).collect();
             parts[parts.len().saturating_sub(n)..].join("/")
         };
-        let what = match &self.p.build {
+        let what = match self.p.build() {
             Some(b) => Line::from(vec![
                 last(&b.app_dir, 1).into(),
                 " · ".fg(c.muted),
@@ -764,7 +764,7 @@ impl App {
         let errors = &self.p.merged.errors;
         // The problem on the cursor's line, and the key that fixes it.
         let problem = self.cursor_problem(false).map(|p| {
-            let fix = (p.edit.is_some() && self.p.build.is_some())
+            let fix = (p.edit.is_some() && self.p.build().is_some())
                 .then_some("  f fixes it in the overlay");
             Line::from(vec![
                 problems::mark(&c, p.severity),

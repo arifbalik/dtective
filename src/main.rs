@@ -18,7 +18,7 @@ use tui::text::Ink;
 /// The one help text: every command and option.
 fn help() -> String {
     format!(
-        "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE]
+        "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log BUILD-LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
        {NAME} node LABEL|PATH|--all [--prop NAME] [--build DIR] [--json | --format html|svg]
        {NAME} problems [--build DIR] [--json | --format github|html|svg]
        {NAME} pins [--build DIR] [--json | --format html|svg]
@@ -30,22 +30,24 @@ fn help() -> String {
        {NAME} help
 
 commands:
-  (none)         open the explorer on a build, an application with a build/ directory or a file
+  (none)         open the explorer on a Zephyr build, an application with a build/ directory, a
+                 .dtb in a Linux kernel build, a .dtb alone or a devicetree file
   node           a node's files, binding, Kconfig symbols, uses, problems and macros
-  problems       every problem the checks find; exits with 1 when one is an error
-  pins           the pins the nodes claim, conflicts marked
+  problems       every problem the checks find, only dtc's on a .dtb; exits with 1 when one is an
+                 error
+  pins           the pins the nodes claim, conflicts marked (Zephyr builds only)
   board          the memory map, the buses with their devices, the roles /chosen gives
   find           the nodes whose name, label or compatible holds TEXT, that claim pin TEXT,
                  whose registers hold address TEXT (0x...), that sit on bus TEXT or take
                  interrupt TEXT (irq N); exits with 1 when it finds none
   diff           the nodes, status, property values and problems that differ between two builds;
                  exits with 1 when they differ
-  explain        the devicetree errors in a build log, from stdin with - or when piped
-  lsp            the language server for editors, on stdin and stdout
+  explain        the devicetree errors in a Zephyr build log, from stdin with - or when piped
+  lsp            the language server for editors, on stdin and stdout, for Zephyr builds
   help           this text
 
 options:
-  --build DIR    the build, application directory or devicetree file to read (default: .)
+  --build DIR    the build, application directory, .dtb or devicetree file to read (default: .)
   --log FILE     a build log for the Problems panel (default: the build's build.log)
   --at FILE:LINE open on the node, and the property, that this line of a source file writes
   --prop NAME    with node: also what the binding says of this property, and its macros
@@ -243,11 +245,49 @@ fn fail(e: anyhow::Error) -> ExitCode {
 fn load(a: &Args, check: bool) -> anyhow::Result<Project> {
     let dir = a.build.clone().unwrap_or(".".into());
     let mut p = Project::open(&dir, None, &dtective::config::Zephyr::load_default()?)?;
+    // --json gives it in each report's `no_origins`.
+    if let Some(why) = p.no_origins.as_ref().filter(|_| !a.json) {
+        eprintln!("{NAME}: {why}; the tree is read from the blob, without file:line origins");
+    }
     if check {
         p.scan();
         p.check_all();
     }
     Ok(p)
+}
+
+/// Stop `cmd` with one line when `--build` names a .dtb or a kernel build: it reads Zephyr builds.
+fn zephyr_only(a: &Args) -> anyhow::Result<()> {
+    let dir = a.build.clone().unwrap_or(".".into());
+    if !dtective::project::for_zephyr(&dir) {
+        bail!(
+            "{} is for Zephyr builds: {} is not one",
+            a.cmd,
+            dtective::slashed(&dir)
+        );
+    }
+    Ok(())
+}
+
+/// A report as `--json` prints it: first the kind of `tree` it was made from, as
+/// [`Project::tree_kind`] names it, and why a kernel tree was read from its blob when it was. A
+/// node report's `kind` is the node's.
+#[derive(serde::Serialize)]
+struct Tagged<'a, K, N, T> {
+    tree: K,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    no_origins: Option<N>,
+    #[serde(flatten)]
+    report: &'a T,
+}
+
+fn tagged<'a, 'p, T>(p: &'p Project, report: &'a T) -> Tagged<'a, &'static str, &'p str, T> {
+    let (tree, no_origins) = (p.tree_kind(), p.no_origins.as_deref());
+    Tagged {
+        tree,
+        no_origins,
+        report,
+    }
 }
 
 /// `--format html` or `svg`, which `print` and `links` follow.
@@ -290,6 +330,12 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
         "" => {
             let arg = a.words.first().map(PathBuf::from).or(a.build);
             let arg = arg.unwrap_or(".".into());
+            if a.log.is_some() && !dtective::project::for_zephyr(&arg) {
+                bail!(
+                    "--log is for Zephyr builds: {} is not one",
+                    dtective::slashed(&arg)
+                );
+            }
             let mut app = tui::App::open(&arg, a.log, tui::config::Config::load_default()?)?;
             if let Some((file, line)) = a.at {
                 app.go_to_line(&file, line);
@@ -307,7 +353,8 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
                 let r: Vec<_> = (p.merged.walk())
                     .map(|n| report::node(&p, n, prop, &problems))
                     .collect();
-                print(a.json, &r, || {
+                let json: Vec<_> = r.iter().map(|r| tagged(&p, r)).collect();
+                print(a.json, &json, || {
                     let ink = Ink::stdout(a.color);
                     let text = r.iter().map(|r| tui::text::node(ink, &p, r, prop));
                     links(p.root.as_deref(), text.collect::<Vec<_>>().join("\n"))
@@ -318,7 +365,7 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             let n = (p.find(&name))
                 .with_context(|| format!("no node {name} in {}", dtective::slashed(&p.dts)))?;
             let r = report::node(&p, n, prop, &problems);
-            print(a.json, &r, || {
+            print(a.json, &tagged(&p, &r), || {
                 links(
                     p.root.as_deref(),
                     tui::text::node(Ink::stdout(a.color), &p, &r, prop),
@@ -327,8 +374,11 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
         }
         "problems" => {
             let p = load(&a, true)?;
+            if !p.zephyr() {
+                eprintln!("{NAME}: checks beyond dtc's own messages are for Zephyr builds");
+            }
             let r = report::problems(&p);
-            print(a.json, &r, || match a.github {
+            print(a.json, &tagged(&p, &r), || match a.github {
                 true => tui::text::github(&p, &r),
                 false => links(
                     p.root.as_deref(),
@@ -340,9 +390,11 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             }
         }
         "pins" => {
+            zephyr_only(&a)?;
             let p = load(&a, false)?;
             let r = report::pins(&p, &|_| true);
-            print(a.json, &r, || {
+            let json: Vec<_> = r.iter().map(|r| tagged(&p, r)).collect();
+            print(a.json, &json, || {
                 links(
                     p.root.as_deref(),
                     tui::text::pins(Ink::stdout(a.color), &p, &r),
@@ -352,7 +404,7 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
         "board" => {
             let p = load(&a, false)?;
             let r = report::board(&p, &|_| true);
-            print(a.json, &r, || {
+            print(a.json, &tagged(&p, &r), || {
                 tui::text::board(Ink::stdout(a.color), &p, &r)
             });
         }
@@ -360,7 +412,10 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             let p = load(&a, false)?;
             let words: Vec<_> = a.words.iter().map(|w| w.to_string_lossy()).collect();
             let r = report::find(&p, &words.join(" "));
-            print(a.json, &r, || tui::text::find(Ink::stdout(a.color), &p, &r));
+            let json: Vec<_> = r.iter().map(|r| tagged(&p, r)).collect();
+            print(a.json, &json, || {
+                tui::text::find(Ink::stdout(a.color), &p, &r)
+            });
             if r.is_empty() {
                 return Ok(ExitCode::FAILURE);
             }
@@ -369,11 +424,20 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             let [x, y] = [0, 1].map(|i| Some(a.words[i].clone().into()));
             let [x, y] = [x, y].map(|build| Args {
                 build,
+                json: a.json,
                 ..Args::default()
             });
             let (x, y) = (load(&x, true)?, load(&y, true)?);
             let r = report::diff(&x, &y);
-            print(a.json, &r, || {
+            let tree = [x.tree_kind(), y.tree_kind()];
+            let why = [x.no_origins.as_deref(), y.no_origins.as_deref()];
+            let no_origins = why.iter().any(Option::is_some).then_some(why);
+            let json = Tagged {
+                tree,
+                no_origins,
+                report: &r,
+            };
+            print(a.json, &json, || {
                 links(y.root.as_deref(), tui::text::diff(Ink::stdout(a.color), &r))
             });
             if !r.is_empty() {
@@ -385,7 +449,10 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             lsp::run(conn)?;
             io.join()?;
         }
-        _ => explain(a)?,
+        _ => {
+            zephyr_only(&a)?;
+            explain(a)?
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -474,7 +541,14 @@ fn explain(a: Args) -> anyhow::Result<()> {
     };
     let ctx = dtective::explain::Context::load(&dir);
     let r = report::build_log(name, &String::from_utf8_lossy(&bytes), &dir, &ctx);
-    print(a.json, &r, || {
+    // No tree when no build was found to check the log against.
+    let tree = (!ctx.dts.as_os_str().is_empty()).then_some("zephyr");
+    let json = Tagged {
+        tree,
+        no_origins: None::<&str>,
+        report: &r,
+    };
+    print(a.json, &json, || {
         links(None, tui::text::explain(Ink::stdout(a.color), &r))
     });
     Ok(())

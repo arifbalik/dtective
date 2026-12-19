@@ -1,0 +1,37 @@
+# The live walk that dtective sends to "sh -s" over ssh. walk() in live.rs prints the same bytes on the
+# board and parse() there reads both. POSIX sh and busybox only: find, readlink, sort, cat, gzip or zcat.
+# $1 is the root the system is mounted at, empty on a real target.
+R=$1
+echo @devices
+find "$R/sys/devices" -name of_node -type l 2>/dev/null | while IFS= read -r f; do
+	d=${f%/of_node}
+	p=$(readlink "$f")
+	p=${p#*/firmware/devicetree/base}
+	v=
+	if [ -L "$d/driver" ]; then
+		v=$(readlink "$d/driver")
+		v=${v##*/}
+	fi
+	printf '%s\t%s\t%s\n' "${p:-/}" "${d##*/}" "$v"
+done | LC_ALL=C sort
+if t=$(cat "$R/sys/kernel/debug/devices_deferred" 2>/dev/null); then
+	echo @deferred
+	printf '%s\n' "$t"
+else
+	echo '@deferred unreadable'
+fi
+if t=$(gzip -dc 2>/dev/null <"$R/proc/config.gz" || zcat 2>/dev/null <"$R/proc/config.gz"); then
+	echo @config
+	printf '%s\n' "$t"
+else
+	echo '@config absent'
+fi
+f=$R/sys/firmware/fdt
+if [ -r "$f" ]; then
+	echo @fdt
+	exec cat "$f"
+elif [ -e "$f" ]; then
+	echo '@fdt denied'
+else
+	echo '@fdt absent'
+fi

@@ -1,6 +1,6 @@
-//! A Zephyr build, or a devicetree file opened alone, as dtective reads it: the merged tree, the
-//! files that build it, the bindings, the build's scans and what the checks found. The TUI and
-//! the command line both start here.
+//! A Zephyr build, a kernel build, or a devicetree file opened alone, as dtective reads it: the
+//! merged tree, the files that build it, the bindings, the build's scans and what the checks
+//! found. The TUI and the command line both start here.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 
 use crate::binding::{self, Binding};
 use crate::build::{self, Build};
@@ -18,12 +18,18 @@ use crate::conflict::{self, Claim};
 use crate::effect;
 use crate::explain::{self, Explained};
 use crate::kconfig;
+use crate::kernel::{self, Kernel};
 use crate::kind;
 use crate::source::{self, Built, Doc, Node, Property, squash};
 use crate::usage::{self, How, Index, Use};
 
 pub struct Project {
-    pub build: Option<Build>,
+    /// Where the tree comes from.
+    pub tree: Tree,
+    /// What surrounds the tree.
+    pub context: Context,
+    /// Why a kernel tree is read from its blob, without its origins.
+    pub no_origins: Option<String>,
     /// The directory or file opened, which a reload discovers the build from again.
     opened: PathBuf,
     /// The files whose change on disk reloads.
@@ -31,7 +37,7 @@ pub struct Project {
     /// West workspace: origin comment paths are relative to it.
     pub root: Option<PathBuf>,
     pub binding_dirs: Vec<PathBuf>,
-    /// The merged `zephyr.dts`, or the file opened alone.
+    /// The merged `zephyr.dts`, the `.dtb` of a kernel build, or the file opened alone.
     pub dts: PathBuf,
     pub merged_text: String,
     /// The tree's document.
@@ -63,6 +69,116 @@ pub struct Project {
     cmake: OnceCell<BTreeMap<String, String>>,
     /// Source files read for their blocks and values as written; `None` when one does not read.
     written: RefCell<HashMap<PathBuf, Option<(String, Doc)>>>,
+}
+
+/// Where a tree comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tree {
+    /// Devicetree source: Zephyr's merged `zephyr.dts`, origins in its comments, or a file
+    /// opened alone.
+    Dts,
+    /// dtc's annotated text (`dtc -T -T`) of a kernel build's `.dtb`, origins in its comments.
+    Annotated,
+    /// A flattened devicetree blob, without origins.
+    Blob,
+}
+
+/// What surrounds a tree.
+#[derive(Debug, Clone)]
+pub enum Context {
+    Zephyr(Build),
+    Kernel(Kernel),
+    /// A file opened alone.
+    Alone,
+}
+
+/// Where the tree for `arg` comes from and what surrounds it: a Zephyr build or application
+/// directory, a `.dtb` in a kernel build, a blob alone, or a source file alone. A kernel build
+/// directory given alone is an error that lists its devicetrees.
+pub fn locate(arg: &Path) -> Result<(Tree, PathBuf, Context)> {
+    if arg.is_file() {
+        return Ok(match kernel::is_blob(arg) {
+            true => match kernel::of(arg) {
+                Some(k) => (Tree::Annotated, arg.into(), Context::Kernel(k)),
+                None => (Tree::Blob, arg.into(), Context::Alone),
+            },
+            false if arg.extension().is_some_and(|e| e == "dtb") => {
+                bail!("{}: not a devicetree blob", crate::slashed(arg))
+            }
+            false => (Tree::Dts, arg.into(), Context::Alone),
+        });
+    }
+    if let Some(k) = kernel::at(arg) {
+        let shown = crate::slashed(arg);
+        let all = kernel::dtbs(&k);
+        if all.is_empty() {
+            bail!(
+                "{shown}: this kernel build has no devicetree built yet; build them with the make \
+                 line that configured it, then open one:\n  {}",
+                kernel::make_dtbs(&k)
+            );
+        }
+        let all: Vec<String> = all
+            .iter()
+            .map(|d| format!("  {}", crate::slashed(d)))
+            .collect();
+        bail!(
+            "{shown}: a kernel build; open one of its devicetrees:\n{}",
+            all.join("\n")
+        );
+    }
+    let b = build::discover(arg)?;
+    Ok((Tree::Dts, b.dts.clone(), Context::Zephyr(b)))
+}
+
+/// Whether `arg` is for the commands that read Zephyr builds only: not a blob, nor a kernel
+/// build directory or one inside it.
+pub fn for_zephyr(arg: &Path) -> bool {
+    let abs = dunce::canonicalize(arg).unwrap_or_else(|_| arg.into());
+    !kernel::is_blob(arg) && abs.ancestors().all(|d| kernel::at(d).is_none())
+}
+
+/// The text of the tree at `path` read as `tree`, and its parse; a kernel tree whose annotated
+/// text cannot be read is read from its blob, with why.
+fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
+    let shown = || crate::slashed(path);
+    let blob = || blob(&fs::read(path).with_context(shown)?).with_context(shown);
+    Ok(match (tree, context) {
+        (Tree::Dts, _) => {
+            let text = fs::read_to_string(path).with_context(shown)?;
+            (Tree::Dts, source::parse(&text), text, None)
+        }
+        (Tree::Annotated, Context::Kernel(k)) => match annotated(path, k) {
+            Ok((text, doc)) => (Tree::Annotated, doc, text, None),
+            Err(e) => {
+                let (text, doc) = blob().map_err(|b| anyhow::anyhow!("{e:#}; as a blob: {b:#}"))?;
+                (Tree::Blob, doc, text, Some(format!("{e:#}")))
+            }
+        },
+        _ => {
+            let (text, doc) = blob()?;
+            (Tree::Blob, doc, text, None)
+        }
+    })
+}
+
+/// A tree as [`read`] gives it: how it was read, its parse and text, and why a kernel tree has no
+/// origins.
+type Read = (Tree, Doc, String, Option<String>);
+
+/// Seam for row 1a, replaced when its reader merges: the annotated text of `dtb` in kernel build
+/// `k` (dtc `-T -T` on the build's `.<name>.dtb.dts.tmp`), and its parse with every node's and
+/// property's origin.
+fn annotated(dtb: &Path, k: &Kernel) -> Result<(String, Doc)> {
+    let _ = (dtb, k);
+    bail!("the reader of dtc's annotated text is not merged yet")
+}
+
+/// Seam for row 1b, replaced when its reader merges: a flattened devicetree as source text, and
+/// its parse.
+fn blob(bytes: &[u8]) -> Result<(String, Doc)> {
+    let _ = bytes;
+    bail!("the devicetree blob reader is not merged yet")
 }
 
 /// What dtc and the build log need, owned, so that they can run on another thread.
@@ -106,40 +222,48 @@ impl Note {
 }
 
 impl Project {
-    /// A build or application directory opens the merged tree; a file opens alone. `log` is a build
-    /// log to explain, else the build directory's `build.log` when there is one. The build is not
-    /// scanned and not checked yet.
+    /// A build or application directory opens the merged tree, a `.dtb` in a kernel build that
+    /// build's tree; a file opens alone. `log` is a build log to explain, else the build
+    /// directory's `build.log` when there is one. The build is not scanned and not checked yet.
     pub fn open(arg: &Path, log: Option<PathBuf>, cfg: &config::Zephyr) -> Result<Self> {
+        // Row 4 recognises its blob sources here, before the path is resolved: `ssh:HOST` and
+        // /sys/firmware/fdt, read as Tree::Blob with Context::Alone; `for_zephyr` says no to them.
         let arg = dunce::canonicalize(arg).with_context(|| crate::slashed(arg))?;
-        let build = if arg.is_file() {
-            None
-        } else {
-            Some(build::discover(&arg)?)
+        let (tree, dts, context) = locate(&arg)?;
+        let (tree, merged, text, no_origins) = read(tree, &dts, &context)?;
+        let build = match &context {
+            Context::Zephyr(b) => Some(b),
+            _ => None,
         };
-        let dts = build.as_ref().map_or(arg.clone(), |b| b.dts.clone());
-        let text = fs::read_to_string(&dts).with_context(|| crate::slashed(&dts))?;
-        let root = (cfg.workspace.clone())
-            .or_else(|| build.as_ref()?.west_root.clone())
-            .or_else(|| Some(dts.ancestors().find(|d| d.join(".west").is_dir())?.into()));
-        let binding_dirs = match &build {
-            Some(b) => b.binding_dirs.clone(),
-            None => (cfg.base.clone())
+        let root = match &context {
+            Context::Kernel(k) => Some(k.source.clone()),
+            _ if tree == Tree::Blob => None,
+            _ => (cfg.workspace.clone())
+                .or_else(|| build?.west_root.clone())
+                .or_else(|| Some(dts.ancestors().find(|d| d.join(".west").is_dir())?.into())),
+        };
+        let binding_dirs = match &context {
+            Context::Zephyr(b) => b.binding_dirs.clone(),
+            _ if tree != Tree::Dts => Vec::new(),
+            _ => (cfg.base.clone())
                 .or_else(|| Some(root.as_ref()?.join("zephyr")))
                 .map(|b| vec![b.join("dts/bindings")])
                 .unwrap_or_default(),
         };
-        let saved = build.as_ref().map(|b| b.dir.join("build.log"));
+        let saved = build.map(|b| b.dir.join("build.log"));
         let mut p = Project {
             opened: arg,
             watch: Watch::default(),
             binding_index: binding::Index::new(&binding_dirs),
-            stale: build.as_ref().map_or(0, |b| build::stale(b).len()),
+            stale: build.map_or(0, |b| build::stale(b).len()),
             log: log.or(saved.filter(|l| l.is_file())),
-            merged: source::parse(&text),
+            merged,
             merged_text: text,
             built: Built::default(),
             base: cfg.base.clone(),
-            build,
+            tree,
+            context,
+            no_origins,
             root,
             binding_dirs,
             dts,
@@ -159,9 +283,42 @@ impl Project {
         Ok(p)
     }
 
-    /// The build's `zephyr.dts.pre`, else the merged text as the one file.
+    /// The Zephyr build, when the tree is one's.
+    pub fn build(&self) -> Option<&Build> {
+        match &self.context {
+            Context::Zephyr(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Whether Zephyr's checks and tools apply: the tree is devicetree source, of a Zephyr build
+    /// or opened alone, not a kernel's or a blob.
+    pub fn zephyr(&self) -> bool {
+        self.tree == Tree::Dts
+    }
+
+    /// What `--json` reports name the tree in their `tree` field: `zephyr` for a Zephyr build,
+    /// `linux` for a kernel build, `dts` for a source file alone and `dtb` for a blob alone.
+    pub fn tree_kind(&self) -> &'static str {
+        match (&self.context, self.tree) {
+            (Context::Zephyr(_), _) => "zephyr",
+            (Context::Kernel(_), _) => "linux",
+            (Context::Alone, Tree::Blob) => "dtb",
+            (Context::Alone, _) => "dts",
+        }
+    }
+
+    /// The preprocessed source: a Zephyr build's `zephyr.dts.pre`, a kernel build's
+    /// `.<name>.dtb.dts.tmp`, else the merged text as the one file.
     fn read_built(&mut self) {
-        let pre = (self.build.as_ref()).map(|b| b.dir.join("zephyr/zephyr.dts.pre"));
+        let pre = match &self.context {
+            Context::Zephyr(b) => Some(b.dir.join("zephyr/zephyr.dts.pre")),
+            Context::Kernel(_) => (self.dts.file_name()).map(|n| {
+                let name = format!(".{}.dts.tmp", n.to_string_lossy());
+                self.dts.with_file_name(name)
+            }),
+            Context::Alone => None,
+        };
         self.built = match pre.and_then(|p| fs::read_to_string(p).ok()) {
             Some(t) => Built::new(&t, &self.dts),
             None => Built::new(&self.merged_text, &self.dts),
@@ -172,7 +329,7 @@ impl Project {
     /// Discover the build again and read the merged tree and the files that build it, and say
     /// which nodes the new tree changed; an error leaves the old tree.
     pub fn reload(&mut self) -> Result<HashSet<String>, String> {
-        if let Some(old) = &self.build {
+        if let Context::Zephyr(old) = &self.context {
             let b = build::discover(&self.opened).map_err(|e| format!("{e:#}"))?;
             let saved = |b: &Build| b.dir.join("build.log");
             // A log the build wrote follows the build; one given at the start stays.
@@ -180,22 +337,25 @@ impl Project {
             self.log = given.or(Some(saved(&b)).filter(|l| l.is_file()));
             (self.dts, self.binding_dirs) = (b.dts.clone(), b.binding_dirs.clone());
             self.stale = build::stale(&b).len();
-            self.build = Some(b);
+            self.context = Context::Zephyr(b);
         }
         // Stamped before they are read, so a change made while reading is seen again.
         self.watch.add(self.inputs());
-        let read = fs::read_to_string(&self.dts);
-        let mut changed = HashSet::new();
-        if let Ok(t) = &read {
-            let old = std::mem::replace(&mut self.merged, source::parse(t));
-            (changed, self.merged_text) = (self.merged.changed(&old), t.clone());
-        }
+        // A kernel tree read from its blob tries its annotated text again.
+        let tree = match self.context {
+            Context::Kernel(_) => Tree::Annotated,
+            _ => self.tree,
+        };
+        let changed = read(tree, &self.dts, &self.context).map(|(tree, doc, text, why)| {
+            let old = std::mem::replace(&mut self.merged, doc);
+            (self.tree, self.merged_text, self.no_origins) = (tree, text, why);
+            self.merged.changed(&old)
+        });
         (self.kinds, self.cmake) = (OnceCell::new(), OnceCell::new());
         self.binding_index = binding::Index::new(&self.binding_dirs);
         self.bindings = OnceCell::new();
         self.read_built();
-        read.map(|_| changed)
-            .map_err(|e| format!("{}: {e}", crate::slashed(&self.dts)))
+        changed.map_err(|e| format!("{e:#}"))
     }
 
     /// The files a new build rewrites, which a reload reads again: the merged tree, the build
@@ -203,7 +363,7 @@ impl Project {
     pub fn inputs(&self) -> Vec<PathBuf> {
         let mut out = vec![self.dts.clone()];
         out.extend(self.log.clone());
-        if let Some(b) = &self.build {
+        if let Some(b) = self.build() {
             let gen_h = "zephyr/include/generated/zephyr/devicetree_generated.h";
             let files = [
                 gen_h,
@@ -218,7 +378,7 @@ impl Project {
 
     /// The build directory, the Zephyr tree and the application, as the build scans take them.
     pub fn scan_args(&self) -> Option<Scan> {
-        let b = self.build.as_ref()?;
+        let b = self.build()?;
         let base = self.base.clone().unwrap_or(b.zephyr_base.clone());
         let (dir, app) = (b.dir.clone(), b.app_dir.clone());
         Some(Scan { dir, base, app })
@@ -234,8 +394,33 @@ impl Project {
         self.recheck_ready();
     }
 
-    /// Check the merged tree; dtc and the build log are left to the returned [`Slow`].
+    /// Check the merged tree, beyond dtc only for Zephyr; dtc and the build log are left to the
+    /// returned [`Slow`].
     pub fn check(&mut self) -> Slow {
+        let found = match self.zephyr() {
+            true => self.zephyr_checks(),
+            false => Vec::new(),
+        };
+        (self.checks, self.dtc, self.explained) = (found, None, None);
+        let dir = match self.build() {
+            Some(b) => b.dir.clone(),
+            None => (self.log.as_ref())
+                .and_then(|l| l.parent())
+                .unwrap_or(Path::new("."))
+                .into(),
+        };
+        Slow {
+            text: self.merged_text.clone(),
+            log: (self.log.clone()).filter(|_| self.build().is_none() && self.zephyr()),
+            dir,
+            dts: self.dts.clone(),
+            root: self.root.clone().unwrap_or_default(),
+        }
+    }
+
+    /// The checks of a Zephyr tree: bindings, references, pin conflicts, writes that do nothing
+    /// and devices not ready.
+    fn zephyr_checks(&self) -> Vec<Problem> {
         let overlay = self.overlay();
         let mut found = check::check(&self.merged, &self.binding_index, &overlay);
         found.extend(conflict::problems(&self.merged, &|n| self.node_binding(n)));
@@ -266,7 +451,7 @@ impl Project {
                 }
             }
         }
-        if let (Some(b), Some(root)) = (&self.build, &self.root) {
+        if let (Some(b), Some(root)) = (self.build(), &self.root) {
             found.extend(effect::overrides(
                 b,
                 &self.built,
@@ -282,21 +467,7 @@ impl Project {
         if !self.has_bindings() {
             found.retain(|p| p.kind != Check::Binding);
         }
-        (self.checks, self.dtc, self.explained) = (found, None, None);
-        let dir = match &self.build {
-            Some(b) => b.dir.clone(),
-            None => (self.log.as_ref())
-                .and_then(|l| l.parent())
-                .unwrap_or(Path::new("."))
-                .into(),
-        };
-        Slow {
-            text: self.merged_text.clone(),
-            log: self.log.clone().filter(|_| self.build.is_none()),
-            dir,
-            dts: self.dts.clone(),
-            root: self.root.clone().unwrap_or_default(),
-        }
+        found
     }
 
     /// Check every check, dtc and the build log included, here and now.
@@ -310,7 +481,7 @@ impl Project {
     /// [`Slow::run`] explains it.
     fn explain_log(&mut self) {
         let (Some(_), Some(log), Some(_), Some(_)) =
-            (&self.build, &self.log, &self.index, &self.kconfig)
+            (self.build(), &self.log, &self.index, &self.kconfig)
         else {
             return;
         };
@@ -340,7 +511,7 @@ impl Project {
 
     /// The overlay a fix goes to, relative to the workspace.
     fn overlay(&self) -> PathBuf {
-        let o = (self.build.as_ref()).map_or(self.dts.clone(), build::edit_overlay);
+        let o = self.build().map_or(self.dts.clone(), build::edit_overlay);
         PathBuf::from(self.rel(&o))
     }
 
@@ -362,7 +533,7 @@ impl Project {
         let mut found = Vec::new();
         self.checks.retain(|p| p.kind != Check::Boot);
         // Which disabled nodes the build reads is known only now; the order is that of check.
-        if let (Some(b), Some(root)) = (&self.build, &self.root) {
+        if let (Context::Zephyr(b), Some(root)) = (&self.context, &self.root) {
             self.checks.retain(|p| p.kind != Check::Override);
             found.extend(effect::overrides(
                 b,
@@ -420,7 +591,7 @@ impl Project {
     /// `DT_PROP|/soc/serial@40004400|reg` is `1073759232;1024`. Empty without that file.
     pub fn cmake(&self) -> &BTreeMap<String, String> {
         self.cmake.get_or_init(|| {
-            let file = (self.build.as_ref()).map(|b| b.dir.join("zephyr/edt.pickle.cmake"));
+            let file = self.build().map(|b| b.dir.join("zephyr/edt.pickle.cmake"));
             (file.and_then(|f| fs::read_to_string(f).ok()))
                 .map_or_else(BTreeMap::new, |t| cmake_file(&t))
         })
@@ -429,7 +600,7 @@ impl Project {
     /// The Kconfig index for `n`, else why there is none.
     pub fn kconfig_for(&self, n: &Node) -> Result<&kconfig::Index, Note> {
         match &self.kconfig {
-            _ if self.build.is_none() => Err(Note::new(
+            _ if self.build().is_none() => Err(Note::new(
                 "The Kconfig link needs a build: open a build directory.",
             )),
             None => Err(Note::new("Reading the Kconfig files.")),
@@ -463,7 +634,7 @@ impl Project {
     pub fn kinds(&self) -> &HashMap<String, kind::Kind> {
         self.kinds.get_or_init(|| {
             let folder = |c: &str| self.binding_index.folder(c);
-            let app = self.build.as_ref().map(|b| b.app_dir.as_path());
+            let app = self.build().map(|b| b.app_dir.as_path());
             kind::kinds(&self.merged, &folder, &|c| self.binding_of(c), app)
         })
     }
@@ -471,7 +642,7 @@ impl Project {
     /// Every pin claim, the Nordic functions read once, other functions from the macros the
     /// pinctrl files write.
     pub fn claims(&self) -> Vec<Claim<'_>> {
-        let functions = self.functions.get_or_init(|| match &self.build {
+        let functions = self.functions.get_or_init(|| match self.build() {
             Some(b) => crate::pin::nrf_functions(&b.zephyr_base),
             None => HashMap::new(),
         });
@@ -734,6 +905,74 @@ mod tests {
         (dir, p)
     }
 
+    /// A `.dtb` in a kernel build is that build's annotated tree, one alone a blob; the build
+    /// directory alone lists its devicetrees, and only source text is for Zephyr. The readers
+    /// are not merged yet, so opening a `.dtb` says which one is missing.
+    #[test]
+    fn locate_trees() {
+        let dir =
+            std::env::temp_dir().join(format!("{}-locate-{}", crate::NAME, std::process::id()));
+        let st = dir.join("out/arch/arm64/boot/dts/st");
+        fs::create_dir_all(&st).unwrap();
+        let config = "#\n# Automatically generated file; DO NOT EDIT.\n# Linux/arm64 6.12 Kernel Configuration\n";
+        fs::write(dir.join("out/.config"), config).unwrap();
+        let magic = kernel::MAGIC;
+        let (dtb, alone, dts) = (st.join("b.dtb"), dir.join("alone.dtb"), dir.join("a.dts"));
+        fs::write(&dtb, magic).unwrap();
+        fs::write(&alone, magic).unwrap();
+        fs::write(&dts, "/dts-v1/;\n/ { };\n").unwrap();
+        let kind = |p: &Path| locate(p).map(|(t, _, c)| (t, matches!(c, Context::Kernel(_))));
+        let (in_build, blob) = (kind(&dtb).unwrap(), kind(&alone).unwrap());
+        let (source, listed) = (kind(&dts).unwrap(), kind(&dir.join("out")).unwrap_err());
+        let zephyr = [&dtb, &alone, &dts, &dir.join("out")].map(|p| for_zephyr(p));
+        let opened = Project::open(&alone, None, &config::Zephyr::default()).err();
+        let p = Project::open(&dts, None, &config::Zephyr::default()).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(in_build, (Tree::Annotated, true));
+        assert_eq!(blob, (Tree::Blob, false));
+        assert_eq!(source, (Tree::Dts, false));
+        let want = format!("devicetrees:\n  {}", crate::slashed(&dtb));
+        assert!(listed.to_string().ends_with(&want), "{listed}");
+        assert_eq!(zephyr, [false, false, true, false]);
+        assert!(format!("{:#}", opened.unwrap()).contains("blob reader is not merged yet"));
+        assert_eq!((p.tree_kind(), p.zephyr()), ("dts", true));
+    }
+
+    /// A tree in a kernel build is named `linux`, gets dtc's messages only, takes its built
+    /// file from the build's `.<name>.dts.tmp`, and a reload tries the annotated text again
+    /// after a fall back to the blob. The readers are not merged yet, so the tree is a
+    /// source file's, moved into a kernel build.
+    #[test]
+    fn kernel_tree() {
+        let dts = "/dts-v1/;\n/ {\n a: a { status = \"disabled\"; };\n b { p = <&a>; };\n};\n";
+        let (dir, mut p) = alone("kernel-tree", dts, &[]);
+        p.check();
+        assert!(
+            !p.checks.is_empty(),
+            "a Zephyr check finds the disabled reference"
+        );
+        let st = dir.join("out/arch/arm/boot/dts/st");
+        fs::create_dir_all(&st).unwrap();
+        let tmp = "/dts-v1/;\n/ {\n from-tmp { };\n};\n";
+        fs::write(st.join(".b.dtb.dts.tmp"), tmp).unwrap();
+        fs::write(st.join("b.dtb"), kernel::MAGIC).unwrap();
+        let k = Kernel {
+            dir: dir.join("out"),
+            source: dir.clone(),
+            arch: "arm".into(),
+        };
+        (p.tree, p.context, p.dts) = (Tree::Blob, Context::Kernel(k), st.join("b.dtb"));
+        p.check();
+        p.read_built();
+        let built = p.built.doc.find_path("/from-tmp").is_some();
+        let reloaded = p.reload().unwrap_err();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((p.tree_kind(), p.zephyr(), built), ("linux", false, true));
+        assert!(p.checks.is_empty(), "{:?}", p.checks);
+        let want = "annotated text is not merged yet; as a blob: ";
+        assert!(reloaded.contains(want), "{reloaded}");
+    }
+
     /// A sensor on an SPI controller has the SPI variant of its binding, as the checks pick it.
     #[test]
     fn binding_by_bus() {
@@ -943,7 +1182,7 @@ mod tests {
         fs::write(build.join("CMakeCache.txt"), &cache).unwrap();
         let mut p = Project::open(&dir, None, &config::Zephyr::default()).unwrap();
         let before = (
-            p.build.as_ref().unwrap().overlays.len(),
+            p.build().unwrap().overlays.len(),
             p.binding_dirs.len(),
             p.log.clone(),
         );
@@ -959,7 +1198,7 @@ mod tests {
         .unwrap();
         p.reload().unwrap();
         let again = p.watch.look();
-        let b = p.build.clone().unwrap();
+        let b = p.build().unwrap().clone();
         let log = p.log.clone();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(before, (0, 1, None));

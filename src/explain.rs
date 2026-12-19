@@ -147,7 +147,7 @@ impl Context {
 /// Every devicetree error in `log`, checked against the open project `p` and its build: its tree,
 /// its scans and its workspace, else the parent of the Zephyr tree. Nothing without a build.
 pub fn in_project(log: &str, p: &Project) -> Vec<Explained> {
-    let Some(b) = &p.build else {
+    let Some(b) = p.build() else {
         return Vec::new();
     };
     let ctx = Context {

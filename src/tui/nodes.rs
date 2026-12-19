@@ -770,7 +770,12 @@ impl App {
                 true => "✗ ".fg(colors.error),
                 false => "  ".into(),
             };
-            let who = c.label.as_ref().unwrap_or(&c.node);
+            // A kernel tree's node without a label by its name, as the Pins rows show it.
+            let who = match (&c.label, self.p.zephyr()) {
+                (Some(l), _) => l,
+                (None, true) => &c.node,
+                (None, false) => &c.who,
+            };
             let mut what: Vec<&str> = c.function.as_deref().into_iter().collect();
             what.push(&c.property);
             what.extend(c.state.as_deref().filter(|s| *s != "default"));
@@ -996,6 +1001,12 @@ pub(super) fn board_rows(
         .collect();
     let bad: Vec<_> = pins.iter().filter(|r| r.conflict).collect();
     kids.extend(bad.iter().map(|r| pin(r)));
+    // What a tree that is not Zephyr's leaves out of its pins, one line each, first; with no
+    // pins, as the text board gives none, there is no Pins part.
+    let notes = report::pin_notes(p)
+        .into_iter()
+        .filter(|_| !pins.is_empty());
+    kids.splice(0..0, notes.map(|n| row(n.fg(c.muted).into(), To::None)));
     let mut line = vec![
         "Pins".fg(c.gpio).bold(),
         format!(" · {} used", pins.len()).fg(c.muted),
@@ -1141,9 +1152,9 @@ pub(super) fn pin_line(
         if i > 0 {
             sp.push(" · ".fg(colors.muted));
         }
-        // A GPIO LED or key goes without the word gpios.
+        // A GPIO LED or key goes without the word gpios, a kernel regulator without gpio.
         let mut s = String::new();
-        if c.what != "gpios" {
+        if !matches!(c.what.as_str(), "gpios" | "gpio") {
             s = format!(" {}", c.what);
         }
         if let Some(st) = c.state.as_deref().filter(|s| *s != "default") {

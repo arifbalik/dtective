@@ -20,7 +20,7 @@ JOBS=$(setting WIDE_JOBS 16)
 # Paths, numbers and quoted names left out of a message, so that messages of one kind count together.
 generic() { sed -E 's|/[^ :,;]*|…|g; s/"[^"]*"/"…"/g; s/`[^`]*`/`…`/g; s/\b(0x[0-9a-f]+|[0-9]+)\b/N/g'; }
 
-# One dtb: both commands with --json, their exit status, milliseconds and stderr, then the fact
+# One dtb: each command with --json, their exit status, milliseconds and stderr, then the fact
 # lines of facts.
 scan_one() {
 	local build=$1 dtb=$2 rel res
@@ -28,11 +28,11 @@ scan_one() {
 	res="$OUT/results/$(basename "$build")/${rel//\//:}"
 	mkdir -p "$res"
 	: >"$res/runs"
-	for cmd in "node --all" problems; do
+	for cmd in "node --all" problems pins; do
 		local file=${cmd%% *} start status=0
 		start=$(date +%s%N)
 		# shellcheck disable=SC2086
-		"$BIN" $cmd --build "$dtb" --json >"$res/$file.json" 2>"$res/$file.err" || status=$?
+		"$BIN" $cmd --build "$dtb" --json </dev/null >"$res/$file.json" 2>"$res/$file.err" || status=$?
 		echo "$file $status $((($(date +%s%N) - start) / 1000000))" >>"$res/runs"
 	done
 	{
@@ -48,21 +48,24 @@ scan_one() {
 		jq -r '.rows[] | select(.group == "syntax") | "syntax error\t" + .message' "$res/problems.json" \
 			2>/dev/null | generic
 		jq -r '.rows[] | "problem\t\(.group) \(.severity)"' "$res/problems.json" 2>/dev/null
+		jq -r 'if length == 0 then "pins\tnone used" else empty end' "$res/pins.json" 2>/dev/null
 		# Nodes and properties against the blob as dtc reads it back: a parse error in the annotated
 		# text leaves some out, and the command line shows no parse errors. The properties are those
 		# in effect in the node's file rows, so the ones dtc makes and no source has are left out on
-		# both sides: phandle and the contents of __symbols__ and the fixup nodes.
+		# both sides: phandle and the contents of __symbols__ and the fixup nodes. A tree read from the
+		# blob has no file rows, so only its nodes count.
 		local blob
 		blob=$("$build/scripts/dtc/dtc" -q -I dtb -O dts "$dtb" 2>/dev/null) || return 0
 		jq -r --argjson nodes "$(grep -c '{$' <<<"$blob")" --argjson props "$(awk '
 			/^\t__[a-z_]+__ \{$/ { skip = 1 } skip && /^\t\};$/ { skip = 0; next }
 			!skip && /^\t.*;$/ && !/^\t*\};$/ && !/^\t*phandle = / { n++ } END { print n + 0 }' <<<"$blob")" '
 			length as $n
+			| (.[0].no_origins != null) as $blob
 			| ([.[] | select(.path | startswith("/__") | not)
 				| [.files.layers[] | .added[], .changed[] | select(.in_effect) | .name] | unique - ["phandle"]
 				| length] | add) as $p
 			| if $n != $nodes then "tree unlike the blob\t\($n - $nodes) nodes" else empty end,
-			  if $p < $props then "tree unlike the blob\tfewer properties"
+			  if $blob then empty elif $p < $props then "tree unlike the blob\tfewer properties"
 			  elif $p > $props then "tree unlike the blob\tmore properties" else empty end' \
 			"$res/node.json" 2>/dev/null
 	} >"$res/facts"
@@ -108,7 +111,7 @@ summary() {
 			sort -t$'\t' -k1,1 -k2,2nr -k3,3 |
 			awk -F'\t' '$1 != last { printf "\n%s\n", $1; last = $1 } { printf "%7d  %s\n", $2, $3 }'
 		echo
-		echo "slowest dtbs, milliseconds for both commands"
+		echo "slowest dtbs, milliseconds for the three commands"
 		for d in "$b"/*/; do awk -v id="$(basename "$d")" '{ t += $3 } END { print t, id }' "$d/runs"; done |
 			sort -rn | head -10 | awk '{ printf "%7d  %s\n", $1, $2 }'
 		echo

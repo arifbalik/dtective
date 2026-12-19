@@ -42,18 +42,41 @@ static DECLARE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// An `amba_id` table definition: its name, up to the `{` that opens it.
+static AMBA_TABLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"amba_id\s+(?:__\w+\s+)*(\w+)\s*\[[^\]]*\][^=;{]*=\s*\{").unwrap()
+});
+
+/// One `{ .id = 0x…, .mask = 0x…, … }` entry of an `amba_id` table, with literal numbers.
+static AMBA_ENTRY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{[^{}]*?\.id\s*=\s*0x([0-9a-fA-F]+)[^{}]*?\.mask\s*=\s*0x([0-9a-fA-F]+)[^{}]*\}")
+        .unwrap()
+});
+
+/// An entry of an `amba_id` table written through a macro that takes the id first, such as
+/// CoreSight's `CS_AMBA_ID(0x000bb956)`. The macro's mask is not read, so the id must match whole.
+static AMBA_MACRO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b[A-Z_][A-Z0-9_]*\s*\(\s*0x([0-9a-fA-F]+)").unwrap());
+
 /// The compiled sources of a kernel build, read once and reused for every node.
 #[derive(Debug, Default)]
 pub struct Index {
     build: PathBuf,
     source: PathBuf,
+    /// The build's `ARCH`: the other architectures' code is not searched.
+    arch: Option<String>,
     /// Compatible to the compiled match-table entries that hold it, by source and line.
     tables: HashMap<String, Vec<Entry>>,
+    /// The `amba_id` entries, by source and line, with their id and mask.
+    amba: Vec<(u32, u32, Entry)>,
     /// Object (relative to the build) to the module object it is linked into, from the `*.mod`
     /// lists.
     modules: HashMap<PathBuf, PathBuf>,
     /// `.config` values by name without `CONFIG_`.
     config: HashMap<String, Value>,
+    /// The build compiled C sources: one that only ran `make dtbs` did not, so whether it would
+    /// build a driver is not known.
+    pub compiled: bool,
 }
 
 /// A match-table entry: the source, the compatible's 1-based line and the object built from it.
@@ -63,6 +86,15 @@ struct Entry {
     line: usize,
     via: String,
     object: PathBuf,
+    /// The id of an `amba_id` entry.
+    amba: Option<u32>,
+}
+
+/// What a match-table entry matches: a compatible, or an AMBA peripheral id under a mask.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    Compatible(String),
+    Amba(u32, u32),
 }
 
 /// The drivers for one compatible of a node.
@@ -77,7 +109,7 @@ pub struct Match {
 pub struct Driver {
     /// The source file, canonical, so `used_by` and `search` give one path for one file.
     pub source: PathBuf,
-    /// The 1-based line of the compatible in the source.
+    /// The 1-based line of the compatible, or of the AMBA id, in the source.
     pub line: usize,
     /// The `of_device_id` table holding it, such as `stm32_match`, or the `*_DECLARE` macro.
     pub via: String,
@@ -95,6 +127,28 @@ pub struct Driver {
     /// The module (`.ko`, relative to the build) the object is linked into; `None` when it is
     /// built in or not compiled.
     pub module: Option<PathBuf>,
+    /// The id of the `amba_id` entry that matches the device, for a driver of an AMBA device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amba_id: Option<u32>,
+}
+
+/// What [`Index::search`] finds in the whole source tree.
+#[derive(Debug, Clone, Default)]
+pub struct Searched {
+    /// The drivers of each compatible, compiled or not, in the order asked.
+    pub matches: Vec<Match>,
+    /// The drivers of each AMBA peripheral id asked, compiled or not.
+    pub amba: Vec<(u32, Vec<Driver>)>,
+    /// The lines that name a compatible in quotes outside a match table, by source and line.
+    pub named: Vec<Named>,
+}
+
+/// A line of C that names a compatible in quotes, outside any match table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Named {
+    pub source: PathBuf,
+    pub line: usize,
+    pub compatible: String,
 }
 
 /// One Makefile line naming the object, its composite or its directory.
@@ -106,6 +160,8 @@ pub struct Gate {
     /// The variable assigned, such as `obj-$(CONFIG_SERIAL_STM32)` or `caam_jr-y`.
     pub var: String,
     pub cond: Cond,
+    /// The line as written, continuations joined and whitespace squashed.
+    pub text: String,
 }
 
 /// The condition in a Makefile variable name.
@@ -142,6 +198,7 @@ impl Index {
         let mut index = Index {
             build: build.to_owned(),
             source: dunce::canonicalize(source).unwrap_or_else(|_| source.to_owned()),
+            arch: crate::kernel::at(build).map(|k| k.arch),
             config: crate::kconfig::config(&text),
             ..Index::default()
         };
@@ -162,9 +219,11 @@ impl Index {
                 objects.push(pair);
             }
         }
+        // `make dtbs` compiles only the host tools under `scripts/`.
+        index.compiled = (objects.iter()).any(|(o, _): &(PathBuf, _)| !o.starts_with("scripts"));
         // Reading the sources takes most of the time, so it is spread over the cores.
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let found: Vec<Vec<(String, Entry)>> = std::thread::scope(|s| {
+        let found: Vec<Vec<(Key, Entry)>> = std::thread::scope(|s| {
             let chunks = objects.chunks(objects.len().div_ceil(threads).max(1));
             let work = chunks.map(|chunk| {
                 s.spawn(|| chunk.iter().flat_map(|(o, src)| entries(src, o)).collect())
@@ -174,12 +233,18 @@ impl Index {
                 .map(|t| t.join().unwrap())
                 .collect()
         });
-        for (compatible, entry) in found.into_iter().flatten() {
-            index.tables.entry(compatible).or_default().push(entry);
+        for (key, entry) in found.into_iter().flatten() {
+            match key {
+                Key::Compatible(c) => index.tables.entry(c).or_default().push(entry),
+                Key::Amba(id, mask) => index.amba.push((id, mask, entry)),
+            }
         }
         for entries in index.tables.values_mut() {
             entries.sort_by(|a, b| (&a.source, a.line).cmp(&(&b.source, b.line)));
         }
+        index
+            .amba
+            .sort_by(|a, b| (&a.2.source, a.2.line).cmp(&(&b.2.source, b.2.line)));
         Ok(index)
     }
 
@@ -190,24 +255,43 @@ impl Index {
         self.matches(compatibles, entries)
     }
 
-    /// Like [`Index::used_by`], but from every `.c` file of the source tree, compiled or not: to
-    /// tell "a driver exists but is not built" from "no driver". Slow, for one node at a time.
-    pub fn search(&self, compatibles: &[&str]) -> Vec<Match> {
-        if compatibles.is_empty() {
-            return Vec::new();
+    /// The index with the values of `config`, the text of another `.config` such as a live
+    /// tree's /proc/config.gz, in place of the build's.
+    pub fn with_config(self, config: &str) -> Index {
+        let config = crate::kconfig::config(config);
+        Index { config, ..self }
+    }
+
+    /// The compiled drivers whose `amba_id` table matches the peripheral id `periphid`, the first
+    /// matching entry of each table, as the AMBA bus matches a device.
+    pub fn amba(&self, periphid: u32) -> Vec<Driver> {
+        self.amba_drivers(&self.amba, periphid)
+    }
+
+    fn amba_drivers(&self, all: &[(u32, u32, Entry)], periphid: u32) -> Vec<Driver> {
+        let mut out: Vec<Driver> = Vec::new();
+        for (_, _, e) in all.iter().filter(|(id, mask, _)| periphid & mask == *id) {
+            if !out.iter().any(|d| d.via == e.via && d.object == e.object) {
+                out.push(self.driver(e.clone()));
+            }
         }
+        out
+    }
+
+    /// Like [`Index::used_by`] and [`Index::amba`], but from every `.c` file of the source tree,
+    /// compiled or not: to tell "a driver exists but is not built" from "no driver". Also the
+    /// lines that name a compatible in quotes outside a match table. Slow, for one node at a time
+    /// or for a whole tree at once.
+    pub fn search(&self, compatibles: &[&str], periphids: &[u32]) -> Searched {
         let quoted = compatibles
             .iter()
             .map(|c| regex::escape(&format!("\"{c}\"")));
-        let Ok(quoted) = Regex::new(&quoted.collect::<Vec<_>>().join("|")) else {
-            return self.matches(compatibles, |_| Vec::new());
-        };
-        let mut found: HashMap<String, Vec<Entry>> = HashMap::new();
-        let walk = walkdir::WalkDir::new(&self.source)
-            .into_iter()
-            .filter_entry(|e| e.file_name() != ".git");
+        let quoted = Regex::new(&quoted.collect::<Vec<_>>().join("|"))
+            .ok()
+            .filter(|_| !compatibles.is_empty());
         let mut sources = std::collections::BTreeSet::new();
-        for entry in walk.flatten() {
+        let mut named = Vec::new();
+        for entry in self.walk() {
             let path = entry.path();
             let ext = path.extension().and_then(|e| e.to_str());
             if !matches!(ext, Some("c" | "h")) {
@@ -216,7 +300,18 @@ impl Index {
             let Ok(text) = fs::read_to_string(path) else {
                 continue;
             };
-            if !quoted.is_match(&text) {
+            let amba = !periphids.is_empty() && text.contains("amba_id");
+            let hit = quoted.as_ref().filter(|q| q.is_match(&text));
+            if let Some(q) = hit {
+                for (i, l) in text.lines().enumerate() {
+                    named.extend(q.find_iter(l).map(|m| Named {
+                        source: path.to_owned(),
+                        line: i + 1,
+                        compatible: m.as_str().trim_matches('"').to_owned(),
+                    }));
+                }
+            }
+            if hit.is_none() && !amba {
                 continue;
             }
             if ext == Some("c") {
@@ -235,18 +330,59 @@ impl Index {
                 }
             }
         }
+        let mut found: HashMap<String, Vec<Entry>> = HashMap::new();
+        let mut amba = Vec::new();
         for source in sources {
             let rel = source.strip_prefix(&self.source).unwrap_or(&source);
-            for (compatible, entry) in entries(&source, &rel.with_extension("o")) {
-                if compatibles.contains(&compatible.as_str()) {
-                    found.entry(compatible).or_default().push(entry);
+            for (key, entry) in entries(&source, &rel.with_extension("o")) {
+                match key {
+                    Key::Compatible(c) if compatibles.contains(&c.as_str()) => {
+                        found.entry(c).or_default().push(entry)
+                    }
+                    Key::Amba(id, mask) => amba.push((id, mask, entry)),
+                    _ => {}
                 }
             }
         }
         for entries in found.values_mut() {
             entries.sort_by(|a, b| (&a.source, a.line).cmp(&(&b.source, b.line)));
+            entries.dedup_by(|a, b| (&a.source, a.line) == (&b.source, b.line));
         }
-        self.matches(compatibles, |c| found.remove(c).unwrap_or_default())
+        amba.sort_by(|a, b| (&a.2.source, a.2.line).cmp(&(&b.2.source, b.2.line)));
+        amba.dedup_by(|a, b| (&a.2.source, a.2.line) == (&b.2.source, b.2.line));
+        // A line of a match table is the driver's, not a mention.
+        let real = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+        let tables: std::collections::HashSet<(PathBuf, usize)> = (found.values().flatten())
+            .map(|e| (real(&e.source), e.line))
+            .collect();
+        named.retain(|n| !tables.contains(&(real(&n.source), n.line)));
+        for n in &mut named {
+            n.source = real(&n.source);
+        }
+        Searched {
+            amba: (periphids.iter())
+                .map(|&p| (p, self.amba_drivers(&amba, p)))
+                .collect(),
+            matches: self.matches(compatibles, |c| found.remove(c).unwrap_or_default()),
+            named,
+        }
+    }
+
+    /// The files of the source tree, without `.git`, the host tools of `scripts/` and `tools/`
+    /// and the other architectures' `arch/` trees.
+    pub(crate) fn walk(&self) -> impl Iterator<Item = walkdir::DirEntry> {
+        let arch = self.source.join("arch");
+        let host = [self.source.join("scripts"), self.source.join("tools")];
+        let other = move |p: &Path| {
+            let a = self.arch.as_deref();
+            let arch = p.parent() == Some(&arch);
+            host.iter().any(|h| p == h)
+                || arch && a.is_some_and(|a| p.file_name() != Some(a.as_ref()))
+        };
+        walkdir::WalkDir::new(&self.source)
+            .into_iter()
+            .filter_entry(move |e| e.file_name() != ".git" && !other(e.path()))
+            .flatten()
     }
 
     fn matches(
@@ -291,6 +427,7 @@ impl Index {
             value,
             compiled,
             module,
+            amba_id: e.amba,
         }
     }
 }
@@ -324,10 +461,10 @@ fn cmd_source(cmd: &Path, build: &Path) -> Option<(PathBuf, PathBuf)> {
     None
 }
 
-/// The match-table entries of the C source `source`, built into `object`, by compatible: from the
-/// source and from the headers it includes with `#include "…"` for tables it registers but does
-/// not define.
-fn entries(source: &Path, object: &Path) -> Vec<(String, Entry)> {
+/// The match-table entries of the C source `source`, built into `object`, by compatible or AMBA
+/// id: from the source and from the headers it includes with `#include "…"` for tables it
+/// registers but does not define.
+fn entries(source: &Path, object: &Path) -> Vec<(Key, Entry)> {
     let Ok(text) = fs::read_to_string(source) else {
         return Vec::new();
     };
@@ -364,14 +501,18 @@ fn entries(source: &Path, object: &Path) -> Vec<(String, Entry)> {
     let names: Vec<String> = files.iter().flat_map(|(_, t)| bound(t)).collect();
     let mut out = Vec::new();
     for (file, text) in &files {
-        for (compatible, line, via) in tables(text, &names) {
+        for (key, line, via) in tables(text, &names) {
             let entry = Entry {
                 source: file.clone(),
                 line,
                 via,
                 object: object.to_owned(),
+                amba: match key {
+                    Key::Amba(id, _) => Some(id),
+                    Key::Compatible(_) => None,
+                },
             };
-            out.push((compatible, entry));
+            out.push((key, entry));
         }
     }
     out
@@ -379,8 +520,10 @@ fn entries(source: &Path, object: &Path) -> Vec<(String, Entry)> {
 
 /// The compatibles of the match tables in C text, each with its 1-based line and the table or macro
 /// holding it: `of_device_id` tables named in `bound` (registered by a driver) and `*_DECLARE`
-/// macros. Tables only code uses, such as lists of nodes to treat specially, are left out.
-fn tables(text: &str, bound: &[String]) -> Vec<(String, usize, String)> {
+/// macros. Tables only code uses, such as lists of nodes to treat specially, are left out. Also
+/// the entries of `amba_id` tables, at their `.id` line, written with literal numbers or through a
+/// macro that takes a literal id.
+fn tables(text: &str, bound: &[String]) -> Vec<(Key, usize, String)> {
     let mut out = Vec::new();
     for c in TABLE.captures_iter(text) {
         let (_, [name]) = c.extract();
@@ -391,7 +534,24 @@ fn tables(text: &str, bound: &[String]) -> Vec<(String, usize, String)> {
         let body = &text[start..text[start..].find("};").map_or(text.len(), |e| start + e)];
         for m in COMPATIBLE.captures_iter(body) {
             let at = start + m.get(1).unwrap().start();
-            out.push((at, m[1].to_owned(), name.to_owned()));
+            out.push((at, Key::Compatible(m[1].to_owned()), name.to_owned()));
+        }
+    }
+    for c in AMBA_TABLE.captures_iter(text) {
+        let start = c.get(0).unwrap().end();
+        let body = &text[start..text[start..].find("};").map_or(text.len(), |e| start + e)];
+        for m in AMBA_ENTRY.captures_iter(body) {
+            let hex = |i| u32::from_str_radix(&m[i], 16).ok();
+            if let (Some(id), Some(mask)) = (hex(1), hex(2)) {
+                let at = start + m.get(1).unwrap().start();
+                out.push((at, Key::Amba(id, mask), c[1].to_owned()));
+            }
+        }
+        for m in AMBA_MACRO.captures_iter(body) {
+            if let Ok(id) = u32::from_str_radix(&m[1], 16) {
+                let at = start + m.get(1).unwrap().start();
+                out.push((at, Key::Amba(id, u32::MAX), c[1].to_owned()));
+            }
         }
     }
     for c in DECLARE.captures_iter(text) {
@@ -401,15 +561,15 @@ fn tables(text: &str, bound: &[String]) -> Vec<(String, usize, String)> {
             continue;
         }
         let at = c.get(2).unwrap().start();
-        out.push((at, c[2].to_owned(), via.to_owned()));
+        out.push((at, Key::Compatible(c[2].to_owned()), via.to_owned()));
     }
     out.sort();
     let (mut line, mut seen) = (1, 0);
     out.into_iter()
-        .map(|(at, compatible, via)| {
+        .map(|(at, key, via)| {
             line += text[seen..at].matches('\n').count();
             seen = at;
-            (compatible, line, via)
+            (key, line, via)
         })
         .collect()
 }
@@ -546,6 +706,7 @@ fn find(source: &Path, dir: &Path, token: &str) -> Vec<Gate> {
             line: i + 1,
             var: var.to_owned(),
             cond,
+            text: crate::source::squash(code),
         });
     }
     out
@@ -606,6 +767,14 @@ mod tests {
         );
     }
 
+    /// A live tree's /proc/config.gz gives the values in place of the build's `.config`.
+    #[test]
+    fn values_from_another_config() {
+        let ix = fixture().with_config("CONFIG_ACME_UART=y\n");
+        let d = one(&ix.used_by(&["acme,uart"])).clone();
+        assert!(d.value.as_ref().is_some_and(Value::is_y));
+    }
+
     #[test]
     fn composite_built_in() {
         let ix = fixture();
@@ -642,7 +811,7 @@ mod tests {
         let ix = fixture();
         let m = ix.used_by(&["acme,spi"]);
         assert_eq!(winner(&m), None);
-        let m = ix.search(&["acme,spi"]);
+        let m = ix.search(&["acme,spi"], &[]).matches;
         let d = one(&m);
         assert!(!d.compiled && d.module.is_none());
         assert_eq!(d.symbol, Symbol::Config("ACME_SPI".into()));
@@ -652,7 +821,10 @@ mod tests {
     #[test]
     fn table_in_a_header() {
         let ix = fixture();
-        for m in [ix.used_by(&["acme,hub"]), ix.search(&["acme,hub"])] {
+        for m in [
+            ix.used_by(&["acme,hub"]),
+            ix.search(&["acme,hub"], &[]).matches,
+        ] {
             let d = one(&m);
             assert!(d.source.ends_with("drivers/tty/acme-hub.h"), "{d:?}");
             assert_eq!((d.line, d.via.as_str()), (3, "acme_hub_match"));
@@ -664,7 +836,7 @@ mod tests {
 
     #[test]
     fn conditional_obj_y_is_unknown() {
-        let d = one(&fixture().search(&["acme,odd"])).clone();
+        let d = one(&fixture().search(&["acme,odd"], &[]).matches).clone();
         assert_eq!(d.symbol, Symbol::Unknown);
         assert_eq!(d.value, None);
     }
@@ -702,7 +874,7 @@ mod tests {
     #[test]
     fn differing_lines_none_holding_are_unknown() {
         // Named as `phy/acme-phy.o` from the parent directory, by two lines, neither set.
-        let d = one(&fixture().search(&["acme,phy"])).clone();
+        let d = one(&fixture().search(&["acme,phy"], &[]).matches).clone();
         assert_eq!(d.symbol, Symbol::Unknown);
         let lines: Vec<usize> = d.gates.iter().map(|g| g.line).collect();
         assert_eq!(lines, [5, 6]);
@@ -712,7 +884,7 @@ mod tests {
     #[test]
     fn composite_part_gate() {
         let ix = fixture();
-        let d = one(&ix.search(&["acme,wifi-qca"])).clone();
+        let d = one(&ix.search(&["acme,wifi-qca"], &[]).matches).clone();
         assert_eq!(d.symbol, Symbol::Config("ACME_WIFI_QCA".into()));
         assert!(matches!(d.value, Some(Value::NotSet { .. })));
         assert!(!d.compiled);
@@ -733,9 +905,36 @@ mod tests {
     fn one_path_for_one_file() {
         let ix = fixture();
         let a = one(&ix.used_by(&["acme,uart"])).source.clone();
-        let b = one(&ix.search(&["acme,uart"])).source.clone();
+        let b = one(&ix.search(&["acme,uart"], &[]).matches).source.clone();
         assert_eq!(a, b);
         assert!(a.is_absolute() && !a.components().any(|c| c.as_os_str() == ".."));
+    }
+
+    /// An AMBA driver by its peripheral id under the table's mask, the first entry that matches
+    /// winning, compiled and searched; an entry written through a macro, whose id must match whole;
+    /// and a compatible named in code outside a match table.
+    #[test]
+    fn amba_and_named() {
+        let ix = fixture();
+        let all = ix.amba(0x01341181);
+        assert_eq!(all.len(), 1);
+        let d = &all[0];
+        assert!(d.source.ends_with("drivers/mmc/mmc-core.c"));
+        assert_eq!((d.line, d.amba_id), (12, Some(0x00341181)));
+        assert_eq!(d.symbol, Symbol::Config("ACME_MMC".into()));
+        assert_eq!(d.gates[1].text, "obj-$(CONFIG_ACME_MMC) += acmemmc.o");
+        assert!(d.compiled && d.module.is_none());
+        assert!(ix.amba(0x00341182).is_empty());
+        let d = ix.amba(0x000bb956).remove(0);
+        assert_eq!((d.line, d.amba_id), (16, Some(0x000bb956)));
+        assert!(ix.amba(0x001bb956).is_empty());
+        let s = ix.search(&["acme,mmc-legacy", "acme,uart"], &[0x01341181]);
+        assert_eq!(s.amba[0].1[0].line, 12);
+        let named: Vec<_> = (s.named.iter())
+            .map(|n| (n.source.file_name().unwrap().to_str().unwrap(), n.line))
+            .collect();
+        // Not the match-table lines of acme,uart.
+        assert_eq!(named, [("mmc-core.c", 23)]);
     }
 
     /// The kernel build tests read: `DTECTIVE_LINUX_BUILD`, else `~/Work/linux-build/arm-multi_v7`;
@@ -796,7 +995,7 @@ mod tests {
             .flat_map(|(n, _)| n.compatibles())
             .collect();
         let start = std::time::Instant::now();
-        let searched = ix.search(&missing);
+        let searched = ix.search(&missing, &[]).matches;
         eprintln!(
             "search: {:?} for {} compatibles",
             start.elapsed(),
@@ -933,7 +1132,7 @@ mod tests {
             assert!(row.contains(file) && row.contains(rest), "{node}: {row}");
         }
         // A composite part whose own symbol is off: that symbol, not the composite's.
-        let d = one(&ix.search(&["qcom,qca6174-bt"])).clone();
+        let d = one(&ix.search(&["qcom,qca6174-bt"], &[]).matches).clone();
         assert_eq!(d.symbol, Symbol::Config("BT_HCIUART_QCA".into()));
         assert!(!d.compiled);
     }

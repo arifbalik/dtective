@@ -1,0 +1,62 @@
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	intc: intc {
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		#address-cells = <0>;
+	};
+	clk: clk {
+		#clock-cells = <1>;
+	};
+	clk0: clk0 {
+		#clock-cells = <0>;
+	};
+	gpio: gpio {
+		gpio-controller;
+		#gpio-cells = <2>;
+		hog {
+			gpio-hog;
+			gpios = <3 0>;
+			output-high;
+		};
+	};
+	reg: regulator {
+	};
+	syscon: syscon {
+	};
+	ctl: ctl {
+		#access-controller-cells = <1>;
+	};
+	pins: pins {
+	};
+	msi: msi {
+	};
+	pci {
+		#address-cells = <3>;
+		#size-cells = <2>;
+		#interrupt-cells = <1>;
+		interrupt-map = <0 0 0 1 &intc 5 4>, <0 0 0 2 &intc 6 4>;
+	};
+	dev {
+		compatible = "acme,widget";
+		interrupt-parent = <&intc>;
+		clocks = <&clk 3>, <&clk0>, <&clk 4>;
+		resets = <&clk 1>;
+		dmas = <0>;
+		reset-gpios = <&gpio 1 0>, <0>, <&gpio 2 1>;
+		vdd-supply = <&reg>;
+		pinctrl-0 = <&pins &{/pins}>;
+		msi-parent = <&msi>;
+		acme,syscon = <&syscon 4 8>;
+		acme,peer = <&clk0>;
+		acme,lone = <&syscon>;
+		acme,peers = <&clk0 &syscon>;
+		access-controllers = <&ctl 7>;
+		other = <&clk>;
+		power-domains = <99>;
+	};
+};

@@ -17,6 +17,14 @@ pub(super) fn context_lines(
     x: &report::Context,
 ) -> (Vec<Line<'static>>, Vec<link::Open>, Range<usize>) {
     let mut out = Vec::new();
+    if !x.driver.is_empty() {
+        out.extend(super::live::driver_lines(c, &x.driver));
+    }
+    // Only a live tree's driver section, or nothing at all: no legend.
+    if x.sections.is_empty() && x.summary.is_none() && x.notes.is_empty() && x.not_ready.is_empty()
+    {
+        return (out, Vec::new(), 0..0);
+    }
     for report::NotReady { chain, what, fix } in &x.not_ready {
         let chain = format!("{} {what}", chain.join(" → "));
         out.extend([
@@ -37,6 +45,7 @@ pub(super) fn context_lines(
         Mark::Text => "~".bold(),
         Mark::Node => "&".fg(c.ok),
         Mark::NotRun => "○".fg(c.muted),
+        Mark::None => "".into(),
     };
     let mut skipped = false;
     for s in &x.sections {
@@ -51,10 +60,15 @@ pub(super) fn context_lines(
             let pad = if g.dir.is_some() { "    " } else { "  " };
             for i in &g.items {
                 let line = match (s.tooling, i.mark) {
+                    (false, Mark::None) => Line::from(vec![
+                        format!("  {}  ", i.what).into(),
+                        i.note.clone().fg(c.muted),
+                    ]),
                     (false, m) => Line::from(vec![
                         "    ".into(),
                         mark(m),
                         format!(" {}  ", i.what).into(),
+                        i.parts.join(" · ").into(),
                         fit(&i.note, 64).fg(c.muted),
                     ]),
                     (true, Mark::NotRun) => {
@@ -89,6 +103,14 @@ pub(super) fn context_lines(
         mark(Mark::Node),
         " node".fg(c.muted),
     ];
+    // A kernel tree's Context names no nodes, and shows no legend while it has nothing.
+    if x.kernel {
+        if x.sections.is_empty() {
+            return (out, opens, 0..0);
+        }
+        legend.truncate(3);
+        legend.push(" text match".fg(c.muted));
+    }
     if skipped {
         legend.push("  ○ not run".fg(c.muted));
     }

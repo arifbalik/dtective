@@ -119,7 +119,11 @@ pub fn node(ink: Ink, p: &Project, r: &NodeReport, prop: Option<&str>) -> String
     let mut what = vec![format!("status {}", r.status)];
     what.extend(r.compatible.first().cloned());
     if let Some(k) = &r.kind {
-        what.push(format!("{} ({})", k.word, k.family.name()));
+        // A kernel tree's kind is its binding folder's name alone.
+        what.push(match p.zephyr() {
+            true => format!("{} ({})", k.word, k.family.name()),
+            false => k.word.clone(),
+        });
         what.extend(k.fact.clone());
         let on = (r.bus.iter().zip(&k.bus)).map(|(b, (_, a))| format!("on {b} {a}"));
         what.extend(on);
@@ -133,12 +137,32 @@ pub fn node(ink: Ink, p: &Project, r: &NodeReport, prop: Option<&str>) -> String
     };
     // The full Kconfig entries, as the `?` popup shows them, when there are any.
     let k = &r.kconfig;
-    let entries = (!k.entries.is_empty() || !k.why.is_empty()).then(|| App::kconfig_entry(c, k));
+    let defined = k
+        .kernel
+        .iter()
+        .flat_map(|x| &x.symbols)
+        .any(|s| s.entry.is_some());
+    let entries =
+        (!k.entries.is_empty() || !k.why.is_empty() || defined).then(|| App::kconfig_entry(c, k));
+    // A kernel tree's Makefile line beside its place, no block for a node without a driver,
+    let kconfig = match &k.kernel {
+        Some(x) => Some(super::used_by::kconfig_lines(c, x, true).0).filter(|l| !l.is_empty()),
+        None => Some(kconfig_lines(c, k).0),
+    };
+    // and no legend after a kernel tree's Context.
+    let mut context = context_lines(c, &r.context).0;
+    if r.context.kernel && !r.context.sections.is_empty() {
+        context.pop();
+    }
     let blocks = [
-        ("Files", Some(files.into_iter().map(|r| r.0).collect())),
-        ("Kconfig", Some(kconfig_lines(c, k).0)),
+        // A blob names no file.
+        (
+            "Files",
+            (!files.is_empty()).then(|| files.into_iter().map(|r| r.0).collect()),
+        ),
+        ("Kconfig", kconfig),
         ("Kconfig entries", entries),
-        ("Context", Some(context_lines(c, &r.context).0)),
+        ("Context", Some(context)),
         (
             "Problems",
             Some(problem_list(c, &problems, WIDTH.into(), None).0),
@@ -188,9 +212,13 @@ pub fn github(p: &Project, r: &Problems) -> String {
             .map_or(p.rel(&q.file), dtective::slashed);
         let text = format!("{}\n{}", q.message, q.fix);
         let (file, title) = (prop(&file), prop(&format!("{NAME} {}", q.group)));
+        // Line 0 is a blob's: the annotation goes on the file.
+        let line = match q.line {
+            0 => String::new(),
+            n => format!(",line={n}"),
+        };
         format!(
-            "::{level} file={file},line={},title={title}::{}\n",
-            q.line,
+            "::{level} file={file}{line},title={title}::{}\n",
             data(text.trim_end())
         )
     };
@@ -409,6 +437,7 @@ pub fn diff(ink: Ink, d: &report::Diff) -> String {
     );
     lines.push(Line::from(match d.is_empty() {
         true => "no differences".to_string(),
+        false if !d.checked => format!("{nodes} changed"),
         false => format!(
             "{nodes} changed · {added} added · {} gone",
             d.problems_removed.len()

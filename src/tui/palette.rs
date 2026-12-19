@@ -33,6 +33,8 @@ pub(super) enum Scope {
     Nodes,
     /// As `Any`, and its Ctrl keys over popups and typed text too.
     Always,
+    /// On a live tree only, and in the footer only there.
+    Live,
 }
 
 pub(super) struct Action {
@@ -78,7 +80,7 @@ impl Action {
 }
 
 use Group::{Edit, Navigate, View};
-use Scope::{Always, Any, Nodes};
+use Scope::{Always, Any, Live, Nodes};
 
 #[rustfmt::skip]
 pub(super) const ACTIONS: &[Action] = &[
@@ -107,18 +109,20 @@ pub(super) const ACTIONS: &[Action] = &[
     act("Copy", Edit, "y", "the macros shown for this line in turn, C and CMake", Some(App::copy)),
     act("Fix", Edit, "f", "write the fix for this line into the overlay", Some(App::apply_fix)),
     act("Reload", Edit, "", "read the merged tree, run the checks", Some(App::reload)),
+    act("Re-read", View, "r", "read the live tree again", Some(App::reread)).only(Live),
     act("Save screen as HTML", Edit, "", "a web page in the current directory", Some(|a| a.save_as(Format::Html))),
     act("Save screen as SVG", Edit, "", "a picture in the current directory", Some(|a| a.save_as(Format::Svg))),
 ];
 
 /// The footer: these actions' keys, in this order.
-const FOOTER: [&str; 8] = [
+const FOOTER: [&str; 9] = [
     "Move",
     "Open",
     "Close",
     "Find",
     "Next view",
     "Okay only",
+    "Re-read",
     "Help",
     "Commands",
 ];
@@ -208,11 +212,11 @@ impl Keys {
     }
 
     /// The footer keys and what they do, from the table; the Nodes keys only with `nodes`
-    /// focused, and no action without a key.
-    pub(super) fn footer(&self, nodes: bool) -> Vec<(&str, String)> {
+    /// focused, the live tree's only on a `live` one, and no action without a key.
+    pub(super) fn footer(&self, nodes: bool, live: bool) -> Vec<(&str, String)> {
         let by_name = |n| ACTIONS.iter().find(|a| a.name == n);
         let all = FOOTER.into_iter().filter_map(by_name);
-        let all = all.filter(|a| nodes || a.scope != Nodes);
+        let all = all.filter(|a| (nodes || a.scope != Nodes) && (live || a.scope != Live));
         let first = |a: &Action| self.of(a).split(' ').next().unwrap_or_default();
         let all = all.map(|a| (first(a), a.name.to_lowercase()));
         all.filter(|(k, _)| !k.is_empty()).collect()
@@ -1029,7 +1033,7 @@ mod tests {
     fn every_action_is_in_the_palette_and_keys_are_unique() {
         let app = uart4();
         let action_for = |k, s: &[Scope]| app.cfg.keys.action_for(k, s);
-        let footer = |nodes| app.cfg.keys.footer(nodes);
+        let footer = |nodes| app.cfg.keys.footer(nodes, false);
         for a in ACTIONS.iter().filter(|a| a.run.is_some()) {
             let items = app.palette_items(a.name);
             assert_eq!(items.first().map(|i| i.name.as_str()), Some(a.name));

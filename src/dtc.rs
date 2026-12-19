@@ -15,19 +15,24 @@ pub enum NoOrigins {
     Build(PathBuf),
     /// The preprocessed source dtc reads, `.<board>.dtb.dts.tmp` next to the dtb, is not there.
     Preprocessed(PathBuf),
-    /// Neither the build's `scripts/dtc/dtc` (the path given) nor `dtc` on PATH.
-    Dtc(PathBuf),
+    /// Neither the build's `scripts/dtc/dtc` nor `dtc` on PATH.
+    Dtc,
     /// dtc ran and failed, as one too old for `-T` does: the program and its first error line.
     Failed(PathBuf, String),
+    /// fdtoverlay built the dtb from the base dtb given and overlays, so it has no source.
+    Overlays(PathBuf),
 }
 
 impl fmt::Display for NoOrigins {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Build(p) => write!(f, "no source lines: no build directory {}", p.display()),
-            Self::Preprocessed(p) => write!(f, "no source lines: {} is missing", p.display()),
-            Self::Dtc(p) => write!(f, "no source lines: no dtc at {} or on PATH", p.display()),
-            Self::Failed(p, e) => write!(f, "no source lines: {} failed: {e}", p.display()),
+            Self::Build(p) => write!(f, "no build directory {}", p.display()),
+            Self::Preprocessed(p) => write!(f, "{} is missing", p.display()),
+            Self::Dtc => write!(f, "no dtc in the O-dir or on PATH"),
+            Self::Failed(p, e) => write!(f, "{} failed: {e}", p.display()),
+            Self::Overlays(p) => {
+                write!(f, "fdtoverlay built it from {} and overlays", p.display())
+            }
         }
     }
 }
@@ -46,24 +51,18 @@ pub fn annotated(dtb: &Path, build: &Path, source: &Path) -> Result<String, NoOr
     if !build.is_dir() {
         return Err(NoOrigins::Build(build));
     }
-    // Kbuild names it after the dtb with each comma made an underscore.
-    let name = dtb.file_name().unwrap_or_default().to_string_lossy();
-    let tmp = dtb.with_file_name(format!(".{}.dts.tmp", name.replace(',', "_")));
+    if let Some(base) = base(&dtb, &build) {
+        return Err(NoOrigins::Overlays(base));
+    }
+    let tmp = preprocessed(&dtb);
     if !tmp.is_file() {
         return Err(NoOrigins::Preprocessed(tmp));
     }
-    let own = build.join("scripts/dtc/dtc");
-    let dtc = if own.is_file() {
-        own.clone()
-    } else {
-        "dtc".into()
-    };
+    let (dtc, kbuild) = (program(&build), kbuild(&dtb, &build));
     let mut run = Command::new(&dtc);
     run.current_dir(&build)
         .args(["-q", "-I", "dts", "-O", "dts", "-T", "-T"]);
-    let cmd = std::fs::read_to_string(dtb.with_file_name(format!(".{name}.cmd")));
-    let cmd = cmd.as_deref().unwrap_or("").lines().next().unwrap_or("");
-    if let Some(kbuild) = cmd.split(" ; ").find(|c| c.contains("scripts/dtc/dtc ")) {
+    if let Some(kbuild) = kbuild {
         run.args(
             kbuild
                 .split_whitespace()
@@ -77,7 +76,7 @@ pub fn annotated(dtb: &Path, build: &Path, source: &Path) -> Result<String, NoOr
             .arg(source.join("scripts/dtc/include-prefixes"));
     }
     let out = run.arg(&tmp).output().map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => NoOrigins::Dtc(own),
+        std::io::ErrorKind::NotFound => NoOrigins::Dtc,
         _ => NoOrigins::Failed(dtc.clone(), e.to_string()),
     })?;
     if !out.status.success() {
@@ -86,6 +85,62 @@ pub fn annotated(dtb: &Path, build: &Path, source: &Path) -> Result<String, NoOr
         return Err(NoOrigins::Failed(dtc, line.trim().to_string()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The preprocessed source Kbuild leaves next to `dtb`: `.<name>.dts.tmp`, each comma in the
+/// name made an underscore.
+pub fn preprocessed(dtb: &Path) -> PathBuf {
+    let name = dtb.file_name().unwrap_or_default().to_string_lossy();
+    dtb.with_file_name(format!(".{}.dts.tmp", name.replace(',', "_")))
+}
+
+/// The build's own `scripts/dtc/dtc`, else dtc on PATH.
+fn program(build: &Path) -> PathBuf {
+    let own = build.join("scripts/dtc/dtc");
+    if own.is_file() { own } else { "dtc".into() }
+}
+
+/// The command Kbuild ran for `dtb`, the first line of its `.<name>.cmd` file.
+fn cmd(dtb: &Path) -> Option<String> {
+    let name = dtb.file_name()?.to_string_lossy();
+    let cmd = std::fs::read_to_string(dtb.with_file_name(format!(".{name}.cmd"))).ok()?;
+    cmd.lines().next().map(String::from)
+}
+
+/// The base dtb in `build` that fdtoverlay applied overlays to, when it built `dtb`: the one after
+/// `-i`.
+fn base(dtb: &Path, build: &Path) -> Option<PathBuf> {
+    let cmd = cmd(dtb).filter(|c| c.contains("scripts/dtc/fdtoverlay "))?;
+    let mut args = cmd.split_whitespace().skip_while(|a| *a != "-i");
+    args.nth(1).map(|b| build.join(b))
+}
+
+/// The dtc command Kbuild ran for `dtb`, or for the first base of a dtb fdtoverlay built, through
+/// a few bases that fdtoverlay built too.
+fn kbuild(dtb: &Path, build: &Path) -> Option<String> {
+    let bases = std::iter::successors(Some(dtb.to_path_buf()), |d| base(d, build));
+    let cmd = cmd(&bases.take(8).last()?)?;
+    let dtc = cmd.split(" ; ").find(|c| c.contains("scripts/dtc/dtc "));
+    dtc.map(String::from)
+}
+
+/// The dtc to check `dtb` of the kernel build `build` with, as Kbuild ran it: the build's
+/// `scripts/dtc/dtc`, else dtc on PATH, and the warning flags (`-W`, `-E`) Kbuild gave it for
+/// this dtb, or for the base of one fdtoverlay built, none without its .cmd file.
+pub fn checker(dtb: &Path, build: &Path) -> (PathBuf, Vec<String>) {
+    let kbuild = kbuild(dtb, build).unwrap_or_default();
+    let mut args = kbuild.split_whitespace();
+    let mut flags = Vec::new();
+    while let Some(a) = args.next() {
+        if a.starts_with("-W") || a.starts_with("-E") {
+            flags.push(a.to_string());
+            // `-E name`, as well as `-Ename`.
+            if a.len() == 2 {
+                flags.extend(args.next().map(String::from));
+            }
+        }
+    }
+    (program(build), flags)
 }
 
 /// Parse dtc's annotated output. Each origin becomes an absolute file: a relative path is taken
@@ -198,7 +253,7 @@ mod tests {
         let source = dunce::canonicalize(build.join("source")).unwrap_or(build.clone());
         let dtb = build.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
         let text = match annotated(&dtb, &build, &source) {
-            Err(NoOrigins::Dtc(_)) => return eprintln!("no dtc"),
+            Err(NoOrigins::Dtc) => return eprintln!("no dtc"),
             r => r.unwrap(),
         };
         let doc = read(&text, &build);
@@ -223,7 +278,7 @@ mod tests {
         let doc = text.as_ref().ok().map(|t| read(t, &dir));
         fs::remove_dir_all(&dir).unwrap();
         let doc = match (text, doc) {
-            (Err(NoOrigins::Dtc(_)), _) => return eprintln!("no dtc"),
+            (Err(NoOrigins::Dtc), _) => return eprintln!("no dtc"),
             (r, doc) => doc.unwrap_or_else(|| panic!("{}", r.unwrap_err())),
         };
         let at = |file: &str, line| {
@@ -277,13 +332,33 @@ mod tests {
 
         // The flags Kbuild gave dtc for this dtb, as the .cmd file holds them.
         let cmd = "savedcmd_a,b.dtb := cpp -o t a.dts ; ./scripts/dtc/dtc -o a,b.dtb -b 0 \
-            -i/k/dts/st/ -i/k/inc -Wno-x -@ -d d t ; cat d > e\nsource_a,b.dtb := a.dts\n";
+            -i/k/dts/st/ -i/k/inc -Wno-x -E y -@ -d d t ; cat d > e\nsource_a,b.dtb := a.dts\n";
         fs::write(dts.join(".a,b.dtb.cmd"), cmd).unwrap();
         let args = format!(
             "-q -I dts -O dts -T -T -i/k/dts/st/ -i/k/inc -@ {}\n",
             tmp.display()
         );
         assert_eq!(run().unwrap(), args);
+        // And its warning flags, to check the tree with.
+        let flags = ["-Wno-x", "-E", "y"].map(String::from).to_vec();
+        assert_eq!(checker(&dtb, &build), (own.clone(), flags.clone()));
+        // A dtb fdtoverlay built has no source, and is checked with the flags of its base, also
+        // when the base was built on another.
+        let composed = rel.join("my build/arch/arm/boot/dts/st/c.dtb");
+        for (dtb, base) in [("c", "d"), ("d", "a,b")] {
+            let over = format!(
+                "savedcmd_{dtb}.dtb := ./scripts/dtc/fdtoverlay -o arch/arm/boot/dts/st/{dtb}.dtb \
+                 -i arch/arm/boot/dts/st/{base}.dtb arch/arm/boot/dts/st/o.dtbo\n"
+            );
+            fs::write(dts.join(format!(".{dtb}.dtb.cmd")), over).unwrap();
+        }
+        assert_eq!(checker(&composed, &build), (own.clone(), flags));
+        let err = annotated(&composed, &rbuild, &rsrc).unwrap_err();
+        let base = dts.join("d.dtb");
+        assert!(
+            matches!(&err, NoOrigins::Overlays(p) if *p == base),
+            "{err}"
+        );
 
         // Without it, the two include paths Kbuild always gives.
         fs::remove_file(dts.join(".a,b.dtb.cmd")).unwrap();

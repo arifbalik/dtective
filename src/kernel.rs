@@ -85,8 +85,8 @@ pub fn is_blob(path: &Path) -> bool {
 
 /// The kernel build tests read: `DTECTIVE_LINUX_BUILD`, else `~/Work/linux-build/arm-multi_v7`;
 /// `None`, with a note, when it is not there.
-#[cfg(test)]
-pub(crate) fn linux_build() -> Option<PathBuf> {
+#[doc(hidden)]
+pub fn linux_build() -> Option<PathBuf> {
     let set = std::env::var_os("DTECTIVE_LINUX_BUILD").filter(|v| !v.is_empty());
     let home =
         || Some(PathBuf::from(std::env::var_os("HOME")?).join("Work/linux-build/arm-multi_v7"));

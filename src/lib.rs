@@ -16,6 +16,7 @@ pub mod kernel;
 pub mod kind;
 pub mod linux_binding;
 pub mod linux_drivers;
+pub mod linux_used;
 pub mod live;
 pub mod pin;
 pub mod project;

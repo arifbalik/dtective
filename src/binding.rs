@@ -153,6 +153,11 @@ impl Binding {
             _ => Vec::new(),
         }
     }
+
+    /// Sets `bus:`, as a kernel schema that refers to its bus's controller schema says it.
+    pub(crate) fn set_bus(&mut self, bus: &str) {
+        self.extra.insert("bus".into(), Yaml::Str(bus.into()));
+    }
 }
 
 /// An include file is shared, and its properties well known, when bindings in more than this

@@ -12,3 +12,5 @@ static const struct of_device_id acme_quirks[] = {
 	{ .compatible = "acme,dma" },
 	{}
 };
+
+OF_EARLYCON_DECLARE(acme, "acme,uart", acme_early_setup);

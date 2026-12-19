@@ -134,7 +134,10 @@ impl App {
     pub(super) fn picks(&self, n: &Node) -> bool {
         let f = self.nodes.filters;
         (n.okay() || !f.okay)
-            && (!f.devices || self.p.index().is_some_and(|i| i.device(&n.path).is_some()))
+            && (!f.devices
+                || self.p.index().is_some_and(|i| i.device(&n.path).is_some())
+                || (self.p.live.as_ref())
+                    .is_some_and(|l| l.snap.state(&n.path) != dtective::live::State::NoDevice))
             && (!f.problems || self.problem_mark(&n.path).is_some())
     }
 
@@ -201,7 +204,11 @@ impl App {
             None => sp.push(Span::styled(n.name.clone(), tint)),
         }
         sp.extend(self.fresh_dot(&n.path));
-        sp.extend(self.problem_mark(&n.path));
+        // A live tree's state takes the place of the problem mark.
+        sp.extend(match self.p.live {
+            Some(_) => self.live_mark(n),
+            None => self.problem_mark(&n.path),
+        });
         // Why find found the node, in place of what the row says about it otherwise.
         if let Some(w) = why {
             sp.push(format!("  {w}").into());
@@ -266,6 +273,7 @@ impl App {
         let f = self.nodes.filters;
         if f.devices {
             match &self.p.index {
+                _ if self.p.live.is_some() => {}
                 _ if self.p.build().is_none() => {
                     return Some("no build: devices come from a build directory".into());
                 }

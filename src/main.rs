@@ -227,7 +227,10 @@ fn main() -> ExitCode {
         // The command line was right, so the help would only bury the error.
         Err(e) => {
             eprintln!("{NAME}: {e:#}");
-            ExitCode::from(ERROR)
+            match e.downcast_ref::<dtective::live::NeedsRoot>() {
+                Some(_) => ExitCode::FAILURE,
+                None => ExitCode::from(ERROR),
+            }
         }
     }
 }
@@ -260,13 +263,20 @@ fn load(a: &Args, check: bool) -> anyhow::Result<Project> {
 fn zephyr_only(a: &Args) -> anyhow::Result<()> {
     let dir = a.build.clone().unwrap_or(".".into());
     if !dtective::project::for_zephyr(&dir) {
-        bail!(
-            "{} is for Zephyr builds: {} is not one",
-            a.cmd,
-            dtective::slashed(&dir)
-        );
+        bail!("{}", not_zephyr(&a.cmd, &dir));
     }
     Ok(())
+}
+
+/// The line that says `what` is Zephyr only, and what to use on `path` instead.
+fn not_zephyr(what: &str, path: &Path) -> String {
+    let abs = dunce::canonicalize(path).unwrap_or_else(|_| path.into());
+    let blob = dtective::kernel::is_blob(path) && dtective::kernel::of(&abs).is_none();
+    let on = match blob || dtective::live::source(path).is_some() {
+        true => "a blob",
+        false => "a kernel build",
+    };
+    format!("{what} is Zephyr only; on {on} use node, find, diff or board")
 }
 
 /// A report as `--json` prints it: first the kind of `tree` it was made from, as
@@ -328,15 +338,24 @@ fn links(root: Option<&Path>, text: String) -> String {
 fn run(a: Args) -> anyhow::Result<ExitCode> {
     match a.cmd.as_str() {
         "" => {
-            let arg = a.words.first().map(PathBuf::from).or(a.build);
+            let arg = a.words.first().map(PathBuf::from).or(a.build.clone());
             let arg = arg.unwrap_or(".".into());
             if a.log.is_some() && !dtective::project::for_zephyr(&arg) {
-                bail!(
-                    "--log is for Zephyr builds: {} is not one",
-                    dtective::slashed(&arg)
-                );
+                bail!("{}", not_zephyr("--log", &arg));
             }
-            let mut app = tui::App::open(&arg, a.log, tui::config::Config::load_default()?)?;
+            let cfg = tui::config::Config::load_default()?;
+            // --build beside a live tree gives it that kernel build's context.
+            let live = a
+                .words
+                .first()
+                .and_then(|w| dtective::live::source(Path::new(w)));
+            let mut app = match (live, &a.build) {
+                (Some(l), Some(dtb)) => {
+                    let l = dtective::live::Live::read(l)?;
+                    tui::App::with(Project::with_live(l, dtb, &cfg.zephyr)?, cfg)
+                }
+                _ => tui::App::open(&arg, a.log, cfg)?,
+            };
             if let Some((file, line)) = a.at {
                 app.go_to_line(&file, line);
             }
@@ -347,7 +366,8 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
             }
         }
         "node" => {
-            let p = load(&a, true)?;
+            let mut p = load(&a, true)?;
+            dtective::linux_used::load(&mut p);
             let (prop, problems) = (a.prop.as_deref(), report::problems(&p));
             if a.all {
                 let r: Vec<_> = (p.merged.walk())
@@ -362,8 +382,9 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             let name = a.words[0].to_string_lossy();
-            let n = (p.find(&name))
-                .with_context(|| format!("no node {name} in {}", dtective::slashed(&p.dts)))?;
+            let tree =
+                (p.live.as_ref()).map_or_else(|| dtective::slashed(&p.dts), |l| l.source.clone());
+            let n = (p.find(&name)).with_context(|| format!("no node {name} in {tree}"))?;
             let r = report::node(&p, n, prop, &problems);
             print(a.json, &tagged(&p, &r), || {
                 links(
@@ -374,9 +395,6 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
         }
         "problems" => {
             let p = load(&a, true)?;
-            if !p.zephyr() {
-                eprintln!("{NAME}: checks beyond dtc's own messages are for Zephyr builds");
-            }
             let r = report::problems(&p);
             print(a.json, &tagged(&p, &r), || match a.github {
                 true => tui::text::github(&p, &r),
@@ -427,7 +445,15 @@ fn run(a: Args) -> anyhow::Result<ExitCode> {
                 json: a.json,
                 ..Args::default()
             });
-            let (x, y) = (load(&x, true)?, load(&y, true)?);
+            // Against a live tree the other is read as its blob too, so values compare as numbers,
+            // and neither is checked: their dtc messages would differ by flags only.
+            let live = [&x, &y].map(|a| a.build.as_deref().and_then(dtective::live::source));
+            let live = live.iter().any(Option::is_some);
+            let (mut x, mut y) = (load(&x, !live)?, load(&y, !live)?);
+            if live {
+                x.read_blob()?;
+                y.read_blob()?;
+            }
             let r = report::diff(&x, &y);
             let tree = [x.tree_kind(), y.tree_kind()];
             let why = [x.no_origins.as_deref(), y.no_origins.as_deref()];

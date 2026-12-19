@@ -1499,7 +1499,7 @@ type Sourced = (String, bool, Vec<Attr>, Vars);
 
 /// The `config` and `menuconfig` entries of one Kconfig file, with their prompts, the attribute lines worth showing and the conditions of
 /// the blocks around them; and the file's `source` lines.
-fn scan(text: &str, file: &Path) -> (Vec<Symbol>, Vec<Sourced>) {
+pub(crate) fn scan(text: &str, file: &Path) -> (Vec<Symbol>, Vec<Sourced>) {
     // Logical lines: (1-based first line, indent width, text with continuations joined).
     let mut logical: Vec<(usize, usize, String)> = Vec::new();
     let mut open = false;

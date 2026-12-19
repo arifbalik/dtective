@@ -11,6 +11,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::binding::{Binding, PropSpec, Yaml};
+use crate::source::Node;
 
 /// How a schema file names a compatible, best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,9 +31,11 @@ pub enum Match {
 #[derive(Debug, Clone)]
 pub struct Found {
     /// `path` is the schema file, `compatible` the compatible looked up, `description` the
-    /// schema's; `includes` lists the files merged in through `$ref` (relative to the bindings
-    /// directory) and `missing` the references into schemas that are not in the kernel tree,
-    /// such as the dtschema package's `/schemas/graph.yaml#/properties/port`.
+    /// schema's; `includes` lists the files the schema itself refers to with `$ref` at its top
+    /// or under `allOf:` (relative to the bindings directory), whose properties are merged in
+    /// with those of the files they refer to, and `missing` the references into schemas that
+    /// are not in the kernel tree, such as the dtschema package's
+    /// `/schemas/graph.yaml#/properties/port`.
     pub binding: Binding,
     /// The schema file's title.
     pub title: Option<String>,
@@ -49,6 +52,8 @@ pub struct Found {
 /// The bindings of a set of compatibles in one kernel source tree.
 #[derive(Debug, Default)]
 pub struct Bindings {
+    /// The bindings directory, `Documentation/devicetree/bindings`.
+    pub root: PathBuf,
     yaml: HashMap<String, Vec<Found>>,
     legacy: HashMap<String, Vec<PathBuf>>,
 }
@@ -63,9 +68,10 @@ impl Bindings {
 
     /// The schema to show for a node with `compatible` under a node with the compatibles
     /// `parent`: the first of [`Bindings::get`] that is not a [`Match::Fallback`], since a file
-    /// that only falls back to a compatible describes another device, and that is the node's
-    /// own schema or a child schema under one of `parent` (under no compatible when `parent` is
-    /// empty), since board files describe their `simple-bus` children too.
+    /// that only falls back to a compatible describes another device, unless the file is named
+    /// after it (tcg,tpm_tis-spi.yaml), and that is the node's own schema or a child schema
+    /// under one of `parent` (under no compatible when `parent` is empty), since board files
+    /// describe their `simple-bus` children too.
     pub fn best(&self, compatible: &str, parent: &[&str]) -> Option<&Found> {
         self.get(compatible).iter().find(|f| {
             let under = match f.child {
@@ -73,14 +79,74 @@ impl Bindings {
                 Some(_) if f.parents.is_empty() => parent.is_empty(),
                 Some(_) => f.parents.iter().any(|p| parent.contains(&p.as_str())),
             };
-            f.how != Match::Fallback && under
+            (f.how != Match::Fallback || named(&f.binding.path, compatible)) && under
         })
+    }
+
+    /// The folder under the bindings directory of the first schema that describes `compatible`
+    /// itself, else of its first legacy file when no schema names it, as `serial` for serial/st,stm32-uart.yaml: the
+    /// node's kind, as Zephyr's binding folders give it. A schema straight in the directory
+    /// gives its name, as `trivial-devices`.
+    pub fn folder(&self, compatible: &str) -> Option<String> {
+        let own = self.own(compatible).map(|f| &f.binding.path);
+        let none = self.get(compatible).is_empty();
+        let path = own.or(self.legacy(compatible).first().filter(|_| none))?;
+        let rel = path.strip_prefix(&self.root).ok()?;
+        let folder = match rel.components().count() {
+            1 if own.is_some() => rel.file_stem()?,
+            1 => return None,
+            _ => rel.iter().next()?,
+        };
+        Some(folder.to_string_lossy().into())
+    }
+
+    /// The first schema of `compatible` that is not a [`Match::Fallback`].
+    pub fn own(&self, compatible: &str) -> Option<&Found> {
+        self.get(compatible)
+            .iter()
+            .find(|f| f.how != Match::Fallback)
     }
 
     /// The legacy `.txt` binding files that mention `compatible`; they are not parsed.
     pub fn legacy(&self, compatible: &str) -> &[PathBuf] {
         self.legacy.get(compatible).map_or(&[], Vec::as_slice)
     }
+
+    /// The binding to show for `node` below the nodes `above`, nearest last: for its first
+    /// compatible that has one, the [`Bindings::best`] schema under its parent, else under the
+    /// nearest node above with compatibles (an emc-table sits in a plain emc-tables node), else
+    /// the legacy `.txt` file named after the compatible, else the first. A generic compatible
+    /// without a vendor prefix, such as `cache`, only counts in its own file, since it turns up
+    /// in the prose of other devices' files.
+    pub fn of(&self, node: &Node, above: &[&Node]) -> Option<Shown<'_>> {
+        let parent: Vec<&str> = above
+            .last()
+            .into_iter()
+            .flat_map(|n| n.compatibles())
+            .collect();
+        let mut all = above
+            .iter()
+            .rev()
+            .map(|n| n.compatibles().collect::<Vec<_>>());
+        let nearest = all.find(|c| !c.is_empty()).unwrap_or_default();
+        node.compatibles().find_map(|c| {
+            if let Some(f) = self.best(c, &parent).or_else(|| self.best(c, &nearest)) {
+                return Some(Shown::Schema(f));
+            }
+            let all = self.legacy(c);
+            let first = all.first().filter(|_| c.contains(','));
+            let own = all.iter().find(|p| named(p, c));
+            own.or(first).map(|p| Shown::Legacy(p))
+        })
+    }
+}
+
+/// A node's binding as [`Bindings::of`] gives it.
+#[derive(Debug, Clone, Copy)]
+pub enum Shown<'a> {
+    Schema(&'a Found),
+    /// A legacy `.txt` binding, which is not parsed.
+    Legacy(&'a Path),
 }
 
 /// Reads the bindings of `compatibles` from the kernel source tree `kernel`. Only the files
@@ -97,7 +163,10 @@ pub fn scan(kernel: &Path, compatibles: &[&str]) -> Bindings {
         .collect();
     wanted.sort_unstable();
     wanted.dedup();
-    let mut out = Bindings::default();
+    let mut out = Bindings {
+        root: root.clone(),
+        ..Bindings::default()
+    };
     if wanted.is_empty() {
         return out;
     }
@@ -122,12 +191,17 @@ pub fn scan(kernel: &Path, compatibles: &[&str]) -> Bindings {
     });
     let by_pattern = Regex::new(&format!("(?m){}", blocks.collect::<Vec<_>>().join("|")))
         .expect("a fixed regex");
+    // A legacy file's examples show other devices' compatibles too, so there only the file's
+    // own compatible counts, as nvidia,tegra20-gpio.txt names it only in its example, and after
+    // the files whose text names it.
+    let example = Regex::new(r"(?mi)^[ \t]*example").expect("a fixed regex");
     let mut loader = Loader {
         root: root.clone(),
         files: HashMap::new(),
     };
     // Each find with the number of compatibles its file names, for the order.
     let mut yaml: HashMap<String, Vec<(usize, Found)>> = HashMap::new();
+    let mut late = Vec::new();
     for entry in walkdir::WalkDir::new(&root).sort_by_file_name() {
         let Ok(entry) = entry else { continue };
         let path = entry.path();
@@ -139,15 +213,22 @@ pub fn scan(kernel: &Path, compatibles: &[&str]) -> Bindings {
             continue;
         };
         if ext == Some("txt") {
+            let examples = example.find(&text).map_or(text.len(), |m| m.start());
             for re in &names {
                 // From the end of each name, so the separator after it bounds the next one.
                 let mut at = 0;
                 while let Some(m) = re.captures_at(&text, at).and_then(|c| c.get(1)) {
+                    at = m.end();
+                    if m.start() >= examples {
+                        if named(path, m.as_str()) {
+                            late.push((m.as_str().to_string(), path.to_owned()));
+                        }
+                        continue;
+                    }
                     let list = out.legacy.entry(m.as_str().to_string()).or_default();
                     if list.last().is_none_or(|p| p != path) {
                         list.push(path.to_owned());
                     }
-                    at = m.end();
                 }
             }
             continue;
@@ -164,7 +245,11 @@ pub fn scan(kernel: &Path, compatibles: &[&str]) -> Bindings {
         // The node schemas that name compatibles, by pointer, for the parents of a child.
         let mut naming: Vec<(String, Vec<String>)> = Vec::new();
         for (pointer, child) in nodes {
-            let node = schema.pointer(&pointer).unwrap_or(&Value::Null);
+            let mut node = schema.pointer(&pointer).unwrap_or(&Value::Null);
+            // A child that is a `$ref` into the file, as nvidia,tegra20-emc.yaml's emc-table.
+            if let Some(local) = node["$ref"].as_str().and_then(|r| r.strip_prefix('#')) {
+                node = schema.pointer(local).unwrap_or(node);
+            }
             let mut named = Vec::new();
             // A schema that says nothing but which compatibles are well formed, such as
             // qcom-soc.yaml, describes no device: its patterns name nothing.
@@ -208,15 +293,18 @@ pub fn scan(kernel: &Path, compatibles: &[&str]) -> Bindings {
             }
         }
     }
+    for (c, path) in late {
+        let list = out.legacy.entry(c).or_default();
+        if !list.contains(&path) {
+            list.push(path);
+        }
+    }
     for (c, mut all) in yaml {
         all.sort_by_cached_key(|(total, f)| {
-            let stem = f.binding.path.file_stem().unwrap_or_default();
-            let short = c.split_once(',').map_or(c.as_str(), |(_, s)| s);
-            let named = stem == c.as_str() || stem == short;
             (
                 f.how,
                 f.child.is_some(),
-                !named,
+                !named(&f.binding.path, &c),
                 *total,
                 f.binding.path.clone(),
             )
@@ -283,8 +371,18 @@ fn declared(schema: &Value, how: Match, wanted: &[&str], out: &mut Vec<(String, 
     }
 }
 
+/// Whether the file at `path` is named after `compatible` or after it without its vendor, as
+/// st,stm32-uart.yaml or mmci.txt.
+fn named(path: &Path, compatible: &str) -> bool {
+    let short = compatible.split_once(',').map_or(compatible, |(_, s)| s);
+    path.file_stem()
+        .is_some_and(|s| s == compatible || s == short)
+}
+
 /// Adds to `out` the JSON pointer and name of every child node schema under `schema`, at
-/// `pointer`: the entries of `properties:` and `patternProperties:` that are objects, at any depth.
+/// `pointer`: the entries of `properties:` and `patternProperties:` that are objects, at any
+/// depth, also where the node's `allOf:` entries and their `then:` and `else:` add them, as
+/// ti,twl.yaml its regulators.
 fn children(schema: &Value, pointer: &str, out: &mut Vec<(String, Option<String>)>) {
     for key in ["properties", "patternProperties"] {
         let entries = schema[key].as_object().into_iter().flatten();
@@ -294,6 +392,12 @@ fn children(schema: &Value, pointer: &str, out: &mut Vec<(String, Option<String>
             out.push((at.clone(), Some(name.clone())));
             children(v, &at, out);
         }
+    }
+    let all = schema["allOf"].as_array().into_iter().flatten().enumerate();
+    let parts = all.map(|(i, v)| (format!("allOf/{i}"), v));
+    let branches = ["then", "else"].map(|k| (k.to_string(), &schema[k]));
+    for (key, v) in parts.chain(branches).filter(|(_, v)| v.is_object()) {
+        children(v, &format!("{pointer}/{key}"), out);
     }
 }
 
@@ -326,19 +430,39 @@ impl Loader {
         b.description = schema["description"].as_str().map(str::to_string);
         let mut stack = vec![(path.to_owned(), pointer.to_string())];
         self.absorb(&mut b, path, schema, &mut stack);
+        // A controller's schema refers to its bus's, as st,stm32-i2c.yaml to
+        // /schemas/i2c/i2c-controller.yaml: its children sit on that bus.
+        let named = |r: &String| r.split('#').next().unwrap_or_default().to_string();
+        let refs: Vec<String> = b.includes.iter().chain(&b.missing).map(named).collect();
+        let bus = ["i2c", "spi"].into_iter().find(|bus| {
+            refs.iter()
+                .any(|r| r.ends_with(&format!("{bus}-controller.yaml")))
+        });
+        if let Some(bus) = bus {
+            b.set_bus(bus);
+        }
         b
     }
 
+    /// Merges `schema`, from `file`, into `b`; a property that only another file declares
+    /// names that file as the one it comes from, as in a Zephyr binding.
     fn absorb(&mut self, b: &mut Binding, file: &Path, schema: &Value, stack: &mut Stack) {
         let props = schema["properties"].as_object().into_iter().flatten();
+        let from = (file != b.path).then(|| file.file_name().unwrap_or_default());
         for (name, v) in props.filter(|(n, _)| !n.starts_with('$')) {
-            let spec = self.spec(file, v, &mut b.missing, stack);
-            fill(b.properties.entry(name.clone()).or_default(), spec);
+            let mut spec = self.spec(file, v, &mut b.missing, stack);
+            match b.properties.get_mut(name) {
+                Some(to) => fill(to, spec),
+                None => {
+                    spec.from = from.map(|f| f.to_string_lossy().into());
+                    b.properties.insert(name.clone(), spec);
+                }
+            }
         }
+        // After what the files it refers to declare, so a property it only requires comes
+        // from the file that declares it.
         let required = schema["required"].as_array().into_iter().flatten();
-        for name in required.filter_map(Value::as_str) {
-            b.properties.entry(name.to_string()).or_default().required = true;
-        }
+        let required: Vec<&str> = required.filter_map(Value::as_str).collect();
         for r in refs(schema) {
             let Some((key, v)) = self.target(file, r) else {
                 if !b.missing.iter().any(|m| m == r) {
@@ -351,13 +475,17 @@ impl Loader {
             }
             let rel = key.0.strip_prefix(&self.root).unwrap_or(&key.0);
             let rel = crate::slashed(rel);
-            if key.0 != b.path && !b.includes.contains(&rel) {
+            let own = stack.len() == 1;
+            if own && key.0 != b.path && !b.includes.contains(&rel) {
                 b.includes.push(rel);
             }
             let f = key.0.clone();
             stack.push(key);
             self.absorb(b, &f, &v, stack);
             stack.pop();
+        }
+        for name in required {
+            b.properties.entry(name.to_string()).or_default().required = true;
         }
     }
 
@@ -514,6 +642,11 @@ mod tests {
         out
     }
 
+    fn names_of(paths: &[PathBuf]) -> Vec<String> {
+        let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into();
+        paths.iter().map(name).collect()
+    }
+
     fn names(found: &[Found]) -> Vec<(String, Match)> {
         let name = |f: &Found| f.binding.path.file_name().unwrap().to_string_lossy().into();
         found.iter().map(|f| (name(f), f.how)).collect()
@@ -561,6 +694,15 @@ mod tests {
         let rx_tx = Some(vec![Yaml::Str("rx".into()), Yaml::Str("tx".into())]);
         assert_eq!(props["dma-names"].choices, rx_tx);
         assert!(!props.contains_key("$nodename"));
+        // A property names the include that declares it, unless the schema does too.
+        assert_eq!(props["dcd-gpios"].from.as_deref(), Some("serial.yaml"));
+        assert_eq!(props["cts-gpios"].from, None);
+
+        // A node's kind is its schema's folder; a file that only falls back to a compatible
+        // gives it none.
+        assert_eq!(b.folder("st,stm32h7-uart").as_deref(), Some("serial"));
+        assert_eq!(b.folder("st,stm32-timers").as_deref(), Some("mfd"));
+        assert_eq!(b.folder("syscon"), None);
 
         let rcc = b.best("st,stm32mp13-rcc", &[]).unwrap();
         let cells = &rcc.binding.properties["#clock-cells"];
@@ -640,11 +782,37 @@ mod tests {
                 "title: Naming convention\nproperties:\n  compatible:\n    contains:\n      \
                  pattern: '^t,.*$'\n",
             ),
-            ("legacy.txt", "compatible: t,txta t,txtb\n"),
+            (
+                "legacy.txt",
+                "compatible: t,txta t,txtb\n\nExample:\n  compatible = \"t,txtc\";\n",
+            ),
+            ("a,txtd.txt", "Example:\n  compatible = \"t,txtd\";\n"),
+            ("txtd.txt", "compatible: t,txtd\n"),
+            (
+                "t,txtd.txt",
+                "compatible: t,txt<n>\n\nExample:\n  compatible = \"t,txtd\", \"t,txte\";\n",
+            ),
+            (
+                "t,fb.yaml",
+                "title: Fallback\nproperties:\n  compatible:\n    items:\n      - const: t,dev\n      \
+                 - const: t,fb\n  reg: true\n",
+            ),
+            (
+                "parent.yaml",
+                "title: Parent\nproperties:\n  compatible:\n    const: t,par\n  reg: true\n\
+                 patternProperties:\n  '^table@':\n    $ref: '#/$defs/table'\n\
+                 allOf:\n  - if:\n      properties:\n        compatible:\n          const: t,par\n    \
+                 then:\n      patternProperties:\n        '^kid-':\n          properties:\n            \
+                 compatible:\n              const: t,kid\n            reg: true\n\
+                 $defs:\n  table:\n    properties:\n      compatible:\n        const: t,table\n      \
+                 reg: true\n",
+            ),
         ];
         for (name, text) in files {
             fs::write(bindings.join(name), text).unwrap();
         }
+        let trivial = "title: Trivial\nproperties:\n  compatible:\n    enum:\n      - t,tiny\n";
+        fs::write(bindings.with_file_name("trivial-devices.yaml"), trivial).unwrap();
         let many: Vec<String> = (0..20_000).map(|i| format!("t,many-{i}")).collect();
         let mut wanted = vec![
             "t,one",
@@ -653,6 +821,13 @@ mod tests {
             "t,board-c02",
             "t,txta",
             "t,txtb",
+            "t,tiny",
+            "t,txtc",
+            "t,txtd",
+            "t,txte",
+            "t,fb",
+            "t,kid",
+            "t,table",
         ];
         wanted.extend(["", "t,on"]);
         wanted.extend(many.iter().map(String::as_str));
@@ -665,6 +840,8 @@ mod tests {
         let props = &one.binding.properties;
         assert_eq!(props["foo"].description.as_deref(), Some("From a pointer."));
         assert_eq!(props["bar"].description.as_deref(), Some("From two."));
+        assert_eq!(props["bar"].from.as_deref(), Some("two.yaml"));
+        assert_eq!(props["foo"].from, None);
         assert_eq!(names(b.get("t,one")), [("one.yaml".into(), Match::Listed)]);
 
         assert_eq!(
@@ -681,8 +858,27 @@ mod tests {
 
         assert_eq!(b.legacy("t,txta").len(), 1);
         assert_eq!(b.legacy("t,txtb").len(), 1);
+        assert!(b.legacy("t,txtc").is_empty() && b.legacy("t,txte").is_empty());
+        // A file named after a compatible that only its example names is still its binding.
+        // It comes after the files whose text names the compatible.
+        assert_eq!(names_of(b.legacy("t,txtd")), ["txtd.txt", "t,txtd.txt"]);
+        // So is a schema named after the compatible it lists only as a fallback.
+        assert_eq!(b.best("t,fb", &[]).unwrap().how, Match::Fallback);
+        // Children that an allOf branch adds, and one by a $ref into the file.
+        assert!(b.best("t,kid", &[]).is_none());
+        assert_eq!(
+            b.best("t,kid", &["t,par"]).unwrap().child.as_deref(),
+            Some("^kid-")
+        );
+        let table = b.best("t,table", &["t,par"]).unwrap();
+        assert!(table.binding.properties.contains_key("reg"));
         assert!(b.legacy("").is_empty() && b.get("").is_empty());
         assert!(b.get("t,on").is_empty() && b.legacy("t,on").is_empty());
+
+        // The kind folder: a schema's, a legacy file's, a top-level schema's name.
+        let folders = ["t,one", "t,txta", "t,tiny", "t,on"].map(|c| b.folder(c));
+        let [t, tiny] = ["t", "trivial-devices"].map(|f| Some(f.to_string()));
+        assert_eq!(folders, [t.clone(), t, tiny, None]);
     }
 
     /// Every compatible of the STM32MP135F-DK tree that a kernel schema describes is found, with
@@ -727,6 +923,10 @@ mod tests {
         );
         let uart = b.best("st,stm32h7-uart", &[]).unwrap();
         assert!(uart.binding.path.ends_with("serial/st,stm32-uart.yaml"));
+        // Controllers provide the bus whose controller schema theirs refers to.
+        let bus = |c: &str| b.own(c).unwrap().binding.buses().join(" ");
+        let buses = ["st,stm32mp13-i2c", "st,stm32h7-spi", "st,stm32h7-uart"].map(bus);
+        assert_eq!(buses, ["i2c", "spi", ""]);
         assert!(
             uart.binding
                 .includes

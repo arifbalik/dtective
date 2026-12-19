@@ -705,10 +705,11 @@ files are read at start, and the whole source tree is searched the first time a 
 
 ### Pins
 
-`dtective pins`, Board and Find show the GPIO lines of every controller, and the pinctrl pins of STM32. Another vendor's
-pin controller gets one line, such as `iomuxc not decoded yet: GPIO only`. A pin two enabled nodes request is an error,
-as the kernel refuses the second request. On a live tree, as in `dtective pins ssh:HOST`, they also read from debugfs
-what holds each pin in the kernel, and mark a pin where the kernel and the tree disagree.
+`dtective pins`, Board and Find show the GPIO lines of every controller, and the pinctrl pins of STM32, Rockchip,
+Samsung, BCM2835, Atmel and pinctrl-single, and of every controller whose configurations name pins or groups by string.
+Any other pin controller gets one line, such as `iomuxc not decoded yet: GPIO only`. A pin two enabled nodes request is
+an error, as the kernel refuses the second request. On a live tree, as in `dtective pins ssh:HOST`, they also read from
+debugfs what holds each pin in the kernel, and mark a pin where the kernel and the tree disagree.
 [Pin maps](pinmaps.md#kernel-trees) gives the details.
 
 ### The live tree

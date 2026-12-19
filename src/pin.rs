@@ -26,6 +26,39 @@ pub enum Port {
     Pad(String),
     /// Another GPIO controller: its row in the text, for the order, and its label.
     Other(usize, String),
+    /// A pin or pin group of a kernel tree by the kernel's name for it, under the pin controller
+    /// at that row of the text; its pin is 0.
+    Name(usize, Natural),
+}
+
+/// A name whose runs of digits sort by number: gpio2 before gpio10.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Natural(pub String);
+
+impl Ord for Natural {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        fn runs(mut s: &str) -> Vec<(bool, u64, &str)> {
+            let mut out = Vec::new();
+            while let Some(c) = s.chars().next() {
+                let digit = c.is_ascii_digit();
+                let end = s.find(|x: char| x.is_ascii_digit() != digit);
+                let (run, rest) = s.split_at(end.unwrap_or(s.len()));
+                out.push(match digit {
+                    true => (false, run.parse().unwrap_or(u64::MAX), ""),
+                    false => (true, 0, run),
+                });
+                s = rest;
+            }
+            out
+        }
+        (runs(&self.0).cmp(&runs(&other.0))).then_with(|| self.0.cmp(&other.0))
+    }
+}
+
+impl PartialOrd for Natural {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -49,6 +82,7 @@ impl fmt::Display for Pin {
             Port::Hex(p) => write!(f, "P{p:X}{:02}", self.pin),
             Port::Pad(name) => f.write_str(name),
             Port::Other(_, c) => write!(f, "{c} {}", self.pin),
+            Port::Name(_, n) => f.write_str(&n.0),
         }
     }
 }
@@ -575,7 +609,7 @@ fn stm32_bank(n: &Node) -> Option<(Port, u64)> {
 }
 
 /// The pin controllers that a kernel tree's default pinctrl states select configurations of and
-/// no kernel row reads, once each in tree order: each configuration's nearest node above with a
+/// no kernel rule reads, once each in tree order: each configuration's nearest node above with a
 /// compatible.
 pub fn undecoded(doc: &Doc) -> Vec<&Node> {
     let mut out: Vec<&Node> = Vec::new();
@@ -591,23 +625,347 @@ pub fn undecoded(doc: &Doc) -> Vec<&Node> {
         .flat_map(Property::refs)
         .filter_map(|r| binding::target(doc, r))
     {
-        let mut at = config.path.as_str();
-        let ctl = loop {
-            let Some((up, _)) = at.rsplit_once('/').filter(|(up, _)| !up.is_empty()) else {
-                break None;
-            };
-            match doc.find_path(up) {
-                Some(n) if n.prop("compatible").is_some() => break Some(n),
-                _ => at = up,
-            }
+        let Some(ctl) = controller(doc, config) else {
+            continue;
         };
-        let Some(ctl) = ctl else { continue };
-        let read = ctl.compatibles().any(|c| KERNEL.iter().any(|l| l.ctl == c));
+        let read = ctl.compatibles().any(|c| KERNEL.iter().any(|l| l.ctl == c))
+            || kernel_pins(ctl, config).is_some();
         if !read && !out.iter().any(|n| n.path == ctl.path) {
             out.push(ctl);
         }
     }
     out
+}
+
+/// The pin controller of kernel pinctrl configuration `config`: its nearest node above with a
+/// compatible.
+fn controller<'d>(doc: &'d Doc, config: &Node) -> Option<&'d Node> {
+    let mut at = config.path.as_str();
+    loop {
+        let (up, _) = at.rsplit_once('/').filter(|(up, _)| !up.is_empty())?;
+        match doc.find_path(up) {
+            Some(n) if n.prop("compatible").is_some() => return Some(n),
+            _ => at = up,
+        }
+    }
+}
+
+/// The vendor prefixes of the string properties that name pins or groups and their function, as
+/// pinconf-generic.c reads `pins`, `groups` and `function` (pinconf_generic_dt_subnode_to_map)
+/// and tegra, mvebu, spear and sunxi read their own (tegra_pinctrl_dt_subnode_to_map,
+/// mvebu_pinctrl_dt_node_to_map, spear_pinctrl_dt_node_to_map, sunxi_pctrl_dt_node_to_map).
+const PREFIXES: &[&str] = &["", "nvidia,", "marvell,", "st,", "allwinner,"];
+
+/// The pins and groups kernel pinctrl configuration `config` of pin controller `ctl` muxes, by
+/// the kernel's names, with their functions; `None` when no rule reads the configuration. A node
+/// of it that names pins or groups with no function only sets them up, so it claims nothing.
+fn kernel_pins(ctl: &Node, config: &Node) -> Option<Vec<(Pin, Option<String>)>> {
+    let name = |n: &str| Pin {
+        port: Port::Name(ctl.row, Natural(n.into())),
+        pin: 0,
+    };
+    let (mut out, mut read) = (Vec::new(), false);
+    for group in std::iter::once(config).chain(&config.children) {
+        let cells = |p: &str| {
+            let cells = group.prop(p).map(|p| binding::cells(p).map(number));
+            cells.map(|c| c.collect::<Vec<_>>())
+        };
+        // rockchip,pins = <bank pin mux &config> (rockchip_pinctrl_parse_groups): pin `pin` of
+        // bank `bank`, named gpio<bank>-<pin>, its function the node above the configuration
+        // (rockchip_pinctrl_parse_functions), mux 0 its GPIO (RK_FUNC_GPIO, rockchip.h).
+        if let Some(c) = cells("rockchip,pins") {
+            read = true;
+            let above = config.path.rsplit('/').nth(1).unwrap_or_default();
+            let above = above.split('@').next().unwrap_or_default();
+            for c in c.chunks(4) {
+                let [Some(bank), Some(pin), Some(mux), ..] = *c else {
+                    continue;
+                };
+                let function = if mux == 0 { GPIO } else { above };
+                out.push((name(&format!("gpio{bank}-{pin}")), Some(function.into())));
+            }
+        }
+        // brcm,pins = <14 15> with one brcm,function or one per pin, of the configuration node
+        // itself (bcm2835_pctl_dt_node_to_map): pin gpioN (BCM2835_GPIO_PIN), muxed to the
+        // function bcm2835_functions names, BCM2835_FSEL_GPIO_IN and _OUT (bcm2835.h) its GPIO.
+        let bcm = std::ptr::eq(group, config) && kernel_vendor(ctl) == Some("bcm2835");
+        if let Some(pins) = cells("brcm,pins").filter(|_| bcm) {
+            read = true;
+            let fsel = [
+                "gpio_in", "gpio_out", "alt5", "alt4", "alt0", "alt1", "alt2", "alt3",
+            ];
+            let f = cells("brcm,function").unwrap_or_default();
+            for (i, pin) in pins.iter().enumerate() {
+                let f = f.get(if f.len() > 1 { i } else { 0 }).copied().flatten();
+                let (Some(pin), Some(f)) = (pin, f.and_then(|f| fsel.get(f as usize))) else {
+                    continue;
+                };
+                let function = if f.starts_with("gpio") { GPIO } else { f };
+                out.push((name(&format!("gpio{pin}")), Some(function.into())));
+            }
+        }
+        // atmel,pins = <bank pin mux config> (at91_pinctrl_parse_groups): pin pio<bank><pin>, its
+        // bank by letter (at91_pinctrl_probe), its function the node above the configuration
+        // (at91_pinctrl_parse_functions), mux 0 its GPIO (AT91_PERIPH_GPIO, at91.h).
+        if let Some(c) = cells("atmel,pins") {
+            read = true;
+            let above = config.path.rsplit('/').nth(1).unwrap_or_default();
+            let above = above.split('@').next().unwrap_or_default();
+            for c in c.chunks(4) {
+                let [Some(bank @ 0..26), Some(pin), Some(mux), ..] = *c else {
+                    continue;
+                };
+                let function = if mux == 0 { GPIO } else { above };
+                let pin = format!("pio{}{pin}", char::from(b'A' + bank as u8));
+                out.push((name(&pin), Some(function.into())));
+            }
+        }
+        // A PIO4 cell (atmel_pctl_xlate_pinfunc): pin number in bits 0 to 7, P<bank><line> with
+        // 32 lines a bank (atmel_pinctrl_probe), function in bits 16 to 19 by atmel_functions.
+        let pio4 = kernel_vendor(ctl) == Some("pio4");
+        if let Some(c) = cells("pinmux").filter(|_| pio4) {
+            read = true;
+            let functions = ["GPIO", "A", "B", "C", "D", "E", "F", "G"];
+            for v in c.into_iter().flatten() {
+                let (pin, f) = (v & 0xff, (v >> 16) & 0xf);
+                let pin = format!("P{}{}", char::from(b'A' + (pin / 32) as u8), pin % 32);
+                let f = functions.get(f as usize).map(|f| f.to_string());
+                out.push((name(&pin), f));
+            }
+        }
+        // pinctrl-single,pins = <offset value>, with a mux cell more for #pinctrl-cells = <2>,
+        // or pinctrl-single,bits = <offset value mask> with pinctrl-single,bit-per-mux, of the
+        // configuration node itself (pcs_dt_node_to_map): the pin at the offset counts registers
+        // of pinctrl-single,register-width bits, or fields as wide as the function mask
+        // (pcs_get_pin_by_offset), each field of the mask a pin more
+        // (pcs_parse_bits_in_pinctrl_entry), named PIN<number> (core.c), its function the node.
+        let pcs = std::ptr::eq(group, config) && kernel_vendor(ctl) == Some("pcs");
+        let num = |p: &str| binding::num(ctl, p);
+        if let (true, Some(width)) = (pcs, num("pinctrl-single,register-width")) {
+            let bits = ctl.prop("pinctrl-single,bit-per-mux").is_some();
+            let fmask = num("pinctrl-single,function-mask").unwrap_or(0);
+            let field = u64::from(64 - fmask.leading_zeros());
+            let size = num("#pinctrl-cells").unwrap_or(if bits { 2 } else { 1 }) as usize + 1;
+            let p = if bits {
+                "pinctrl-single,bits"
+            } else {
+                "pinctrl-single,pins"
+            };
+            let function = config.name.split('@').next().map(String::from);
+            let entries = cells(p);
+            read |= entries.is_some();
+            for e in entries.unwrap_or_default().chunks(size) {
+                let Some(offset) = e[0] else { continue };
+                let (first, mut mask) = match (bits, e.get(2).copied().flatten()) {
+                    (false, _) if width >= 8 => (offset / (width / 8), 0),
+                    (true, Some(mask)) if field > 0 => (offset * 8 / field, mask),
+                    _ => continue,
+                };
+                let mut pins = if bits { Vec::new() } else { vec![first] };
+                while mask != 0 {
+                    let bit = mask.trailing_zeros();
+                    let at = fmask << bit;
+                    if mask & at == 0 {
+                        break;
+                    }
+                    // A field the mask covers in part sets no pin.
+                    if mask & at == at {
+                        pins.push(first + u64::from(bit) / field);
+                    }
+                    mask &= !at;
+                }
+                let pins = pins.into_iter().map(|p| name(&format!("PIN{p}")));
+                out.extend(pins.map(|p| (p, function.clone())));
+            }
+        }
+        let strs = |p: &str| group.prop(p).map(|p| p.strs().collect::<Vec<_>>());
+        // samsung,pins = "gpa0-0", ... and samsung,pin-function = <N> (samsung_dt_subnode_to_map):
+        // each pin a group of its own, muxed to the function named after the node
+        // (samsung_pinctrl_create_function), 0 and 1 its GPIO input and output
+        // (EXYNOS_PIN_FUNC_INPUT and _OUTPUT, exynos-pinctrl.h).
+        if let Some(pins) = strs("samsung,pins") {
+            read = true;
+            let f = cells("samsung,pin-function").and_then(|c| c.first().copied().flatten());
+            if let Some(f) = f {
+                let function = if f <= 1 { GPIO } else { group.name.as_str() };
+                out.extend(pins.iter().map(|p| (name(p), Some(function.into()))));
+            }
+        }
+        for v in PREFIXES {
+            // The kernel muxes the pins when the node names any, else its groups.
+            let named = (strs(&format!("{v}pins")).filter(|n| !n.is_empty()))
+                .or_else(|| strs(&format!("{v}groups")).filter(|n| !n.is_empty()));
+            let Some(named) = named else { continue };
+            read = true;
+            let function = strs(&format!("{v}function")).and_then(|f| f.first().copied());
+            if let Some(f) = function {
+                out.extend(named.iter().map(|n| (name(n), Some(f.to_string()))));
+            }
+        }
+    }
+    read.then_some(out)
+}
+
+/// Whether another device may mux pin `pin` of a kernel tree once a device muxed it to
+/// `function`: pin_request in pinmux.c lets it when the pin's function is one its driver's
+/// function_is_gpio says is a GPIO, as the `gpio` and `egpio` functions of the Qualcomm TLMM
+/// drivers (MSM_GPIO_PIN_FUNCTION, pinctrl-msm.h) and the `gpio` one of BCM2712
+/// (pinctrl-brcmstb-bcm2712.c).
+pub fn gpio_function(doc: &Doc, pin: &Pin, function: Option<&str>) -> bool {
+    let Port::Name(row, _) = pin.port else {
+        return false;
+    };
+    // The TLMM drivers that name their gpio function with MSM_PIN_FUNCTION.
+    let plain = [
+        "qcom,apq8064-pinctrl",
+        "qcom,apq8084-pinctrl",
+        "qcom,ipq4019-pinctrl",
+        "qcom,ipq8064-pinctrl",
+    ];
+    let tlmm = |c: &str| {
+        c.starts_with("qcom,")
+            && (c.ends_with("-tlmm") || c.ends_with("-pinctrl"))
+            && !c.contains("lpass")
+            && !plain.contains(&c)
+    };
+    let brcmstb = |c: &str| c.starts_with("brcm,bcm2712");
+    let ctl = doc.node_at(row).into_iter().flat_map(|n| n.compatibles());
+    match function {
+        Some("gpio") => ctl.into_iter().any(|c| tlmm(c) || brcmstb(c)),
+        Some("egpio") => ctl.into_iter().any(tlmm),
+        _ => false,
+    }
+}
+
+/// Whether the kernel's debugfs names a pin of kernel pin controller `ctl` the way the tree
+/// does: by the group its mux setting holds when the tree names pins and groups by string, and
+/// else by the pin's own name; `None` for the STM32 controllers, whose GPIO lines name them.
+pub fn by_group(ctl: &Node) -> Option<bool> {
+    let stm32 = ctl.compatibles().any(|c| KERNEL.iter().any(|l| l.ctl == c));
+    // Rockchip, AT91 and pinctrl-single name a group after its configuration node.
+    let own = matches!(kernel_vendor(ctl), Some("rockchip" | "at91" | "pcs"));
+    (!stm32).then_some(!own)
+}
+
+/// The vendor of kernel pin controller `ctl` whose cells [`kernel_pins`] reads by its own
+/// layout, by its compatible.
+fn kernel_vendor(ctl: &Node) -> Option<&'static str> {
+    ctl.compatibles().find_map(|c| match c {
+        _ if c.starts_with("rockchip,") && c.ends_with("-pinctrl") => Some("rockchip"),
+        _ if c.starts_with("samsung,") && c.ends_with("-pinctrl") => Some("samsung"),
+        "axis,artpec8-pinctrl"
+        | "axis,artpec9-pinctrl"
+        | "google,gs101-pinctrl"
+        | "tesla,fsd-pinctrl" => Some("samsung"),
+        "brcm,bcm2835-gpio" | "brcm,bcm2711-gpio" | "brcm,bcm7211-gpio" => Some("bcm2835"),
+        "atmel,at91rm9200-pinctrl"
+        | "atmel,at91sam9x5-pinctrl"
+        | "atmel,sama5d3-pinctrl"
+        | "microchip,sam9x60-pinctrl" => Some("at91"),
+        "atmel,sama5d2-pinctrl" | "microchip,sama7d65-pinctrl" | "microchip,sama7g5-pinctrl" => {
+            Some("pio4")
+        }
+        "pinctrl-single" | "pinconf-single" => Some("pcs"),
+        _ if c.ends_with("-padconf") => Some("pcs"),
+        _ => None,
+    })
+}
+
+/// The kernel's name of line N of a GPIO controller, if the line has one.
+type LineNames<'a> = Box<dyn Fn(u64) -> Option<String> + 'a>;
+
+/// The kernel's names of the lines of GPIO controller `n` under pin controller `up`, when
+/// [`kernel_pins`] names that controller's pins: the controller's row and the name of line N.
+/// A Rockchip bank is bank K by its alias gpioK, else by its place among the controller's GPIO
+/// banks without one (rockchip_gpio_probe), and its line N pin N of the bank.
+fn kernel_bank<'a>(doc: &'a Doc, up: &'a Node, n: &'a Node) -> Option<(usize, LineNames<'a>)> {
+    // A BCM2835 pin controller is its own GPIO controller, its line N pin gpioN, and so is a
+    // PIO4 one, its line N pin N (atmel_pinctrl_probe).
+    match kernel_vendor(n) {
+        Some("bcm2835") => return Some((n.row, Box::new(|line| Some(format!("gpio{line}"))))),
+        Some("pio4") => {
+            let name = |n: u64| Some(format!("P{}{}", char::from(b'A' + (n / 32) as u8), n % 32));
+            return Some((n.row, Box::new(name)));
+        }
+        _ => {}
+    }
+    // gpio-ranges = <&pinctrl line pin count> into a pinctrl-single controller
+    // (of_gpiochip_add_pin_range, gpiolib-of.c): line `line` + i is that controller's pin
+    // `pin` + i, which the kernel names PIN<number> (pinctrl_register_one_pin, core.c).
+    let ranges = n.prop("gpio-ranges");
+    let cells: Vec<&Cell> = ranges.map_or(Vec::new(), |p| binding::cells(p).collect());
+    let mut to = None;
+    let mut ranges = Vec::new();
+    for c in cells.chunks(4) {
+        let (Some(Cell::Ref(r)), Some(&[line, pin, count])) = (
+            c.first(),
+            (c[1..].iter())
+                .map(|c| number(c))
+                .collect::<Option<Vec<_>>>()
+                .as_deref()
+                .and_then(|v| <&[u64; 3]>::try_from(v).ok()),
+        ) else {
+            continue;
+        };
+        let pcs = binding::target(doc, r).filter(|t| kernel_vendor(t) == Some("pcs"));
+        if let Some(t) = pcs.filter(|t| to.is_none_or(|row| row == t.row)) {
+            to = Some(t.row);
+            ranges.push((line, pin, count));
+        }
+    }
+    if let Some(row) = to {
+        let name = move |l: u64| {
+            let (line, pin, _) = ranges
+                .iter()
+                .find(|&&(at, _, n)| (at..at + n).contains(&l))?;
+            Some(format!("PIN{}", pin + l - line))
+        };
+        return Some((row, Box::new(name)));
+    }
+    match kernel_vendor(up)? {
+        "rockchip" => {
+            let banks = (up.children.iter())
+                .filter(|c| c.prop("gpio-controller").is_some() && alias(doc, c, "gpio").is_none());
+            let at = || {
+                banks
+                    .clone()
+                    .position(|c| c.path == n.path)
+                    .map(|i| i as u64)
+            };
+            let bank = alias(doc, n, "gpio").or_else(at)?;
+            Some((
+                up.row,
+                Box::new(move |line| Some(format!("gpio{bank}-{line}"))),
+            ))
+        }
+        // An AT91 bank is bank K by its alias gpioK (at91_gpio_probe), its line N pin K * 32 + N.
+        "at91" => {
+            let bank = alias(doc, n, "gpio").filter(|&b| b < 26)?;
+            let bank = char::from(b'A' + bank as u8);
+            Some((
+                up.row,
+                Box::new(move |line| Some(format!("pio{bank}{line}"))),
+            ))
+        }
+        // A Samsung bank is the node named after it, maybe with -gpio-bank after
+        // (samsung_banks_node_get), and its line N is pin <bank>-N.
+        "samsung" => {
+            let bank = n.name.strip_suffix("-gpio-bank").unwrap_or(&n.name);
+            Some((up.row, Box::new(move |line| Some(format!("{bank}-{line}")))))
+        }
+        _ => None,
+    }
+}
+
+/// The number N of alias `stem`N that points at node `n`, as of_alias_get_id reads it.
+fn alias(doc: &Doc, n: &Node, stem: &str) -> Option<u64> {
+    let aliases = doc.find_path("/aliases")?;
+    aliases.props.iter().find_map(|p| {
+        let id = p.name.strip_prefix(stem)?.parse().ok()?;
+        let path = p.strs().next().and_then(|s| doc.find_path(s));
+        let to = path.or_else(|| binding::target(doc, p.refs().first()?))?;
+        (to.path == n.path).then_some(id)
+    })
 }
 
 /// The line that says pin controller `ctl`'s cells are not read, as the Pins part shows it.
@@ -692,6 +1050,9 @@ pub struct Map<'a> {
     pads: HashMap<u64, String>,
     /// A kernel tree: its cells read by [`KERNEL`], its ports by [`stm32_bank`].
     linux: bool,
+    /// The kernel GPIO controllers whose lines are pins of a pin controller [`kernel_pins`]
+    /// reads: the pin controller's row and the kernel's name of line N.
+    names: HashMap<&'a str, (usize, LineNames<'a>)>,
 }
 
 /// An i.MX GPIO function node's name: the pad, then the GPIO port and line, as in
@@ -717,13 +1078,18 @@ impl<'a> Map<'a> {
             let name = n.labels.first().unwrap_or(&n.name).clone();
             (Port::Other(n.row, name), 0)
         };
+        let mut names = HashMap::new();
         if linux {
             for n in doc.walk().filter(|n| ctrl(n)) {
-                let up = n.path.rsplit_once('/').and_then(|(p, _)| doc.find_path(p));
+                let up = n.path.rsplit_once('/');
+                let up = up.and_then(|(p, _)| doc.find_path(if p.is_empty() { "/" } else { p }));
                 let stm32 =
                     up.is_some_and(|p| p.compatibles().any(|c| KERNEL.iter().any(|l| l.ctl == c)));
                 let port = stm32.then(|| stm32_bank(n)).flatten();
                 out.insert(n.path.as_str(), port.unwrap_or_else(|| other(n)));
+                if let Some(bank) = up.and_then(|up| kernel_bank(doc, up, n)) {
+                    names.insert(n.path.as_str(), bank);
+                }
             }
             let (mcx, lpc, lines, pads) = (false, false, HashMap::new(), HashMap::new());
             return Map {
@@ -733,6 +1099,7 @@ impl<'a> Map<'a> {
                 lines,
                 pads,
                 linux,
+                names,
             };
         }
         let address = |n: &Node, p| Some(binding::regs(n.prop("reg")?, Some(p))?.first()?.0);
@@ -811,6 +1178,7 @@ impl<'a> Map<'a> {
             lines,
             pads,
             linux,
+            names,
         }
     }
 
@@ -833,6 +1201,11 @@ impl<'a> Map<'a> {
 
     /// Line `line` of GPIO controller `ctrl`.
     pub fn gpio(&self, ctrl: &Node, line: u64) -> Option<Pin> {
+        let named = self.names.get(ctrl.path.as_str());
+        if let Some((row, Some(name))) = named.map(|(row, name)| (row, name(line))) {
+            let port = Port::Name(*row, Natural(name));
+            return Some(Pin { port, pin: 0 });
+        }
         if let Some(&mux) = self.lines.get(&(ctrl.path.as_str(), line)) {
             return Some(self.pad(mux));
         }
@@ -873,6 +1246,10 @@ impl<'a> Map<'a> {
             let table = if self.linux { KERNEL } else { LAYOUTS };
             c.find_map(|c| table.iter().find(|l| l.ctl == c))
         });
+        if self.linux && layout.is_none() {
+            let ctl = controller(doc, config);
+            return ctl.and_then(|c| kernel_pins(c, config)).unwrap_or_default();
+        }
         for group in std::iter::once(config).chain(&config.children) {
             // Nordic calls the cells `psels`, Silicon Labs `pins`.
             let p = ["pinmux", "pins", "psels"].into_iter();
@@ -1211,9 +1588,9 @@ mod tests {
     #[test]
     fn undecoded_pin_controllers() {
         let src = r#"/ { compatible = "board";
-            pinctrl { compatible = "rockchip,rk3568-pinctrl", "x";
-                uart2 { uart2_xfer: uart2-xfer { rockchip,pins = <0 1 2 3>; };
-                    uart2_cts: uart2-cts { rockchip,pins = <0 2 2 3>; }; }; };
+            pinctrl { compatible = "mediatek,mt8183-pinctrl", "x";
+                uart2 { uart2_xfer: uart2-xfer { pins { pinmux = <0x2101>; }; };
+                    uart2_cts: uart2-cts { pins { pinmux = <0x2201>; }; }; }; };
             pinctrl@50002000 { compatible = "st,stm32mp135-pinctrl";
                 uart4_pins: uart4-0 { pins { pinmux = <0x3609>; }; }; };
             serial@1 { pinctrl-names = "default"; pinctrl-0 = <&uart2_xfer &uart2_cts>; };
@@ -1223,8 +1600,8 @@ mod tests {
         assert_eq!(shown, ["pinctrl not decoded yet: GPIO only"]);
     }
 
-    /// The MP135F-DK kernel tree, as dtc annotates it: every STM32 cell decoded, the RTC's pins
-    /// named as not decoded, and PA13 both the user button's and the red LED's.
+    /// The MP135F-DK kernel tree, as dtc annotates it: every STM32 cell decoded, the RTC's pin
+    /// by its name, and PA13 both the user button's and the red LED's.
     #[test]
     fn mp135_kernel_pins() {
         let file = concat!(
@@ -1236,20 +1613,280 @@ mod tests {
         let shown: Vec<String> = all.iter().map(show).collect();
         assert!(shown.contains(&"PD6 uart4 AF8".to_string()), "{shown:?}");
         assert!(shown.contains(&"PH2 goodix GPIO".to_string()), "{shown:?}");
+        assert!(
+            shown.contains(&"out2_rmp brcmf lsco".to_string()),
+            "{shown:?}"
+        );
         let mut pins: Vec<&Pin> = all.iter().map(|c| &c.pin).collect();
         pins.dedup();
-        assert_eq!(pins.len(), 94);
+        assert_eq!(pins.len(), 95);
         let pairs = crate::conflict::conflicts(&doc, &all);
         let found: Vec<_> = pairs
             .iter()
             .map(|(a, b)| (a.pin.to_string(), a.who(), b.who()))
             .collect();
         assert_eq!(found, [("PA13".to_string(), "button-user", "led-red")]);
-        let rtc: Vec<&str> = undecoded(&doc)
+        assert!(undecoded(&doc).is_empty());
+    }
+
+    /// Kernel configurations that name pins or groups by string, in the generic properties and
+    /// in a vendor's own, each by its controller and the kernel's name, in natural order; a
+    /// node with no function only sets its pins up. One group of two devices conflicts, unless
+    /// both mux it to a GPIO function the driver lets them share; the same name under two
+    /// controllers is two pins.
+    #[test]
+    fn kernel_pins_by_name() {
+        let src = r#"/ {
+            tlmm: pinctrl@f100000 { compatible = "qcom,sm8550-tlmm";
+                uart_tx: tx-state { pins = "gpio10", "gpio2"; function = "qup2_se7"; };
+                cfg: cfg-state { pins = "gpio2"; bias-pull-up; };
+                en: en-state { pins = "gpio9"; function = "gpio"; }; };
+            pmic: gpio@8800 { compatible = "qcom,pm8550-gpio";
+                pm: pm-state { pins = "gpio2"; function = "normal"; }; };
+            periphs: pinctrl@40 { compatible = "amlogic,meson-g12a-periphs-pinctrl";
+                sd: sd { mux { groups = "sdcard_d0_c", "sdcard_clk_c"; function = "sdcard"; };
+                    conf { pins = "GPIOC_0"; bias-disable; }; }; };
+            pinmux: pinmux@70000868 { compatible = "nvidia,tegra210-pinmux";
+                lcd: lcd { pin { nvidia,pins = "lcd_te_py2"; nvidia,function = "displaya"; }; }; };
+            serial@1 { pinctrl-names = "default"; pinctrl-0 = <&uart_tx &cfg>; };
+            serial@2 { pinctrl-names = "default"; pinctrl-0 = <&uart_tx>; };
+            mmc@3 { pinctrl-names = "default"; pinctrl-0 = <&sd>; };
+            panel@4 { pinctrl-names = "default"; pinctrl-0 = <&lcd>; };
+            reg1 { pinctrl-names = "default"; pinctrl-0 = <&en>; };
+            reg2 { pinctrl-names = "default"; pinctrl-0 = <&en>; };
+            pm@5 { pinctrl-names = "default"; pinctrl-0 = <&pm>; }; };"#;
+        let doc = parse(src);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
+        let shown: Vec<String> = all.iter().map(show).collect();
+        assert_eq!(
+            shown,
+            [
+                "gpio2 serial@1 qup2_se7",
+                "gpio2 serial@2 qup2_se7",
+                "gpio9 reg1 gpio",
+                "gpio9 reg2 gpio",
+                "gpio10 serial@1 qup2_se7",
+                "gpio10 serial@2 qup2_se7",
+                "gpio2 pm@5 normal",
+                "sdcard_clk_c mmc@3 sdcard",
+                "sdcard_d0_c mmc@3 sdcard",
+                "lcd_te_py2 panel@4 displaya",
+            ]
+        );
+        let pairs = crate::conflict::conflicts(&doc, &all);
+        let found: Vec<_> = pairs
             .iter()
-            .map(|n| crate::check::who(n))
+            .map(|(a, b)| (a.pin.to_string(), b.who()))
             .collect();
-        assert_eq!(rtc, ["rtc"]);
+        assert_eq!(
+            found,
+            [("gpio2".into(), "serial@2"), ("gpio10".into(), "serial@2")]
+        );
+        assert!(undecoded(&doc).is_empty());
+    }
+
+    /// Rockchip cells as bank, pin and mux, named as the kernel names the pin, the function
+    /// the node above the configuration and mux 0 GPIO; a bank's lines are its pins, the bank
+    /// by its alias, else by its place. A GPIO line on a pin another device muxes is no
+    /// conflict on a controller that is not strict; a fixed clock's pinctrl never applies.
+    #[test]
+    fn kernel_rockchip_pins() {
+        let src = r#"/ { aliases { gpio1 = &gpio1; };
+            pinctrl: pinctrl { compatible = "rockchip,rk3568-pinctrl";
+                gpio1: gpio@fe740000 { gpio-controller; #gpio-cells = <2>; };
+                gpio0: gpio@fdd60000 { gpio-controller; #gpio-cells = <2>; };
+                pcfg: pcfg-pull-none { bias-disable; };
+                uart2 { uart2_xfer: uart2m0-xfer {
+                    rockchip,pins = <0 24 1 &pcfg>, <0 25 1 &pcfg>; }; };
+                keys { key_pin: key-pin { rockchip,pins = <1 3 0 &pcfg>; }; };
+                clk { clk32k: clk32k-out0 { rockchip,pins = <0 8 2 &pcfg>; }; }; };
+            serial@1 { pinctrl-names = "default"; pinctrl-0 = <&uart2_xfer>; };
+            serial@2 { pinctrl-names = "default"; pinctrl-0 = <&uart2_xfer>; };
+            xin32k { compatible = "fixed-clock"; pinctrl-names = "default"; pinctrl-0 = <&clk32k>; };
+            sound { pinctrl-names = "default"; pinctrl-0 = <&clk32k>; };
+            keys { compatible = "gpio-keys"; key { gpios = <&gpio1 3 0>;
+                pinctrl-names = "default"; pinctrl-0 = <&key_pin>; }; };
+            leds { compatible = "gpio-leds"; led { gpios = <&gpio0 24 0>; }; }; };"#;
+        let doc = parse(src);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
+        let shown: Vec<String> = all.iter().map(show).collect();
+        assert_eq!(
+            shown,
+            [
+                "gpio0-8 xin32k clk",
+                "gpio0-8 sound clk",
+                "gpio0-24 serial@1 uart2",
+                "gpio0-24 serial@2 uart2",
+                "gpio0-24 led gpios",
+                "gpio0-25 serial@1 uart2",
+                "gpio0-25 serial@2 uart2",
+                "gpio1-3 key gpios",
+                "gpio1-3 key GPIO",
+            ]
+        );
+        let pairs = crate::conflict::conflicts(&doc, &all);
+        let found: Vec<_> = pairs
+            .iter()
+            .map(|(a, b)| (a.pin.to_string(), b.who()))
+            .collect();
+        let two = |p: &str| (p.to_string(), "serial@2");
+        assert_eq!(found, [two("gpio0-24"), two("gpio0-25")]);
+        assert!(undecoded(&doc).is_empty());
+    }
+
+    /// Samsung pins by name, each muxed to the function named after its node, 0 and 1 GPIO; a
+    /// node with no function only sets its pins up. A bank's lines are its pins, the bank by its
+    /// node's name.
+    #[test]
+    fn kernel_samsung_pins() {
+        let src = r#"/ { pinctrl: pinctrl@13400000 { compatible = "samsung,exynos5420-pinctrl";
+                gpa0: gpa0-gpio-bank { gpio-controller; #gpio-cells = <2>; };
+                gpx0: gpx0 { gpio-controller; #gpio-cells = <2>; };
+                i2c2_bus: i2c2-bus-pins { samsung,pins = "gpa0-6", "gpa0-7";
+                    samsung,pin-function = <3>; };
+                key: power-key-pins { samsung,pins = "gpx0-3"; samsung,pin-function = <0>; };
+                pull: pull-pins { samsung,pins = "gpa0-7"; samsung,pin-pud = <0>; }; };
+            i2c@12c80000 { pinctrl-names = "default"; pinctrl-0 = <&i2c2_bus &pull>; };
+            keys { compatible = "gpio-keys"; pinctrl-names = "default"; pinctrl-0 = <&key>;
+                power { gpios = <&gpx0 3 0>; }; };
+            leds { compatible = "gpio-leds"; led { gpios = <&gpa0 6 0>; }; }; };"#;
+        let doc = parse(src);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
+        let shown: Vec<String> = all.iter().map(show).collect();
+        assert_eq!(
+            shown,
+            [
+                "gpa0-6 i2c@12c80000 i2c2-bus-pins",
+                "gpa0-6 led gpios",
+                "gpa0-7 i2c@12c80000 i2c2-bus-pins",
+                "gpx0-3 keys GPIO",
+                "gpx0-3 power gpios",
+            ]
+        );
+        assert!(crate::conflict::conflicts(&doc, &all).is_empty());
+        assert!(undecoded(&doc).is_empty());
+    }
+
+    /// BCM2835 pins by number with one function for all or one each, and by name in the
+    /// generic properties; the controller's lines are the same pins.
+    #[test]
+    fn kernel_bcm2835_pins() {
+        let src = r#"/ { soc { gpio: gpio@7e200000 { compatible = "brcm,bcm2711-gpio";
+                gpio-controller; #gpio-cells = <2>;
+                uart0_pins: uart0-pins { brcm,pins = <30 31>; brcm,function = <7>; };
+                mixed: mixed { brcm,pins = <4 5>; brcm,function = <4 1>; };
+                i2c1_pins: i2c1 { pins = "gpio2", "gpio3"; function = "alt0"; }; }; };
+            serial@1 { pinctrl-names = "default"; pinctrl-0 = <&uart0_pins>; };
+            clk@2 { pinctrl-names = "default"; pinctrl-0 = <&mixed>; };
+            i2c@3 { pinctrl-names = "default"; pinctrl-0 = <&i2c1_pins>; };
+            leds { compatible = "gpio-leds"; led { gpios = <&gpio 42 0>; }; }; };"#;
+        let doc = parse(src);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
+        let shown: Vec<String> = all.iter().map(show).collect();
+        assert_eq!(
+            shown,
+            [
+                "gpio2 i2c@3 alt0",
+                "gpio3 i2c@3 alt0",
+                "gpio4 clk@2 alt0",
+                "gpio5 clk@2 GPIO",
+                "gpio30 serial@1 alt3",
+                "gpio31 serial@1 alt3",
+                "gpio42 led gpios",
+            ]
+        );
+        assert!(undecoded(&doc).is_empty());
+    }
+
+    /// AT91 cells as bank, pin and mux, the bank by its alias, the function the node above
+    /// the configuration; PIO4 cells as pin number and function. Their GPIO lines are the same
+    /// pins, and two requests of one line conflict also where a node's pinctrl sets the pin up.
+    #[test]
+    fn kernel_atmel_pins() {
+        let src = r#"/ { aliases { gpio0 = &pioA; gpio4 = &pioE; };
+            pinctrl@fffff200 { compatible = "atmel,sama5d3-pinctrl";
+                pioA: gpio@fffff200 { gpio-controller; #gpio-cells = <2>; };
+                pioE: gpio@fffffa00 { gpio-controller; #gpio-cells = <2>; };
+                usart0 { usart0_pins: usart0-0 { atmel,pins = <0 17 1 0>, <0 18 1 0>; }; };
+                cam { reset: reset-0 { atmel,pins = <4 24 0 0>; }; }; };
+            pioB: pinctrl@fc038000 { compatible = "atmel,sama5d2-pinctrl"; gpio-controller;
+                #gpio-cells = <2>;
+                uart1_pins: uart1 { pinmux = <0x10037>, <0x10038>; }; };
+            serial@1 { pinctrl-names = "default"; pinctrl-0 = <&usart0_pins>; };
+            serial@2 { pinctrl-names = "default"; pinctrl-0 = <&uart1_pins>; };
+            camera { pinctrl-names = "default"; pinctrl-0 = <&reset>;
+                reset-gpios = <&pioE 24 0>; };
+            leds { compatible = "gpio-leds"; a { gpios = <&pioE 24 0>; };
+                b { gpios = <&pioB 33 0>; }; }; };"#;
+        let doc = parse(src);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
+        let shown: Vec<String> = all.iter().map(show).collect();
+        assert_eq!(
+            shown,
+            [
+                "pioA17 serial@1 usart0",
+                "pioA18 serial@1 usart0",
+                "pioE24 camera GPIO",
+                "pioE24 camera reset-gpios",
+                "pioE24 a gpios",
+                "PB1 b gpios",
+                "PB23 serial@2 A",
+                "PB24 serial@2 A",
+            ]
+        );
+        let pairs = crate::conflict::conflicts(&doc, &all);
+        let found: Vec<_> = pairs.iter().map(|(a, b)| (a.what(), b.who())).collect();
+        assert_eq!(found, [("reset-gpios", "a")]);
+        assert!(undecoded(&doc).is_empty());
+    }
+
+    /// pinctrl-single pins by register offset, one register a pin, or with bit-per-mux one
+    /// field of the function mask a pin, none where the mask covers it in part; the function is
+    /// the node. A line in a gpio-ranges entry is the pin it names; two devices that mux a pin
+    /// conflict.
+    #[test]
+    fn kernel_pinctrl_single_pins() {
+        let src = r#"/ {
+            pmx: pinmux@44e10800 { compatible = "pinctrl-single"; #pinctrl-cells = <2>;
+                pinctrl-single,register-width = <32>; pinctrl-single,function-mask = <0x7f>;
+                uart1_pins: uart1-pins { pinctrl-single,pins = <0x178 0x30 0>, <0x180 0x30 0>; };
+                dcan_pins: dcan0-pins { pinctrl-single,pins = <0x178 0x20 2>; }; };
+            core: pinmux@14120 { compatible = "pinctrl-single"; #pinctrl-cells = <2>;
+                pinctrl-single,bit-per-mux; pinctrl-single,register-width = <32>;
+                pinctrl-single,function-mask = <0xf>;
+                rts: serial0-rtscts-pins { pinctrl-single,bits = <0x0c 0x22000000 0xff000000>; };
+                part: part-pins { pinctrl-single,bits = <0x10 0x2 0xf3>; }; };
+            gpio0: gpio@44e07000 { gpio-controller; #gpio-cells = <2>;
+                gpio-ranges = <&pmx 0 82 8>, <&pmx 8 52 4>; };
+            serial@1 { pinctrl-names = "default"; pinctrl-0 = <&uart1_pins>; };
+            can@2 { pinctrl-names = "default"; pinctrl-0 = <&dcan_pins>; };
+            serial@3 { pinctrl-names = "default"; pinctrl-0 = <&rts &part>; };
+            leds { compatible = "gpio-leds"; a { gpios = <&gpio0 3 0>; };
+                b { gpios = <&gpio0 9 0>; }; c { gpios = <&gpio0 20 0>; }; }; };"#;
+        let doc = parse(src);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
+        let shown: Vec<String> = all.iter().map(show).collect();
+        assert_eq!(
+            shown,
+            [
+                "gpio0 20 c gpios",
+                "PIN53 b gpios",
+                "PIN85 a gpios",
+                "PIN94 serial@1 uart1-pins",
+                "PIN94 can@2 dcan0-pins",
+                "PIN96 serial@1 uart1-pins",
+                "PIN30 serial@3 serial0-rtscts-pins",
+                "PIN31 serial@3 serial0-rtscts-pins",
+                "PIN33 serial@3 part-pins",
+            ]
+        );
+        let pairs = crate::conflict::conflicts(&doc, &all);
+        let found: Vec<_> = pairs
+            .iter()
+            .map(|(a, b)| (a.pin.to_string(), b.who()))
+            .collect();
+        assert_eq!(found, [("PIN94".to_string(), "can@2")]);
+        assert!(undecoded(&doc).is_empty());
     }
 
     /// Kinetis ports by letter, MCX ports by number, as their GPIO labels count them; the pins

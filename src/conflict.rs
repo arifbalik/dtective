@@ -365,11 +365,39 @@ pub fn shared<'a, 'c>(
         binding::parent(doc, b.node).is_some_and(|h| points(h, "mmc-pwrseq", a.node))
     };
     let used = claims.iter().filter(|c| c.enabled && c.runtime());
-    let mut all = pairs(used.map(|c| (&c.pin, c)), |c| c.node);
+    let mut all = pairs(used.clone().map(|c| (&c.pin, c)), |c| c.node);
+    // gpiolib refuses a line's second request whatever muxes the pin, so on a kernel tree the
+    // GPIO lines pair among themselves too, where a node's pinctrl claim stood for it.
+    if claims.first().is_some_and(|c| c.linux) {
+        let lines = pairs(
+            used.filter(|c| c.state.is_none()).map(|c| (&c.pin, c)),
+            |c| c.node,
+        );
+        let has = |(a, b): &(&Claim, &Claim)| {
+            (all.iter()).any(|(c, d)| std::ptr::eq(*a, *c) && std::ptr::eq(*b, *d))
+        };
+        let new: Vec<_> = lines.into_iter().filter(|p| !has(p)).collect();
+        all.extend(new);
+        all.sort_by(|a, b| a.0.pin.cmp(&b.0.pin));
+    }
     // A pinctrl state that makes the pin a GPIO sets it up for the node that uses it as one.
     let gpio_mode = |c: &Claim| c.state.is_some() && c.function.as_deref() == Some(pin::GPIO);
     let gpio = |c: &Claim| c.state.is_none();
     all.retain(|(a, b)| !(gpio_mode(a) && gpio(b) || gpio(a) && gpio_mode(b)));
+    // A kernel pin muxed to a GPIO function that its driver lets two devices mux.
+    let gpio_function = |c: &Claim| pin::gpio_function(doc, &c.pin, c.function.as_deref());
+    all.retain(|(a, b)| !(gpio_function(a) && gpio_function(b)));
+    // A pin controller that is not strict lets a GPIO consumer request a pin that another
+    // device muxed (pin_request, pinmux.c), and the kernel's that tie their GPIO lines to pins
+    // by name are not.
+    let loose = |c: &Claim| c.linux && matches!(c.pin.port, Port::Name(..));
+    all.retain(|(a, b)| !(loose(a) && gpio(a) != gpio(b)));
+    // The kernel sets a fixed clock up at boot (CLK_OF_DECLARE, clk-fixed-rate.c) and marks its
+    // node populated (of_clk_init, clk.c), so no device of it selects its pinctrl state.
+    let early = |c: &Claim| {
+        c.linux && c.state.is_some() && c.node.compatibles().any(|y| y == "fixed-clock")
+    };
+    all.retain(|(a, b)| !(early(a) || early(b)));
     let why = |a: &Claim, b: &Claim| match () {
         _ if led(a) && pwm(b) || pwm(a) && led(b) => Some("one LED as GPIO or PWM"),
         _ if neorv32(a) && (key(a) && led(b) || led(a) && key(b)) => {

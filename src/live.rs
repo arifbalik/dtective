@@ -633,14 +633,27 @@ impl Live {
                         .is_some_and(|r| r.is_empty() || r.starts_with('-'))
                 })
                 .max_by_key(|d| d.name.len());
+            let n = ctl.and_then(|c| doc.find_path(&c.node));
+            let read = n.filter(|n| !undecoded.iter().any(|u| ptr::eq(*u, *n)));
+            // A pin of a controller the tree reads by the kernel's names, as the tree names it.
+            let group = m.line.rsplit_once(" group ").map(|(_, g)| g);
+            let kernel = read.and_then(|n| {
+                let key = match pin::by_group(n)? {
+                    true => group.unwrap_or(&m.name),
+                    false => &m.name,
+                };
+                let port = Port::Name(n.row, pin::Natural(key.into()));
+                Some(Pin { port, pin: 0 })
+            });
             let name = Pin {
                 port: Port::Pad(m.name.clone()),
                 pin: m.number,
             };
-            let h = at(&mut out, named.get(&m.name).cloned().unwrap_or(name));
+            let pin = kernel.unwrap_or_else(|| named.get(&m.name).cloned().unwrap_or(name));
+            let h = at(&mut out, pin);
             h.mux = Some(m.clone());
-            match ctl.and_then(|c| doc.find_path(&c.node)) {
-                Some(n) if !undecoded.iter().any(|u| ptr::eq(*u, n)) => {}
+            match n {
+                _ if read.is_some() => {}
                 n => {
                     let who = n.map_or(&*m.ctl, crate::check::who);
                     h.unread = Some(format!(
@@ -1576,6 +1589,60 @@ mod tests {
             build: None,
             boot: HashMap::new(),
         }
+    }
+
+    /// The pins of a controller whose configurations name groups and pins by string: a muxed
+    /// pin by the group its mux setting holds, as the tree names it, the rest by the kernel's
+    /// name; a controller the tree does not decode keeps the kernel's names and its pins unread.
+    #[test]
+    fn pins_by_the_names_the_tree_gives() {
+        let doc = crate::source::parse(
+            r#"/ { periphs: pinctrl@40 { compatible = "amlogic,meson-g12a-periphs-pinctrl";
+                sd: sd { mux { groups = "sdcard_clk_c"; function = "sdcard"; }; }; };
+            iomuxc: pinctrl@50 { compatible = "fsl,imx8mm-iomuxc";
+                uart: uart { fsl,pins = <0x23c 0x4a4 0x4fc 0x0 0x0 0x140>; }; };
+            mmc@3 { pinctrl-names = "default"; pinctrl-0 = <&sd>; };
+            serial@4 { pinctrl-names = "default"; pinctrl-0 = <&uart>; }; };"#,
+        );
+        let mut l = board(true);
+        let device = |node: &str, name: &str| Device {
+            node: node.into(),
+            name: name.into(),
+            driver: None,
+        };
+        l.snap.devices = vec![
+            device("/pinctrl@40", "40.pinctrl"),
+            device("/pinctrl@50", "50.pinctrl"),
+            device("/mmc@3", "3.mmc"),
+            device("/serial@4", "4.serial"),
+        ];
+        l.snap.pins.mux = vec![
+            muxed(
+                "40.pinctrl-periphs",
+                "pin 52 (GPIOC_4): device 3.mmc function sdcard group sdcard_clk_c",
+            ),
+            muxed("40.pinctrl-periphs", "pin 53 (GPIOC_5): UNCLAIMED"),
+            muxed(
+                "50.pinctrl",
+                "pin 143 (MX8MM_IOMUXC_UART2_RXD): device 4.serial",
+            ),
+        ]
+        .into_iter()
+        .map(Option::unwrap)
+        .collect();
+        let undecoded = crate::pin::undecoded(&doc);
+        let held = l.held(&doc, &undecoded).unwrap();
+        let shown: Vec<String> = (held.iter())
+            .map(|(p, h)| format!("{p:?} {}", h.unread.is_some()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                r#"Pin { port: Name(0, Natural("sdcard_clk_c")), pin: 0 } false"#,
+                r#"Pin { port: Name(0, Natural("GPIOC_5")), pin: 0 } false"#,
+                r#"Pin { port: Pad("MX8MM_IOMUXC_UART2_RXD"), pin: 143 } true"#,
+            ]
+        );
     }
 
     /// Which nodes the tree marks and with what, each node's driver lines, and the nodes whose

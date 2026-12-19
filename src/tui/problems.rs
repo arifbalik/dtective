@@ -241,16 +241,9 @@ impl App {
             None => (log, "error"),
         };
         let c = &self.cfg.colors;
+        let place = fit_left(&format!("{}:{}", log.unwrap_or_default(), e.line), 80);
         let mut out = vec![
-            dim(
-                c,
-                format!(
-                    "{}:{}   {what} {} of {n}",
-                    log.unwrap_or_default(),
-                    e.line,
-                    k + 1
-                ),
-            ),
+            dim(c, format!("{place}   {what} {} of {n}", k + 1)),
             Line::from(e.raw[0].clone()),
             Line::default(),
         ];

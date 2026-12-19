@@ -44,7 +44,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::layout::{Constraint as C, Layout, Margin, Position, Rect};
-use ratatui::style::{Color, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
@@ -112,6 +112,8 @@ pub struct App {
     nodes: nodes::State,
     /// The links drawn in the last frame: where, and what a click on each does.
     links: Vec<(Rect, link::Target)>,
+    /// Where the mouse pointer is; the link under it shows as one.
+    pointer: Option<Position>,
     /// The views left by each jump, the last one last, and the views back left.
     history: Vec<link::View>,
     /// The last event moved the Nodes selection with a key, and the one before it did not: a run
@@ -182,6 +184,7 @@ impl App {
             popup_max: Default::default(),
             status: String::new(),
             links: Vec::new(),
+            pointer: None,
             history: Vec::new(),
             moving: false,
             was_moving: false,
@@ -897,6 +900,16 @@ impl App {
                 Err(e) => format!("cannot save {}.{}: {e}", dtective::slashed(&stem), to.ext()),
             };
         }
+        // The word under the pointer that a click acts on, drawn as a link while the pointer is on it.
+        if let Some(r) = self.hovered() {
+            let buf = f.buffer_mut();
+            for x in r.left()..r.right() {
+                let cell = &mut buf[(x, r.y)];
+                if !cell.modifier.contains(Modifier::UNDERLINED) {
+                    cell.set_style(Style::new().fg(c.reference).underlined());
+                }
+            }
+        }
     }
 
     /// The screen as the next frame draws it, into `NAME-<the selected node's label or name>`
@@ -1248,7 +1261,14 @@ impl App {
         true
     }
 
+    /// Where the link under the pointer is drawn, from the last frame.
+    fn hovered(&self) -> Option<Rect> {
+        let p = self.pointer?;
+        self.links.iter().find(|(r, _)| r.contains(p)).map(|l| l.0)
+    }
+
     fn mouse(&mut self, ev: &Event, m: MouseEvent) {
+        self.pointer = Some(Position::new(m.column, m.row));
         if let Popup::Palette(..) = self.popup {
             return self.palette_mouse(m);
         }
@@ -1359,12 +1379,17 @@ impl App {
                 self.changed.0.clear();
                 stale = true;
             }
-            if event::poll(Duration::from_millis(200))? {
-                stale = true;
-                self.handle(event::read()?);
-                while !self.quit && event::poll(Duration::ZERO)? {
-                    self.handle(event::read()?);
-                }
+            let mut wait = Duration::from_millis(200);
+            while !self.quit && event::poll(wait)? {
+                wait = Duration::ZERO;
+                let ev = event::read()?;
+                // A pointer move that keeps the same link under it, or none, needs no frame.
+                let (moved, was) = (
+                    matches!(ev, Event::Mouse(m) if m.kind == Mk::Moved),
+                    self.hovered(),
+                );
+                self.handle(ev);
+                stale |= !moved || self.hovered() != was;
             }
         }
         Ok(())

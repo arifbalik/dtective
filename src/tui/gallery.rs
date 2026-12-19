@@ -572,6 +572,21 @@ fn gallery() {
         }
         None => g.note("Context · real build".into(), build()),
     }
+    // A file word shows as a link while the mouse pointer is on it.
+    if let Some(mut app) = scanned(&dtective::build_dir(TSC)) {
+        cursor(&mut app, "tsc", None);
+        draw(&mut app, 200, 60);
+        let at = area(&app, B::Context);
+        let file = (app.links.iter()).find(|(r, t)| {
+            at.contains(r.as_position()) && matches!(t, super::link::Target::File(..))
+        });
+        app.pointer = file.map(|f| f.0.as_position());
+        let buf = draw(&mut app, 200, 60);
+        g.tile(
+            "Context · tsc · the pointer on a file word".into(),
+            crop(&buf, at),
+        );
+    }
     g.section("Context · build tooling: CMake, linker script, flash runner, tests, other images");
     let builds = [
         (

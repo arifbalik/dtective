@@ -2,13 +2,15 @@
 //! to their node. Blocks pass their lines through `link_lines`; after each frame `scan` reads the
 //! words back from the screen into `App::links`, which a mouse click hit-tests: an underlined word
 //! leads to its node or a Kconfig symbol's line, a `file:line` place opens the editor there, and
-//! `find` adds each macro drawn, which a click copies. Every jump records the view it leaves, so
-//! that Backspace or Alt-Left goes back and Alt-Right forward.
+//! `find` adds each macro drawn, which a click copies. The word under the mouse pointer that a
+//! click acts on is drawn as a link while the pointer is on it. Every jump records the view it
+//! leaves, so that Backspace or Alt-Left goes back and Alt-Right forward.
 
 use std::path::{Path, PathBuf};
 
 use crate::tui::config::{Filters, NodeView};
 use dtective::binding;
+use dtective::project::Context;
 use dtective::source::Doc;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode as K, KeyEvent};
@@ -449,12 +451,15 @@ impl App {
     }
 
     /// The build's own files: the merged devicetree, `.config`, `devicetree_generated.h` and
-    /// the build log.
+    /// the build log; a kernel build's `.config`.
     fn generated(&self) -> Vec<(String, PathBuf, usize)> {
         let mut files = vec![self.p.dts.clone()];
         if let Some(b) = self.p.build() {
             let generated = "zephyr/include/generated/zephyr/devicetree_generated.h";
             files.extend([b.dir.join("zephyr/.config"), b.dir.join(generated)]);
+        }
+        if let Context::Kernel(k) = &self.p.context {
+            files.push(k.dir.join(".config"));
         }
         files.extend(self.p.log.clone());
         files_of(files)
@@ -808,6 +813,88 @@ mod tests {
         let (_, file, line) = app.launch.take().unwrap();
         assert!(file.ends_with("cmake/linker_script/arm/linker.cmake") && line == 70);
         assert_eq!(app.selected().unwrap().path, p);
+    }
+
+    /// The pointer at `x`, `y`.
+    fn point(app: &mut App, x: u16, y: u16) {
+        let kind = Mk::Moved;
+        let (column, row, modifiers) = (x, y, M::NONE);
+        app.handle(Event::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers,
+        }));
+    }
+
+    /// Whether every cell of `r` is underlined.
+    fn under(buf: &Buffer, r: Rect) -> bool {
+        (r.left()..r.right()).all(|x| buf[(x, r.y)].modifier.contains(Modifier::UNDERLINED))
+    }
+
+    /// The first file word in `inside` that a click opens and that is drawn plain at rest
+    /// shows as a link while the pointer is on it, and plain again once it moves off.
+    fn hover(app: &mut App, inside: impl Fn(&App) -> Rect, what: &str) {
+        point(app, 0, 0);
+        let rest = draw(app, 200, 60);
+        let at = inside(app);
+        let plain = |(r, t): &&(Rect, Target)| {
+            at.contains(r.as_position()) && matches!(t, Target::File(..)) && !under(&rest, *r)
+        };
+        let r = (app.links.iter().find(plain).map(|l| l.0))
+            .unwrap_or_else(|| panic!("no plain file word in {what}: {:?}", app.links));
+        point(app, r.x + r.width - 1, r.y);
+        assert!(under(&draw(app, 200, 60), r), "{what}");
+        point(app, 0, 0);
+        assert!(!under(&draw(app, 200, 60), r), "{what}");
+    }
+
+    /// In Context, Kconfig, Files, Sources, the Problems panel and the `?` popup of a Zephyr
+    /// build, and in a kernel tree's Context, the pointer draws the file word under it as a
+    /// link; at rest Context and Files underline no file word.
+    #[test]
+    fn the_pointer_shows_a_file_word_as_a_link() {
+        let mut card = kernel_card();
+        hover(&mut card, |a| area(a, B::Context), "kernel Context");
+        let Some(mut app) = tsc_scanned() else { return };
+        let rest = draw(&mut app, 200, 60);
+        let files = |b| {
+            let at = area(&app, b);
+            let file = |t: &Target| matches!(t, Target::File(..));
+            (app.links.iter())
+                .any(|(r, t)| at.contains(r.as_position()) && file(t) && under(&rest, *r))
+        };
+        assert!(!files(B::Context) && !files(B::Files));
+        for b in [B::Context, B::Kconfig, B::Files, B::Sources] {
+            hover(&mut app, |a| area(a, b), &format!("{b:?}"));
+        }
+        app.problems.open = true;
+        hover(&mut app, |a| a.popup_at, "Problems");
+        app.problems.open = false;
+        app.focus = B::Kconfig;
+        press(&mut app, K::Char('?'), M::NONE);
+        hover(&mut app, |a| a.popup_at, "the ? popup");
+    }
+
+    /// The kernel fixture's /card@3000 once the search for it lands, the editor a stub.
+    fn kernel_card() -> App {
+        let dtb = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/used-by/build/arch/arm/boot/dts/acme.dtb"
+        );
+        let mut app = App::open(Path::new(dtb), None, Default::default()).unwrap();
+        app.cfg.editor = Some("ed {line} {file}".into());
+        app.go("/card@3000");
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(60) {
+            app.landed();
+            let x = app.context_report(app.selected().unwrap());
+            if x.sections.iter().any(|s| !s.groups.is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        app
     }
 
     /// The TSC build scanned, the tsc node selected and the editor set to a stub that never runs.

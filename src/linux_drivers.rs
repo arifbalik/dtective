@@ -262,6 +262,30 @@ impl Index {
         Index { config, ..self }
     }
 
+    /// The lines of the Makefiles above `makefile` that enter its directory and those above it,
+    /// nearest first, as `obj-$(CONFIG_X) += dir/`, each with whether it holds. Where several
+    /// lines enter a directory, the first that holds counts.
+    pub fn entered(&self, makefile: &Path) -> Vec<(Gate, bool)> {
+        let rel = makefile.strip_prefix(&self.source).unwrap_or(makefile);
+        let (mut dir, mut token) = (rel.parent().unwrap_or(Path::new("")), String::new());
+        let mut out = Vec::new();
+        while let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let last = dir.file_name().unwrap_or_default().to_string_lossy();
+            // Entered from a Makefile higher up, as `sub/dir/`.
+            token = format!("{last}/{token}");
+            let mut found = find(&self.source, parent, &token);
+            dir = parent;
+            if found.is_empty() {
+                continue;
+            }
+            token.clear();
+            let i = found.iter().position(|g| holds(g, &self.config));
+            let g = found.swap_remove(i.unwrap_or(0));
+            out.push((g, i.is_some()));
+        }
+        out
+    }
+
     /// The compiled drivers whose `amba_id` table matches the peripheral id `periphid`, the first
     /// matching entry of each table, as the AMBA bus matches a device.
     pub fn amba(&self, periphid: u32) -> Vec<Driver> {
@@ -585,13 +609,7 @@ fn gates(
     config: &HashMap<String, Value>,
     compiled: bool,
 ) -> (Vec<Gate>, Symbol) {
-    let holds = |g: &Gate| match &g.cond {
-        Cond::Always => true,
-        Cond::Config(s) => {
-            matches!(config.get(s), Some(Value::Set { value, .. }) if value == "y" || value == "m")
-        }
-        Cond::Other => false,
-    };
+    let holds = |g: &Gate| holds(g, config);
     let mut gates = Vec::new();
     let mut dir = object.parent().unwrap_or(Path::new("")).to_owned();
     let mut token = object
@@ -653,6 +671,17 @@ fn gates(
         (token, dir) = (format!("{last}/"), parent);
     }
     (gates, Symbol::Unknown)
+}
+
+/// Whether `g` builds what it names with the values of `config`.
+fn holds(g: &Gate, config: &HashMap<String, Value>) -> bool {
+    match &g.cond {
+        Cond::Always => true,
+        Cond::Config(s) => {
+            matches!(config.get(s), Some(Value::Set { value, .. }) if value == "y" || value == "m")
+        }
+        Cond::Other => false,
+    }
 }
 
 /// The `obj-…` and composite (`foo-y`, `foo-objs`, `foo-$(CONFIG_X)`) assignments in `dir`'s

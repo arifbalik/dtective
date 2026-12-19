@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+config ARM
+	def_bool y
+
+config CC_HAS_ACME
+	def_bool $(cc-option,-macme)

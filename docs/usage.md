@@ -690,8 +690,11 @@ and keeps no cache. A kernel binding never makes a problem.
 ### Used by
 
 The Kconfig block shows the symbol that builds the node's driver, its value in `.config`, `y`, `m` or not set, and
-the Makefile line that compiles it. Context names the driver under `implemented by`: the source file whose match table
-holds the node's compatible and whether the build compiled it, into the kernel or as a module:
+the Makefile line that compiles it. When the driver is not built, the rows under it trace why as they do on a Zephyr
+build, though with no fix line: each condition in the kernel's Kconfig files with its value in `.config`, then each
+Makefile line on the way to the driver that enters a directory only when a symbol is on, while that symbol is off,
+such as `obj-$(CONFIG_QCOM_TSENS) += qcom/`. Context names the driver under `implemented by`: the source file whose
+match table holds the node's compatible and whether the build compiled it, into the kernel or as a module:
 
 ```text
 Context
@@ -763,8 +766,8 @@ How much the live tree shows depends on how the kernel and the image on the syst
 ### Zephyr only
 
 On a kernel tree, `problems` runs dtc with the flags Kbuild gave it and checks pins, and says that the other checks,
-such as the one for writes with no effect, are Zephyr only. Kconfig names a driver that is not built but does not
-trace why. `f`, `explain`, `--log` and the language server say they are Zephyr only, and Sources has no macro rows.
+such as the one for writes with no effect, are Zephyr only. `f`, `explain`, `--log` and the language server say they
+are Zephyr only, and Sources has no macro rows.
 
 ## West
 

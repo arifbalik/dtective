@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+config ACME_TSENS
+	tristate
+
+config ACME_TSENS_SPI
+	tristate "Acme temperature sensor over SPI"
+	select ACME_TSENS
+
+config ACME_ALARM
+	tristate "Acme temperature alarm"

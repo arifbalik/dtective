@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+config ACME_CAN
+	tristate "Acme CAN"
+	depends on ARM

@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
-use crate::kconfig::{self, Value};
+use crate::kconfig::{self, Value, Via};
 use crate::kernel::Kernel;
-use crate::linux_drivers::{Cond, Driver, Index, Match, Named, Symbol as Gated, winner};
+use crate::linux_drivers::{Cond, Driver, Gate, Index, Match, Named, Symbol as Gated, winner};
 use crate::project::{Context as Tree, Done, Note, Project};
 use crate::report::{self, Attr, FullEntry, Group, Item, Mark, Section};
 use crate::source::{Doc, Node};
@@ -22,6 +22,8 @@ use crate::usage::{How, Use};
 /// A kernel build's compiled drivers, and what the whole-tree search found so far.
 pub struct Drivers {
     index: Index,
+    /// The source tree's Kconfig files, for why a driver is not built.
+    kconfig: Option<kconfig::Index>,
     /// The `Kconfig*` files that define each symbol.
     defs: HashMap<String, Vec<PathBuf>>,
     /// Search on another thread, as the explorer does, else at once.
@@ -46,6 +48,7 @@ struct Found {
 pub struct Scan {
     build: PathBuf,
     source: PathBuf,
+    arch: String,
     all: (Vec<String>, Vec<u32>),
     /// A live tree's /proc/config.gz, whose values stand in for the build's.
     config: Option<String>,
@@ -63,11 +66,12 @@ pub fn scan(p: &Project) -> Option<Scan> {
     }
     all.0.sort();
     all.0.dedup();
-    let (build, source) = (k.dir.clone(), k.source.clone());
+    let (build, source, arch) = (k.dir.clone(), k.source.clone(), k.arch.clone());
     let config = p.live.as_ref().and_then(|l| l.snap.config.clone());
     Some(Scan {
         build,
         source,
+        arch,
         all,
         config,
     })
@@ -76,7 +80,14 @@ pub fn scan(p: &Project) -> Option<Scan> {
 impl Scan {
     /// Read the compiled sources; `background` searches the tree on another thread later.
     pub fn run(self, background: bool) -> Done {
-        let index = Index::new(&self.build, &self.source).map_err(|e| format!("{e:#}"));
+        let config = (self.config.clone())
+            .unwrap_or_else(|| fs::read_to_string(self.build.join(".config")).unwrap_or_default());
+        // The Kconfig files are read beside the compiled sources.
+        let (index, kconfig) = std::thread::scope(|s| {
+            let k = s.spawn(|| kconfig::Index::kernel(&self.source, &self.arch, &config));
+            let index = Index::new(&self.build, &self.source).map_err(|e| format!("{e:#}"));
+            (index, k.join().unwrap())
+        });
         let index = index.map(|i| match &self.config {
             Some(c) => i.with_config(c),
             None => i,
@@ -85,6 +96,7 @@ impl Scan {
             Arc::new(Drivers {
                 defs: defined(&index),
                 index,
+                kconfig,
                 background,
                 all: self.all,
                 found: Mutex::default(),
@@ -323,6 +335,13 @@ pub struct KSymbol {
     pub entry: Option<FullEntry>,
     /// The Makefile line that names the symbol and builds the object.
     pub from: Option<From>,
+    /// Why the driver is not built: its conditions down to what keeps it off, and the Makefile
+    /// lines that do not enter its directory. Empty when it is built.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chain: Vec<report::Step>,
+    /// Why the symbol is off when every step in `chain` holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A Makefile line, as written.
@@ -369,9 +388,23 @@ pub fn kconfig(p: &Project, n: &Node) -> Option<report::Kconfig> {
         let entry = gate
             .and_then(|g| definition(drivers, g.file.parent()?, name))
             .map(|s| entry(p, &s, d.value.clone().unwrap_or(Value::Absent)));
+        let chain = gate
+            .map(|g| chain(p, drivers, d, name, g))
+            .unwrap_or_default();
+        let on = matches!(&d.value, Some(Value::Set { value, .. }) if value == "y" || value == "m");
+        let why = (!on && chain.iter().all(|s| s.step.holds))
+            .then(|| {
+                drivers
+                    .kconfig
+                    .as_ref()
+                    .map(|k| k.why_unselected(&p.merged, name))
+            })
+            .flatten();
         symbols.push(KSymbol {
             name: name.clone(),
             value: d.value.clone().unwrap_or(Value::Absent),
+            chain,
+            why,
             entry,
             from: gate.map(|g| From {
                 file: g.file.clone(),
@@ -388,6 +421,49 @@ pub fn kconfig(p: &Project, n: &Node) -> Option<report::Kconfig> {
         }),
         ..Default::default()
     })
+}
+
+/// Why driver `d` of symbol `name`, which Makefile line `from` builds, is not built: the symbol's
+/// conditions as [`kconfig::Index::chain`] traces them, then each line on the way to `from` that
+/// does not enter its directory, with what keeps that line's symbol off. Empty when it is built.
+fn chain(p: &Project, ds: &Drivers, d: &Driver, name: &str, from: &Gate) -> Vec<report::Step> {
+    let on = matches!(&d.value, Some(Value::Set { value, .. }) if value == "y" || value == "m");
+    let (Some(k), false) = (&ds.kconfig, on && d.compiled) else {
+        return Vec::new();
+    };
+    let doc = &p.merged;
+    let mut steps = match (on, k.symbol(name)) {
+        (true, _) => Vec::new(),
+        (false, Some(s)) => k.chain(doc, s, ""),
+        (false, None) => k.off_steps(doc, Via::Needs, name, (from.file.clone(), from.line)),
+    };
+    for (g, held) in ds.index.entered(&from.file) {
+        let Cond::Config(x) = &g.cond else { continue };
+        // The driver's own symbol, or one it selects, is off with it.
+        let said = steps.iter().any(|s| !s.holds && s.cond == *x);
+        if held || said || x == name || k.selects(name, x) {
+            continue;
+        }
+        let mut more = k.off_steps(doc, Via::Makefile, x, (g.file.clone(), g.line));
+        let first = &mut more[0];
+        (first.file, first.line) = (g.file.clone(), g.line);
+        first.why = Some(match first.why.take() {
+            Some(w) => format!("{} · {w}", g.text),
+            None => g.text.clone(),
+        });
+        steps.extend(more);
+    }
+    (steps.into_iter())
+        .map(|mut step| {
+            if step.holds && step.value.is_none() {
+                step.why = k.holding(&step.cond);
+            }
+            report::Step {
+                place: format!("{}:{}", p.rel(&step.file), step.line),
+                step,
+            }
+        })
+        .collect()
 }
 
 /// `s` as the Kconfig entries show it: the lines of the blocks around it with their place.
@@ -761,6 +837,156 @@ mod tests {
         assert_eq!(context("/card@3000"), (none.into(), vec![named]));
     }
 
+    /// Why a driver is not built, on a small kernel tree: a dependency that is off, one that no
+    /// Kconfig file of the architecture defines beside `|| COMPILE_TEST`, a symbol only a Makefile
+    /// names, a driver set to y in a directory entered only with a symbol that only an off symbol
+    /// selects, a symbol named twice in a condition, and none of it for drivers that are built in
+    /// or modules, or for the Makefile line of a symbol the driver selects. A live tree with its
+    /// build takes the values of `/proc/config.gz`.
+    #[test]
+    fn why_not_built() {
+        let dtb = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/kconfig-trace/build/arch/arm/boot/dts/acme.dtb"
+        );
+        let mut p = Project::open(Path::new(dtb), None, &Default::default()).unwrap();
+        load(&mut p);
+        let chain = |key: &str| {
+            let k = kconfig(&p, p.find(key).unwrap()).unwrap().kernel.unwrap();
+            let steps = (k.symbols[0].chain.iter()).map(|s| {
+                let s = &s.step;
+                let why = s.why.as_deref().unwrap_or("");
+                let file = s.file.file_name().unwrap().to_string_lossy();
+                format!(
+                    "{} {:?} {} {} {file}:{} {why}",
+                    s.depth, s.via, s.cond, s.holds, s.line
+                )
+            });
+            steps.collect::<Vec<_>>()
+        };
+        let none: [&str; 0] = [];
+        assert_eq!(chain("/serial@1000"), none);
+        assert_eq!(chain("/i2c@2000"), none);
+        assert_eq!(
+            chain("/clock-controller@3000"),
+            [
+                "0 DependsOn ARCH_OTHER || COMPILE_TEST false Kconfig:13 ",
+                "1 Needs ARCH_OTHER false Kconfig:13 no arm Kconfig defines it",
+                "1 Needs COMPILE_TEST false Kconfig:2 nothing selects it",
+            ]
+        );
+        // The Makefile line entering can/ waits for CAN too, which the menu already names.
+        assert_eq!(
+            chain("/can@4000"),
+            [
+                "0 DependsOn ARM true Kconfig:2 ",
+                "0 Menuconfig CAN false Kconfig:18 nothing selects it",
+            ]
+        );
+        assert_eq!(
+            chain("/new@5000"),
+            ["0 Needs ACME_NEW false Makefile:2 no arm Kconfig defines it"]
+        );
+        let entered = "obj-$(CONFIG_ACME_TSENS) += acme/ · only ACME_TSENS_SPI selects it";
+        assert_eq!(
+            chain("/alarm@6000"),
+            [format!("0 Makefile ACME_TSENS false Makefile:3 {entered}")]
+        );
+        // A symbol named twice in a condition shows once.
+        assert_eq!(
+            chain("/wifi@7000"),
+            [
+                "0 DependsOn SPI || (COMPILE_TEST && SPI=n) false Kconfig:7 ",
+                "1 Needs SPI false Kconfig:15 nothing selects it",
+                "1 Needs COMPILE_TEST false Kconfig:2 nothing selects it",
+            ]
+        );
+        // Built drivers keep their JSON.
+        let n = report::node(
+            &p,
+            p.find("/serial@1000").unwrap(),
+            None,
+            &Problems::default(),
+        );
+        let json = serde_json::to_value(&n.kconfig).unwrap();
+        assert!(
+            json["kernel"]["symbols"][0].get("chain").is_none(),
+            "{json}"
+        );
+        let snap = crate::live::Snapshot {
+            read_at: std::time::SystemTime::UNIX_EPOCH,
+            fdt: fs::read(dtb).unwrap(),
+            devices: Vec::new(),
+            deferred: None,
+            config: Some("CONFIG_COMPILE_TEST=y\n".into()),
+            pins: Default::default(),
+            modules: Default::default(),
+        };
+        let l = crate::live::Live {
+            source: "ssh:board".into(),
+            snap,
+            labels: Default::default(),
+            build: None,
+            boot: Default::default(),
+        };
+        let mut p = Project::with_live(l, Path::new(dtb), &Default::default()).unwrap();
+        load(&mut p);
+        let clk = p.find("/clock-controller@3000").unwrap();
+        let k = kconfig(&p, clk).unwrap().kernel.unwrap();
+        assert_eq!(k.values, Some("/proc/config.gz"));
+        let steps: Vec<_> = (k.symbols[0].chain.iter())
+            .map(|s| (s.step.cond.as_str(), s.step.holds))
+            .collect();
+        assert_eq!(steps, [("ARCH_OTHER || COMPILE_TEST", true)]);
+    }
+
+    /// Why a driver is not built on the real builds beside the multi_v7 one: on arm64 one for
+    /// PowerPC SoCs, and on 5.10 one in a directory entered only with another driver on.
+    #[test]
+    fn why_not_built_on_real_builds() {
+        let Some(build) = crate::kernel::linux_build() else {
+            return;
+        };
+        let cases = [
+            (
+                "arm64-defconfig",
+                "freescale/fsl-ls1028a-kontron-sl28-var4.dtb",
+                "EDAC_MPC85XX",
+                "needs FSL_SOC: no arm64 Kconfig defines it",
+            ),
+            (
+                "arm-multi_v7-5.10",
+                "qcom-msm8974-sony-xperia-honami.dtb",
+                "QCOM_SPMI_TEMP_ALARM",
+                "makefile QCOM_TSENS: obj-$(CONFIG_QCOM_TSENS) += qcom/",
+            ),
+        ];
+        for (dir, dtb, name, want) in cases {
+            let Some(k) = crate::kernel::at(&build.with_file_name(dir)) else {
+                continue;
+            };
+            let dtb = k.dir.join("arch").join(&k.arch).join("boot/dts").join(dtb);
+            let mut p = Project::open(&dtb, None, &crate::config::Zephyr::default()).unwrap();
+            load(&mut p);
+            let steps: Vec<String> = (p.merged.walk())
+                .filter_map(|n| kconfig(&p, n)?.kernel)
+                .flat_map(|k| k.symbols)
+                .filter(|s| s.name == name)
+                .flat_map(|s| s.chain)
+                .filter(|s| !s.step.holds)
+                .map(|s| {
+                    let via = serde_json::to_value(s.step.via).unwrap();
+                    let why = s.step.why.unwrap_or_default();
+                    format!("{} {}: {why}", via.as_str().unwrap(), s.step.cond)
+                })
+                .collect();
+            assert!(
+                steps.iter().any(|s| s.starts_with(want)),
+                "{dtb:?}: {steps:?}"
+            );
+        }
+    }
+
     /// The MP135F-DK nodes of the mockups on the multi_v7 build, as `dtective node` reports them.
     #[test]
     fn mp135_nodes() {
@@ -803,6 +1029,13 @@ mod tests {
 
         let goodix = node("goodix");
         assert_eq!(symbol(&goodix)["value"]["state"], "not_set");
+        // Its conditions all hold: it is just not set.
+        let chain = symbol(&goodix)["chain"].as_array().unwrap().clone();
+        let conds: Vec<_> = chain.iter().map(|s| (&s["cond"], &s["holds"])).collect();
+        assert_eq!(chain.len(), 4, "{conds:?}");
+        assert!(chain.iter().all(|s| s["holds"] == true), "{conds:?}");
+        assert_eq!(chain[1]["place"], "drivers/input/touchscreen/Kconfig:5");
+        assert_eq!(symbol(&goodix)["why"], "all conditions hold");
         assert_eq!(item(&goodix, 0)["items"][0]["note"], "not built");
 
         let crc = node("crc1");

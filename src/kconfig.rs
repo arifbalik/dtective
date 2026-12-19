@@ -146,6 +146,9 @@ pub enum Via {
     Menuconfig,
     /// A symbol that is off in a condition of the step above.
     Needs,
+    /// A kernel Makefile line that enters the directory only with the symbol on, as
+    /// `obj-$(CONFIG_X) += dir/`.
+    Makefile,
 }
 
 /// One link in the chain from a driver symbol to what keeps it off.
@@ -276,6 +279,8 @@ pub struct Index {
     /// [`How::Kconfig`] lines by key: `compat:`, `label:`, `path:`, `chosen:` or `alias:` and an
     /// argument a `dt_*` function got.
     lines: HashMap<String, Vec<Use>>,
+    /// A kernel tree's `SRCARCH`, whose Kconfig files were read.
+    arch: Option<String>,
 }
 
 impl Index {
@@ -283,7 +288,6 @@ impl Index {
     /// under `zephyr_base`'s `drivers` and `subsys` and `app`), then reads `build`'s `zephyr/.config`
     /// and `Kconfig/Kconfig.dts`. Files inside `build` only give macro variables and `source` lines.
     pub fn new(build: &Path, zephyr_base: &Path, app: Option<&Path>) -> Result<Index> {
-        let mut index = Index::default();
         // `sources.txt` has real paths.
         let zephyr_base = &dunce::canonicalize(zephyr_base).unwrap_or(zephyr_base.to_path_buf());
         let build = &dunce::canonicalize(build).unwrap_or(build.to_path_buf());
@@ -309,7 +313,6 @@ impl Index {
         let path = build.join("zephyr/.config");
         let text = fs::read_to_string(&path)
             .with_context(|| format!("reading {}", crate::slashed(&path)))?;
-        index.config = config(&text);
 
         let mut vars =
             HashMap::from([("ZEPHYR_BASE".to_string(), zephyr_base.display().to_string())]);
@@ -324,7 +327,114 @@ impl Index {
                 ))
             })
             .collect();
-        for f in &files {
+        let (mut index, readers) =
+            Index::read(&files, texts, zephyr_base, Some(build), &text, vars);
+        // Which of them build code: the CMake file beside a symbol's file or a file reading it, or
+        // one directory up, names it or a symbol inside it, as I2C_STM32_V2 in I2C_STM32. Each
+        // file read once.
+        let mut cmake: HashMap<PathBuf, String> = HashMap::new();
+        let mut named = |s: &Symbol| {
+            let word = format!("CONFIG_{}", s.name);
+            let readers = readers.get(s.file.as_path()).into_iter().flatten().copied();
+            let files = std::iter::once(s.file.as_path()).chain(readers);
+            files.flat_map(|f| f.ancestors().skip(1).take(2)).any(|d| {
+                let text = cmake.entry(d.join("CMakeLists.txt"));
+                let text = text.or_insert_with_key(|f| fs::read_to_string(f).unwrap_or_default());
+                (text.match_indices(&word)).any(|(i, _)| {
+                    let next = text[i + word.len()..].chars().next();
+                    !next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                })
+            })
+        };
+        let mut builds: HashSet<String> = HashSet::new();
+        let mut users: HashSet<String> = HashSet::new();
+        for s in index.users.values().flatten() {
+            users.insert(s.name.clone());
+            if !builds.contains(&s.name) && named(s) {
+                builds.insert(s.name.clone());
+            }
+        }
+        for sub in index.defs.values() {
+            let outer: Vec<String> = (sub.attrs.iter().filter_map(Attr::condition))
+                .flat_map(symbols)
+                .filter(|n| users.contains(n) && !builds.contains(n))
+                .collect();
+            if !outer.is_empty() && named(sub) {
+                builds.extend(outer);
+            }
+        }
+        for s in index.users.values_mut().flatten() {
+            s.builds = builds.contains(&s.name);
+        }
+
+        let path = build.join("Kconfig/Kconfig.dts");
+        let text = fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", crate::slashed(&path)))?;
+        index.generated = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("config "))
+            .map(|s| s.trim().to_string())
+            .collect();
+        Ok(index)
+    }
+
+    /// The Kconfig files of the kernel source tree `source` that its root `Kconfig` reads for
+    /// architecture `srcarch`, with the values of `config`, the text of a kernel `.config`. A
+    /// macro call such as `$(cc-option,...)` counts as true, as `.config` holds what it gave.
+    /// `None` without a root `Kconfig`.
+    pub fn kernel(source: &Path, srcarch: &str, config: &str) -> Option<Index> {
+        let vars = Vars::from([("SRCARCH".to_string(), srcarch.to_string())]);
+        let root = Some(source.join("Kconfig")).filter(|r| r.is_file())?;
+        let (mut files, mut texts) = (vec![root], Vec::new());
+        let mut seen: HashSet<PathBuf> = files.iter().cloned().collect();
+        while let Some(f) = files.get(texts.len()).cloned() {
+            let text = String::from_utf8_lossy(&fs::read(&f).unwrap_or_default()).into_owned();
+            for l in text.lines() {
+                let Some((word, spec)) = l.trim().split_once(char::is_whitespace) else {
+                    continue;
+                };
+                let (Some(dir), Some(spec)) = (
+                    match word {
+                        "source" | "osource" => Some(source),
+                        "rsource" | "orsource" => f.parent(),
+                        _ => None,
+                    },
+                    spec.trim()
+                        .strip_prefix('"')
+                        .and_then(|s| s.split('"').next()),
+                ) else {
+                    continue;
+                };
+                let next = crate::explain::normalize(&dir.join(expand(spec, &vars)));
+                if next.is_file() && seen.insert(next.clone()) {
+                    files.push(next);
+                }
+            }
+            texts.push(text);
+        }
+        let texts = files.iter().map(PathBuf::as_path).zip(texts).collect();
+        let mut index = Index::read(&files, texts, source, None, config, vars).0;
+        index.arch = Some(srcarch.to_string());
+        Some(index)
+    }
+
+    /// The Kconfig data of `files` as they read each other, from their `texts`: a `source` line
+    /// names a file under `base` (`rsource` one beside it), and files inside `build` only give
+    /// macro variables and `source` lines. `config` is the text of a `.config`. Also the files
+    /// that read each file.
+    fn read<'f>(
+        files: &'f [PathBuf],
+        texts: HashMap<&'f Path, String>,
+        base: &Path,
+        build: Option<&Path>,
+        config_text: &str,
+        mut vars: Vars,
+    ) -> (Index, HashMap<&'f Path, Vec<&'f Path>>) {
+        let mut index = Index {
+            config: config(config_text),
+            ..Index::default()
+        };
+        for f in files {
             vars.extend(
                 texts
                     .get(f.as_path())
@@ -339,7 +449,7 @@ impl Index {
             let spec = expand(&expand(spec, set), &vars);
             let at = match relative {
                 true => file.parent().unwrap_or(Path::new("")).join(&spec),
-                false => zephyr_base.join(&spec),
+                false => base.join(&spec),
             };
             matching(&at, &known)
         };
@@ -361,7 +471,7 @@ impl Index {
             scanned.insert(f.as_path(), found);
         }
         let (mut order, mut done) = (Vec::new(), HashSet::new());
-        for f in &files {
+        for f in files {
             after_readers(f, &readers, &mut done, &mut order);
         }
         let mut calls = Vec::new();
@@ -407,7 +517,7 @@ impl Index {
                     }
                 }
                 // Files inside `build` only give variables and `source` lines.
-                if file.starts_with(build) {
+                if build.is_some_and(|b| file.starts_with(b)) {
                     continue;
                 }
                 let live = counts(&text, &index.config);
@@ -480,54 +590,8 @@ impl Index {
                 }
             }
         }
-        // Which of them build code: the CMake file beside a symbol's file or a file reading it, or
-        // one directory up, names it or a symbol inside it, as I2C_STM32_V2 in I2C_STM32. Each
-        // file read once.
-        let mut cmake: HashMap<PathBuf, String> = HashMap::new();
-        let mut named = |s: &Symbol| {
-            let word = format!("CONFIG_{}", s.name);
-            let readers = readers.get(s.file.as_path()).into_iter().flatten().copied();
-            let files = std::iter::once(s.file.as_path()).chain(readers);
-            files.flat_map(|f| f.ancestors().skip(1).take(2)).any(|d| {
-                let text = cmake.entry(d.join("CMakeLists.txt"));
-                let text = text.or_insert_with_key(|f| fs::read_to_string(f).unwrap_or_default());
-                (text.match_indices(&word)).any(|(i, _)| {
-                    let next = text[i + word.len()..].chars().next();
-                    !next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                })
-            })
-        };
-        let mut builds: HashSet<String> = HashSet::new();
-        let mut users: HashSet<String> = HashSet::new();
-        for s in index.users.values().flatten() {
-            users.insert(s.name.clone());
-            if !builds.contains(&s.name) && named(s) {
-                builds.insert(s.name.clone());
-            }
-        }
-        for sub in index.defs.values() {
-            let outer: Vec<String> = (sub.attrs.iter().filter_map(Attr::condition))
-                .flat_map(symbols)
-                .filter(|n| users.contains(n) && !builds.contains(n))
-                .collect();
-            if !outer.is_empty() && named(sub) {
-                builds.extend(outer);
-            }
-        }
-        for s in index.users.values_mut().flatten() {
-            s.builds = builds.contains(&s.name);
-        }
-
-        let path = build.join("Kconfig/Kconfig.dts");
-        let text = fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", crate::slashed(&path)))?;
-        index.generated = text
-            .lines()
-            .filter_map(|l| l.strip_prefix("config "))
-            .map(|s| s.trim().to_string())
-            .collect();
         index.vars = vars;
-        Ok(index)
+        (index, readers)
     }
 
     /// The Kconfig lines passing `node`'s compatible, label, path, chosen name or alias to a `dt_*`
@@ -546,6 +610,25 @@ impl Index {
             }
         }
         out
+    }
+
+    /// The definition of symbol `name` in effect.
+    pub fn symbol(&self, name: &str) -> Option<&Symbol> {
+        self.defs.get(name)
+    }
+
+    /// The steps for symbol `name`, off in a condition that `via` gives at `at`: its own, then
+    /// what keeps it off a level deeper, as [`Index::chain`] has them.
+    pub fn off_steps(&self, doc: &Doc, via: Via, name: &str, at: (PathBuf, usize)) -> Vec<Step> {
+        let mut out = Vec::new();
+        self.off(doc, via, name, 0, at, &mut out);
+        out
+    }
+
+    /// Whether symbol `by` has a `select` line for symbol `name`.
+    pub fn selects(&self, by: &str, name: &str) -> bool {
+        let mut lines = self.pulls.get(name).into_iter().flatten();
+        lines.any(|(b, a)| b == by && a.text.starts_with("select "))
     }
 
     /// The `.config` value of `name` (without `CONFIG_`).
@@ -770,6 +853,33 @@ impl Index {
             .is_some_and(|u| !u.is_empty())
     }
 
+    /// For a holding condition with more than one symbol, the symbols that are on, with their
+    /// values (`ARM y`, `MFD_STM32_LPTIMER m`), so a reader does not take an off alternative as
+    /// the cause. `None` when none is set.
+    pub fn holding(&self, cond: &str) -> Option<String> {
+        let mut seen = HashSet::new();
+        let on: Vec<String> = symbols(cond)
+            .into_iter()
+            .filter(|n| seen.insert(n.clone()))
+            .filter_map(|n| match self.value(&n) {
+                Value::Set { value, .. } if truthy(&value) => {
+                    Some(format!("{n} {}", value.trim_matches('"')))
+                }
+                _ => None,
+            })
+            .collect();
+        (!on.is_empty()).then(|| on.join(", "))
+    }
+
+    /// Why symbol `name` is off when all its conditions hold: `all conditions hold` when it has
+    /// a prompt, else what selects it or that nothing does.
+    pub fn why_unselected(&self, doc: &Doc, name: &str) -> String {
+        if self.defs.get(name).is_some_and(|d| d.prompt.is_some()) {
+            return "all conditions hold".into();
+        }
+        self.pulled(doc, name)
+    }
+
     /// The conditions of driver `s` with `dt_has` taken as y: those that hold, then each that
     /// fails, followed a level deeper by what keeps it failing.
     pub fn chain(&self, doc: &Doc, s: &Symbol, dt_has: &str) -> Vec<Step> {
@@ -835,7 +945,9 @@ impl Index {
                 line: at.1,
                 why: self.decided(doc, c, &value),
             });
-            for n in symbols(c).iter().filter(|n| !truthy(&value(n))) {
+            let (mut names, mut seen) = (symbols(c), HashSet::new());
+            names.retain(|n| !truthy(&value(n)) && seen.insert(n.clone()));
+            for n in &names {
                 self.off(doc, Via::Needs, n, depth + 1, at.clone(), out);
             }
         }
@@ -859,7 +971,8 @@ impl Index {
         }
         let why = match def {
             _ if !deeper.is_empty() => None,
-            None => self.decided(doc, name, &self.values(doc, "")),
+            None => (self.decided(doc, name, &self.values(doc, "")))
+                .or_else(|| Some(format!("no {} Kconfig defines it", self.arch.as_ref()?))),
             Some(_) => Some(self.pulled(doc, name)),
         };
         let (file, line) = def.map_or(at, |d| (d.file.clone(), d.line));
@@ -943,9 +1056,29 @@ impl Index {
             .map(|(by, _)| by.as_str())
             .collect();
         match by.as_slice() {
-            [] => "nothing selects it".into(),
+            [] => (self.selectors(name)).unwrap_or_else(|| "nothing selects it".into()),
             _ => format!("implied by {}", by.join(", ")),
         }
+    }
+
+    /// On a kernel tree, the symbols that select `name`, which has no prompt and which nothing on
+    /// selects: `only A, B select it`, at most three named. `None` on Zephyr or without them.
+    fn selectors(&self, name: &str) -> Option<String> {
+        self.arch.as_ref()?;
+        self.defs.get(name).filter(|d| d.prompt.is_none())?;
+        let mut seen = HashSet::new();
+        let by: Vec<&str> = (self.pulls.get(name).into_iter().flatten())
+            .filter(|(by, a)| a.text.starts_with("select ") && seen.insert(by))
+            .map(|(by, _)| by.as_str())
+            .collect();
+        let more = match by.len() {
+            0 => return None,
+            1 => return Some(format!("only {} selects it", by[0])),
+            n @ 4.. => format!(" and {} more", n - 3),
+            _ => String::new(),
+        };
+        let named = by[..by.len().min(3)].join(", ");
+        Some(format!("only {named}{more} select it"))
     }
 
     /// Symbol values for conditions: those of `.config`, `dt_has` as y, and a `$(dt_*)` test as
@@ -1205,8 +1338,9 @@ fn conditions<'s>(s: &'s Symbol, value: &dyn Fn(&str) -> String) -> Vec<(&'s Att
     }
     let defaults: Vec<(&Attr, String)> = (s.attrs.iter())
         .filter_map(|a| {
-            let rest =
-                (a.text.strip_prefix("default ")).or_else(|| a.text.strip_prefix("def_bool "))?;
+            let rest = ["default ", "def_bool ", "def_tristate "]
+                .into_iter()
+                .find_map(|p| a.text.strip_prefix(p))?;
             let (v, c) = rest.split_once(" if ").unwrap_or((rest, "y"));
             (v != "n").then(|| match (v, c) {
                 ("y", c) => (a, c.to_string()),

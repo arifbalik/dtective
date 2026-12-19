@@ -6,7 +6,7 @@ use crate::tui::config::Colors;
 use dtective::kconfig;
 use dtective::report::{self, Driver};
 use ratatui::style::Stylize;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 
 use super::{App, dim, note, used_by};
 
@@ -81,7 +81,6 @@ pub(super) fn kconfig_lines(
     k: &report::Kconfig,
 ) -> (Vec<Line<'static>>, Vec<(String, PathBuf, usize)>) {
     use kconfig::Value::{NotSet, Set};
-    use kconfig::Via;
     if let Some(n) = &k.note {
         return (vec![note(c, n)], Vec::new());
     }
@@ -153,55 +152,7 @@ pub(super) fn kconfig_lines(
                         .fg(c.muted),
                 ]));
                 out.extend(symbol.iter().map(|s| dim(c, format!("  {}", s.place))));
-                // Each condition under the one above, ├ or └ as it is the last of its level.
-                for (i, report::Step { step: s, place }) in chain.iter().enumerate() {
-                    let rest = chain[i + 1..].iter().map(|n| n.step.depth);
-                    let last = rest.take_while(|&d| d >= s.depth).all(|d| d > s.depth);
-                    let lead = format!(
-                        "  {}{} ",
-                        "  ".repeat(s.depth),
-                        ["├", "└"][usize::from(last)]
-                    );
-                    let mut l = Line::from(lead.fg(c.muted));
-                    let keyword = match s.via {
-                        Via::DependsOn => "depends on",
-                        Via::If => "if",
-                        Via::Menu => "menu on",
-                        Via::Menuconfig => "menuconfig",
-                        Via::Needs => "needs",
-                    };
-                    if matches!(s.via, Via::If | Via::Menu | Via::Menuconfig) {
-                        l.push_span("inside ".fg(c.muted));
-                    }
-                    if s.holds {
-                        l.extend([format!("{keyword} ").fg(c.muted), s.cond.clone().into()]);
-                        if let Some(Set { value, .. }) = &s.value {
-                            l.push_span(format!(" {}", value.trim_matches('"')).fg(c.ok));
-                        }
-                        out.push(l);
-                        continue;
-                    }
-                    l.push_span(format!("{keyword} ").fg(c.error));
-                    l.push_span(match s.value {
-                        Some(_) => name(&s.cond, &s.file, s.line),
-                        None => s.cond.clone().into(),
-                    });
-                    match &s.value {
-                        Some(Set { value, .. }) => l.push_span(format!(" ={value}").fg(c.error)),
-                        Some(NotSet { .. }) => l.push_span(" not set".fg(c.error)),
-                        Some(_) => l.push_span(" not in .config".fg(c.error)),
-                        None => {}
-                    }
-                    l.push_span(s.value.as_ref().map(config).unwrap_or_default().fg(c.muted));
-                    out.push(l);
-                    let why = s
-                        .why
-                        .as_ref()
-                        .map(|w| format!(" · {w}"))
-                        .unwrap_or_default();
-                    let pad = "  ".repeat(s.depth);
-                    out.push(dim(c, format!("    {pad}  {place}{why}")));
-                }
+                out.extend(chain_lines(c, chain, &mut name, None));
                 // Nothing fails: the driver is off by itself.
                 let value = symbol.as_ref().map(|s| &s.value);
                 if chain.iter().all(|s| s.step.holds) {
@@ -286,6 +237,78 @@ pub(super) fn kconfig_lines(
         });
     }
     (out, jumps)
+}
+
+/// The rows of `chain`, the steps of a driver that is not built: each condition under the one
+/// above, ├ or └ as it is the last of its level. `name` underlines a symbol and keeps where it
+/// leads; `values` names where values come from when not the build's `.config`.
+pub(super) fn chain_lines(
+    c: &Colors,
+    chain: &[report::Step],
+    name: &mut dyn FnMut(&str, &Path, usize) -> Span<'static>,
+    values: Option<&str>,
+) -> Vec<Line<'static>> {
+    use kconfig::Value::{NotSet, Set};
+    use kconfig::Via;
+    let config = |v: &kconfig::Value| match (v, values) {
+        (Set { .. } | NotSet { .. }, Some(at)) => format!(" · {at}"),
+        (Set { line, .. } | NotSet { line }, None) => format!(" · .config:{line}"),
+        _ => String::new(),
+    };
+    let mut out = Vec::new();
+    // Each condition under the one above, ├ or └ as it is the last of its level.
+    for (i, report::Step { step: s, place }) in chain.iter().enumerate() {
+        let rest = chain[i + 1..].iter().map(|n| n.step.depth);
+        let last = rest.take_while(|&d| d >= s.depth).all(|d| d > s.depth);
+        let lead = format!(
+            "  {}{} ",
+            "  ".repeat(s.depth),
+            ["├", "└"][usize::from(last)]
+        );
+        let mut l = Line::from(lead.fg(c.muted));
+        let keyword = match s.via {
+            Via::DependsOn => "depends on",
+            Via::If => "if",
+            Via::Menu => "menu on",
+            Via::Menuconfig => "menuconfig",
+            Via::Needs => "needs",
+            Via::Makefile => "directory on",
+        };
+        if matches!(s.via, Via::If | Via::Menu | Via::Menuconfig | Via::Makefile) {
+            l.push_span("inside ".fg(c.muted));
+        }
+        if s.holds {
+            l.extend([format!("{keyword} ").fg(c.muted), s.cond.clone().into()]);
+            if let Some(Set { value, .. }) = &s.value {
+                l.push_span(format!(" {}", value.trim_matches('"')).fg(c.ok));
+            } else if let Some(w) = &s.why {
+                l.push_span(format!(" {w}").fg(c.ok));
+            }
+            out.push(l);
+            continue;
+        }
+        l.push_span(format!("{keyword} ").fg(c.error));
+        l.push_span(match s.value {
+            Some(_) => name(&s.cond, &s.file, s.line),
+            None => s.cond.clone().into(),
+        });
+        match &s.value {
+            Some(Set { value, .. }) => l.push_span(format!(" ={value}").fg(c.error)),
+            Some(NotSet { .. }) => l.push_span(" not set".fg(c.error)),
+            Some(_) => l.push_span(format!(" not in {}", values.unwrap_or(".config")).fg(c.error)),
+            None => {}
+        }
+        l.push_span(s.value.as_ref().map(config).unwrap_or_default().fg(c.muted));
+        out.push(l);
+        let why = s
+            .why
+            .as_ref()
+            .map(|w| format!(" · {w}"))
+            .unwrap_or_default();
+        let pad = "  ".repeat(s.depth);
+        out.push(dim(c, format!("    {pad}  {place}{why}")));
+    }
+    out
 }
 
 /// The Kconfig files `k` names: where its symbols are defined and where its conditions are.

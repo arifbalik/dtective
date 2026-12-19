@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# A made-up kernel tree for dtective's tests of why a driver is not built.
+mainmenu "Linux/$(ARCH) Kernel Configuration"
+
+source "arch/$(SRCARCH)/Kconfig"
+
+source "init/Kconfig"
+
+source "drivers/Kconfig"

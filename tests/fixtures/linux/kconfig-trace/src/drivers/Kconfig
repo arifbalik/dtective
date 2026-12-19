@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+menu "Device Drivers"
+
+config ACME_UART
+	tristate "Acme UART"
+	depends on CC_HAS_ACME
+
+config ACME_I2C
+	tristate "Acme I2C"
+
+config ACME_CLK
+	bool "Acme clock of another SoC"
+	depends on ARCH_OTHER || COMPILE_TEST
+
+config SPI
+	bool "SPI support"
+
+menuconfig CAN
+	bool "CAN bus"
+
+if CAN
+source "drivers/can/Kconfig"
+endif
+
+source "drivers/thermal/Kconfig"
+
+source "drivers/wifi/Kconfig"
+
+endmenu

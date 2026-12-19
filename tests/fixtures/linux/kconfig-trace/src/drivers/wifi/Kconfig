@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+config ACME_WIFI
+	tristate
+
+config ACME_WIFI_SPI
+	tristate "Acme Wi-Fi over SPI"
+	depends on SPI || (COMPILE_TEST && SPI=n)
+	select ACME_WIFI

@@ -253,6 +253,7 @@ fn kernel(g: &mut Gallery, w: u16) {
         ("built in, a fallback and a text match", "ethernet1"),
         ("module", "dcmipp"),
         ("okay node, symbol not set", "goodix"),
+        ("not built: a menu it sits in is off", "m_can1"),
         ("no driver", "crc1"),
         ("AMBA device, by its peripheral id", "sdmmc1"),
         (

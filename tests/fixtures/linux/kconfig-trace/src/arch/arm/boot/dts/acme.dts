@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	serial@1000 {
+		compatible = "acme,uart";
+		reg = <0x1000 0x100>;
+	};
+
+	i2c@2000 {
+		compatible = "acme,i2c";
+		reg = <0x2000 0x100>;
+	};
+
+	clock-controller@3000 {
+		compatible = "acme,clk";
+		reg = <0x3000 0x100>;
+	};
+
+	can@4000 {
+		compatible = "acme,can";
+		reg = <0x4000 0x100>;
+	};
+
+	new@5000 {
+		compatible = "acme,new";
+		reg = <0x5000 0x100>;
+	};
+
+	alarm@6000 {
+		compatible = "acme,alarm";
+		reg = <0x6000 0x100>;
+	};
+
+	wifi@7000 {
+		compatible = "acme,wifi-spi";
+		reg = <0x7000 0x100>;
+	};
+};

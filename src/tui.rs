@@ -1840,6 +1840,62 @@ mod tests {
         assert_eq!(seen, want);
     }
 
+    /// On a kernel tree the Kconfig block traces why a driver is not built as on Zephyr, a
+    /// Makefile line that does not enter the driver's directory among the steps; that step's
+    /// symbol jumps to the Makefile line.
+    #[test]
+    fn kernel_kconfig_block_traces_why_not_built() {
+        let dtb = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/kconfig-trace/build/arch/arm/boot/dts/acme.dtb"
+        );
+        let editor = Some("vi +{line} {file}".into());
+        let cfg = Config {
+            editor,
+            ..Config::default()
+        };
+        let mut app = App::open(Path::new(dtb), None, cfg).unwrap();
+        let block = |app: &mut App, key: &str| {
+            app.focus = B::Sources;
+            app.goto_row(app.p.find(key).unwrap().row);
+            let start = std::time::Instant::now();
+            while app.kconfig_report(app.selected().unwrap()).note.is_some()
+                && start.elapsed() < Duration::from_secs(60)
+            {
+                app.landed();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let buf = draw(app, 200, 50);
+            text(&buf, area(app, B::Kconfig))
+        };
+        has(
+            &block(&mut app, "/clock-controller@3000"),
+            &[
+                "✗ ACME_CLK not built · Acme clock of another SoC",
+                "│  └ depends on ARCH_OTHER || COMPILE_TEST  ",
+                "│    ├ needs ARCH_OTHER not in .config  ",
+                "│    └ needs COMPILE_TEST not set · .config:5  ",
+            ],
+        );
+        let k = block(&mut app, "/alarm@6000");
+        has(
+            &k,
+            &[
+                "│  └ inside directory on ACME_TSENS not in .config  ",
+                "│  =y · .config:10  ",
+            ],
+        );
+        let r = app.kconfig_report(app.selected().unwrap());
+        let jumps =
+            super::used_by::kconfig_lines(&app.cfg.colors, r.kernel.as_ref().unwrap(), false).1;
+        let (name, file, line) = &jumps[1];
+        assert!(name == "ACME_TSENS" && file.ends_with("drivers/thermal/Makefile") && *line == 3);
+        has(
+            &block(&mut app, "/serial@1000"),
+            &["│● ACME_UART y · Acme UART  "],
+        );
+    }
+
     /// On a kernel tree the kinds wait for the bindings scan, which a second check replaces; the
     /// Sources text takes the kinds of the scan that lands, with no key pressed.
     #[test]

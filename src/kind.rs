@@ -355,6 +355,7 @@ fn kind(
     };
     let family = match word.as_str() {
         _ if local.is_some() => Some(Family::Local),
+        "mmc" if n.compatibles().any(|c| c.starts_with("mmc-pwrseq-")) => Some(Family::System),
         "misc" => n.compatibles().find_map(|c| of(&MISC, c)),
         w => of(&FAMILIES, w),
     }
@@ -499,5 +500,14 @@ mod tests {
         assert!(!all.contains_key("/") && !all.contains_key("/chosen"));
         let eth = all[&doc.find_label("eth_ram").unwrap().path].region;
         assert_eq!(eth, Some((0x2fff8000, 0x8000)));
+    }
+
+    #[test]
+    fn mmc_pwrseq_is_system() {
+        let doc =
+            crate::source::parse("/ { wifi-pwrseq { compatible = \"mmc-pwrseq-simple\"; }; };");
+        let got = kinds(&doc, &|_| Some("mmc".into()), &|_| None, None, false);
+        let k = &got["/wifi-pwrseq"];
+        assert_eq!((k.word.as_str(), k.family), ("mmc", Family::System));
     }
 }

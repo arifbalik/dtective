@@ -918,22 +918,107 @@ pub(super) fn board_rows(
     let tint = |path: &str| Style::new().fg(c.family(kinds.get(path).map(|k| k.family)));
     let memory = Style::new().fg(c.memory);
 
-    // Regions by address, each with a bar as long as its size on a log scale.
+    // Regions by address, each with a bar as long as its size on a log scale. Reserved regions
+    // inside a memory region nest under it so the parent's size is not read twice.
     let mem = &board.memory;
+    let is_reserved = |m: &report::Region| m.node.starts_with("/reserved-memory/");
+    let inside = |child: &report::Region, parent: &report::Region| {
+        parent.at <= child.at
+            && child.at.saturating_add(child.size) <= parent.at.saturating_add(parent.size)
+    };
+    let mut nested: std::collections::HashMap<usize, Vec<&report::Region>> =
+        std::collections::HashMap::new();
+    let mut top: Vec<(usize, &report::Region)> = Vec::new();
+    for (i, m) in mem.iter().enumerate() {
+        if is_reserved(m)
+            && let Some((pi, _)) = mem
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| !is_reserved(p) && inside(m, p))
+                .min_by_key(|(_, p)| p.size)
+        {
+            nested.entry(pi).or_default().push(m);
+            continue;
+        }
+        top.push((i, m));
+    }
     let log = |s: u128| (s.max(1) as f64).log2();
     let lo = mem.iter().map(|m| log(m.size)).fold(f64::MAX, f64::min);
     let hi = mem.iter().map(|m| log(m.size)).fold(0.0, f64::max);
     let w = width(&mut mem.iter().map(|m| &m.who));
-    let rows = mem.iter().map(|m| {
-        let bar = "█".repeat(2 + ((log(m.size) - lo) / (hi - lo).max(1.0) * 10.0) as usize);
+    let bar_of = |s: u128| "█".repeat(2 + ((log(s) - lo) / (hi - lo).max(1.0) * 10.0) as usize);
+    let tag_of = |m: &report::Region| {
+        let mut tags = vec!["reserved"];
+        if let Some(n) = p.merged.find_path(&m.node) {
+            if n.prop("no-map").is_some() {
+                tags.push("no-map");
+            }
+            if n.prop("reusable").is_some() {
+                tags.push("reusable");
+            }
+        }
+        tags.join(" · ")
+    };
+    let reserved_bytes = |kids: &[&report::Region]| -> u128 {
+        let mut spans: Vec<(u128, u128)> = kids
+            .iter()
+            .map(|k| (k.at, k.at.saturating_add(k.size)))
+            .collect();
+        spans.sort_unstable();
+        let (mut total, mut cur) = (0u128, None::<(u128, u128)>);
+        for (a, b) in spans {
+            match cur {
+                Some((s, e)) if a <= e => cur = Some((s, e.max(b))),
+                Some((s, e)) => {
+                    total = total.saturating_add(e - s);
+                    cur = Some((a, b));
+                }
+                None => cur = Some((a, b)),
+            }
+        }
+        if let Some((s, e)) = cur {
+            total = total.saturating_add(e - s);
+        }
+        total
+    };
+    let rows = top.into_iter().map(|(pi, m)| {
+        let bar = bar_of(m.size);
+        let kids = nested.remove(&pi).unwrap_or_default();
         let mut sp = vec![
             format!("{:#010x} ", m.at).fg(c.muted),
             Span::styled(format!("{bar:<12} "), memory),
             Span::styled(format!("{:<w$}", m.who), memory),
             format!(" {:>7}", m.text).fg(c.muted),
         ];
+        if !kids.is_empty() {
+            let free = m.size.saturating_sub(reserved_bytes(&kids));
+            sp.push(format!(" · {} free", dtective::tooling::size(free as u64)).fg(c.muted));
+        } else if is_reserved(m) {
+            sp.push(format!(" · {}", tag_of(m)).fg(c.muted));
+        }
         sp.extend(note(c, problems, &m.node, &m.who));
-        row(Line::from(sp), To::Node(m.node.clone()))
+        let last = kids.len().saturating_sub(1);
+        let child_rows = kids
+            .into_iter()
+            .enumerate()
+            .map(|(i, k)| {
+                let branch = if i == last { "└" } else { "├" };
+                let bar = bar_of(k.size);
+                let mut sp = vec![
+                    format!("{branch} {:#010x} ", k.at).fg(c.muted),
+                    Span::styled(format!("{bar:<10} "), memory),
+                    Span::styled(format!("{:<w$}", k.who), memory),
+                    format!(" {:>7} · {}", k.text, tag_of(k)).fg(c.muted),
+                ];
+                sp.extend(note(c, problems, &k.node, &k.who));
+                row(Line::from(sp), To::Node(k.node.clone()))
+            })
+            .collect();
+        Row {
+            line: Line::from(sp),
+            to: To::Node(m.node.clone()),
+            kids: child_rows,
+        }
     });
     out.push(head("Memory map", memory, rows.collect()));
 
@@ -1833,5 +1918,46 @@ mod tests {
         app.back();
         assert_eq!((app.focus, app.nodes.view), (B::Nodes, Board));
         assert_eq!(app.nodes.board.selected(), row);
+    }
+
+    #[test]
+    fn reserved_memory_nests_under_parent() {
+        let dir = std::env::temp_dir().join(format!("{}-reserved-board", dtective::NAME));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dts = dir.join("b.dts");
+        std::fs::write(
+            &dts,
+            "/dts-v1/;\n/ {\n\t#address-cells = <1>; #size-cells = <1>;\n\
+             \tmemory@c0000000 { device_type = \"memory\"; reg = <0xc0000000 0x20000000>; };\n\
+             \treserved-memory { #address-cells = <1>; #size-cells = <1>; ranges;\n\
+             \t\toptee@dd000000 { reg = <0xdd000000 0x3000000>; no-map; };\n\
+             \t};\n};\n",
+        )
+        .unwrap();
+        let dtb = dir.join("b.dtb");
+        let ok = std::process::Command::new("dtc")
+            .args(["-I", "dts", "-O", "dtb", "-o"])
+            .arg(&dtb)
+            .arg(&dts)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return;
+        }
+        let p = Project::open(&dtb, None, &dtective::config::Zephyr::default()).unwrap();
+        let b = report::board(&p, &|_| true);
+        let rows = board_rows(&Colors::default(), &p, &Problems::default(), &b, &[], 0);
+        let mem = &rows[0].kids;
+        assert_eq!(mem.len(), 1);
+        assert!(mem[0].line.to_string().contains("512 MiB · 464 MiB free"));
+        assert_eq!(mem[0].kids.len(), 1);
+        assert!(
+            mem[0].kids[0]
+                .line
+                .to_string()
+                .contains("optee@dd000000   48 MiB · reserved · no-map"),
+            "{}",
+            mem[0].kids[0].line
+        );
     }
 }

@@ -813,7 +813,7 @@ fn number(s: &str) -> Option<u64> {
 }
 
 /// `32 KiB`, `256 MiB`, else hexadecimal.
-pub(crate) fn size(n: u64) -> String {
+pub fn size(n: u64) -> String {
     match n {
         n if n % (1 << 20) == 0 && n > 0 => format!("{} MiB", n >> 20),
         n if n % 1024 == 0 && n > 0 => format!("{} KiB", n >> 10),

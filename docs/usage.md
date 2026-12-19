@@ -344,10 +344,9 @@ Enter on a tooling line, or a click on a file name in Context, opens your editor
 | boot | Devices that cannot be ready at boot because their driver uses a device that is not ready. On a kernel tree with a log, the lines of the kernel log that name a node. |
 | build | Devicetree errors in the build log, when there is one. |
 
-On a kernel build dtective runs dtc, dt-validate and four checks of its own: references to disabled nodes that a
-driver needs, pin conflicts, overlapping registers, and writes in the board's `.dts` into nodes that stay disabled. A
-`.dtb` alone and a live tree have no sources and no schema, so they skip dt-validate and the last check. With a log,
-its lines that name a node join the boot group, and the messages dt-validate printed in it join the schema group. See
+On a kernel build, dtective runs `dtc`, `dt-validate`, disabled supplier references, pin conflicts, and with sources
+overlapping registers and board writes into disabled nodes. A lone `.dtb` or live tree skips the checks that need
+sources or a schema. With a log, matching kernel log lines join `boot` and `dt-validate` lines join `schema`. See
 [Zephyr only](#zephyr-only).
 
 Each row shows the node, a message and the line to fix, from the origin comments in `zephyr.dts`. The selected row also
@@ -408,8 +407,7 @@ purpose:
 - A node never conflicts with a node above it.
 - A register range, interrupt or DMA channel that only `.dtsi` files give both nodes is the SoC's design, as when
   Nordic's CLOCK and POWER share an address.
-- A kernel tree gives many ranges twice by design, so there a range inside another, the registers of a `syscon` or
-  `simple-mfd` node, and on a tree without sources two nodes of one compatible do not count.
+- On a kernel tree, a range inside another and the registers of a `syscon` or `simple-mfd` node do not count.
 
 ## Build errors
 
@@ -435,18 +433,10 @@ dtective explain --build build build/build.log
 `dtective explain` reads the log from a file, or from standard input, checks it against the build in the current
 directory or `--build`, and prints each error's log line and what the popup shows, or JSON with `--json`.
 
-On a kernel tree, a `.dtb` or a live tree, `explain` and `--log` read a kernel log instead. It comes from a pipe, as in
-`dmesg | dtective explain --build <dtb>`, from a file, or on a live tree from the system's own `dmesg`, which dtective
-runs over the same ssh. dtective ties each line to its node by the device name, such as `40010000.serial`, or by the
-node's path, and says what the line means for the node: a probe still deferred at the end of boot and what it waits
-for, a failed probe with its error named, a supply the kernel replaced with a dummy regulator, an `OF:` message, a pin
-the kernel refused, a failed clock, reset or phy lookup, or a device link that fw_devlink could not make. When the
-tree already shows a refused pin as a conflict, the conflict's row says so. The lines form the boot group of the
-Problems panel. Lines of these kinds that name no node of the tree are only counted.
-
-A log of `make CHECK_DTBS=y` goes the same way. dtective reads the messages dt-validate printed for this `.dtb`, leaves
-out those of other blobs, and shows each on its node with the line to change. In Problems they form the schema group,
-unless dt-validate runs on the build itself and gives them again.
+On Linux, `explain` and `--log` read a kernel log (file, pipe such as `dmesg | dtective explain --dtb <dtb>`, or `dmesg`
+over ssh on a live tree) or a `make CHECK_DTBS=y` log. Kernel lines tie to nodes by device name or path and join
+`boot`; refused pins already reported as conflicts are noted on the conflict row. `dt-validate` lines join `schema`
+when `dt-validate` is not run directly. Unmatched lines are counted only.
 
 ## Editing and live reload
 
@@ -597,14 +587,14 @@ The README shows the output of [each command](../README.md#command-line-and-ci).
 
 ```text
 usage: dtective [--log LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
-       dtective [--log LOG] [--build DTB] ssh:HOST|/sys/firmware/fdt
-       dtective node LABEL|PATH|--all [--prop NAME] [--log LOG] [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
-       dtective problems [--log LOG] [--build DIR | [--build DTB] ssh:HOST] [--json | --format github|html|svg]
-       dtective pins [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
-       dtective board [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
-       dtective find TEXT [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       dtective [--log LOG] [--dtb DTB] ssh:HOST|/sys/firmware/fdt
+       dtective node LABEL|PATH|--all [--prop NAME] [--log LOG] [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg]
+       dtective problems [--log LOG] [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format github|html|svg]
+       dtective pins [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg]
+       dtective board [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg]
+       dtective find TEXT [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg]
        dtective diff BUILD-A BUILD-B [--json | --format html|svg]
-       dtective explain [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg] [LOG | -]
+       dtective explain [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg] [LOG | -]
        dtective lsp
        dtective help
 ```
@@ -626,7 +616,8 @@ usage: dtective [--log LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-F
 
 | Option | Meaning |
 |--------|---------|
-| `--build DIR` | The build, application directory, devicetree file, `.dtb` or `ssh:HOST` to read. The default is the current directory. Beside a live tree, it takes the `.dtb` of the kernel build the system runs. |
+| `--build DIR` | The build, app directory, devicetree file, `.dtb` or `ssh:HOST` to read (default: `.`). |
+| `--dtb DTB` | Alias for `--build`. Beside a live tree, adds that kernel build's files, labels, bindings and drivers. |
 | `--log FILE` | A build log for `node`, `problems` and the Problems panel, or on a kernel tree a kernel log or a `make CHECK_DTBS=y` log. The default is the build's `build.log`. On a live tree the terminal interface reads the system's kernel log instead. |
 | `--at FILE:LINE` | Opens the terminal interface on the node this line of an overlay, `.dts` or `.dtsi` writes, with the Sources cursor on the line. When the line writes no node, dtective opens as usual and says so. |
 | `--prop NAME` | With `node`: also the property's binding, the file whose value takes effect, and its C macros and CMake calls with their values, such as `DT_PROP(node, current_speed) = 115200`. |
@@ -665,134 +656,59 @@ when the file lies in it, else to the west workspace.
 
 ## Linux kernel trees
 
-dtective also opens the devicetree of a Linux kernel: a `.dtb` in a kernel build, a `.dtb` on its own, or the live tree
-of a running system. It reads what `make dtbs` left and never builds.
-
-### A kernel build
-
-Give dtective the path to a `.dtb` the build wrote, in the explorer or with `--build`:
+dtective reads what `make dtbs` left and never builds. Give it a `.dtb` inside a kernel build (it walks up to `.config`
+for `O=` builds too), a standalone `.dtb`, or a live board:
 
 ```sh
 dtective arch/arm/boot/dts/st/stm32mp135f-dk.dtb
-```
-
-dtective walks up from the `.dtb` to the directory with the kernel's `.config`, and from there to the source tree,
-for an `O=` build too. The title bar names the board, the kernel version and the build directory. From the build it
-reads:
-
-- `.<board>.dtb.dts.tmp`, the preprocessed source next to the `.dtb`, which the build's `scripts/dtc/dtc`, else `dtc`
-  on the `PATH`, prints with the file and line of each node and property, so Sources and Files show every `.dtsi` and
-  `.dts` that writes a node,
-- `.<board>.dtb.cmd`, for the include paths and the warning flags Kbuild gave dtc,
-- `.config`, for the value of each Kconfig symbol,
-- the `.o.cmd` files and `*.mod` lists, for the drivers the build compiled and the modules they went into.
-
-Without dtc, or for a `.dtb` that `fdtoverlay` made, the tree comes from the blob and a line over Sources says why.
-On a kernel build directory itself, `dtective <dir>` lists the directory's `.dtb` files and exits with status 2.
-
-The oldest kernel build dtective reads is 5.10. Its dtc prints phandles as numbers, which dtective turns into
-references from the `phandle` properties. Open a `.dtb` of an older build on its own, as a blob.
-
-### A .dtb on its own
-
-A `.dtb` outside a kernel build opens as a blob, without the file and line of anything and without Kconfig. Labels
-come from its `__symbols__` node, else nodes go by path, and a phandle becomes a reference where its property's name
-says it is one, such as `clocks` or `interrupt-parent`.
-
-### Bindings
-
-Files names the schema under `Documentation/devicetree/bindings` that lists the node's compatible, with the property
-under the cursor and the first sentence of its description. dtective looks for the tree's compatibles at each start
-and keeps no cache. dtschema's `dt-validate` checks the tree against the bindings when it is on the `PATH` and the
-build has `Documentation/devicetree/bindings/processed-schema.json`, and each of its messages shows as a warning in the
-schema group of Problems. When either is missing, the checked line at the top of Problems names what is missing and
-the command that provides it. A `make CHECK_DTBS=y` log given with `--log` brings the same messages, see
-[Build errors](#build-errors).
-
-### Used by
-
-The Kconfig block shows the symbol that builds the node's driver, its value in `.config`, `y`, `m` or not set, and
-the Makefile line that compiles it. When the driver is not built, the rows under it trace why as they do on a Zephyr
-build, though with no fix line: each condition in the kernel's Kconfig files with its value in `.config`, then each
-Makefile line on the way to the driver that enters a directory only when a symbol is on, while that symbol is off,
-such as `obj-$(CONFIG_QCOM_TSENS) += qcom/`. Context names the driver under `implemented by`: the source file whose
-match table holds the node's compatible and whether the build compiled it, into the kernel or as a module:
-
-```text
-Context
-implemented by
-  drivers/mfd
-    = stm32-timers.c:351  module stm32-timers.ko
-```
-
-The first compatible with a driver wins, and the others are listed under `fallbacks`. An AMBA device has no
-compatible a driver matches: the kernel reads its peripheral ID from the device at boot, and Context says so unless
-the node gives `arm,primecell-periphid`. `named in code` lists the other sources that name a compatible. The compiled
-files are read at start, and the whole source tree is searched the first time a node shows.
-
-### Pins
-
-`dtective pins`, Board and Find show the GPIO lines of every controller, and the pinctrl pins of STM32, Rockchip,
-Samsung, BCM2835, Atmel and pinctrl-single, and of every controller whose configurations name pins or groups by string.
-Any other pin controller gets one line, such as `iomuxc not decoded yet: GPIO only`. A pin two enabled nodes request is
-an error, as the kernel refuses the second request. On a live tree, as in `dtective pins ssh:HOST`, they also read from
-debugfs what holds each pin in the kernel, and mark a pin where the kernel and the tree disagree.
-[Pin maps](pinmaps.md#kernel-trees) gives the details.
-
-### The live tree
-
-`ssh:HOST` in place of a build reads the tree of a running system with the system's `ssh`, and `/sys/firmware/fdt`
-reads the system dtective runs on, such as a board with the 32-bit Arm binary from [install.md](install.md). Only root
-may read `/sys/firmware/fdt`, so the host is usually `root@HOST`. One walk reads the blob, the device the kernel made
-for each node and its driver, the deferred probe list and the pin map from debugfs, `/proc/config.gz`, and the
-kernel's module files in `/lib/modules`, which name the module that would drive each node.
-
-```sh
 dtective ssh:root@mp135
-```
-
-A mark after each node's name says what the kernel made of it:
-
-| Mark | State |
-|------|-------|
-| ● | A driver is bound to the node's device. With `--build`, it also marks a node that kernel code set up at boot without a driver, such as the timer through a `*_OF_DECLARE` table, or a syscon no driver matches. |
-| ○ | The node has a device and no driver holds it. Without `--build`, dtective cannot see code that sets a node up at boot, so Context only says that no driver is bound. |
-| ◐ | The device waits in deferred probe, with the kernel's reason in Context. |
-| · | The kernel made no device a driver could bind for the node. A cpu or a class device, such as an MDIO bus or a regulator, does not count. |
-| ? | No driver holds the device, and without debugfs dtective cannot tell whether it waits. |
-
-The title bar gives the host and the time of the read. `r` reads the tree again, and the status line gives the new
-time and each node whose state changed, with its old and new state. In Nodes, `d` keeps the nodes with a device.
-
-`--build` with the path to a `.dtb` of the kernel the system runs adds that build's labels, bindings, drivers and
-Kconfig lines, while the values still come from `/proc/config.gz`. `diff` compares a built `.dtb` with the live tree,
-and matches each phandle of the live tree by the node it points at:
-
-```sh
-dtective ssh:root@mp135 --build arch/arm/boot/dts/st/stm32mp135f-dk.dtb
+dtective ssh:root@mp135 --dtb arch/arm/boot/dts/st/stm32mp135f-dk.dtb
 dtective diff arch/arm/boot/dts/st/stm32mp135f-dk.dtb ssh:root@mp135
 ```
 
-### Building a kernel for dtective
+- Kernel build (5.10 or newer): reads `.<board>.dtb.dts.tmp`, `.<board>.dtb.cmd`, `.config`, `.o.cmd`, `*.mod`, and
+  binding schemas under `Documentation/devicetree/bindings`. Without `dtc` or for `fdtoverlay` blobs, falls back to the
+  blob view. Passing a kernel build directory lists its `.dtb` files and exits 2.
+- Standalone `.dtb`: blob view with no Kconfig or source lines. Labels come from `__symbols__`.
+- Bindings and schema: Files shows the YAML schema and property description. `dt-validate` runs automatically when on
+  `PATH` with `processed-schema.json` in the build; otherwise Problems names what is missing.
+- Kconfig and Context: shows the driver symbol (`y`, `m` or not set), Makefile line, why-not-built trace (no fix line),
+  and the matched source file and module name. First matching compatible wins; others sit under `fallbacks`.
+- Pins: GPIO lines of any controller, pinctrl for STM32, Rockchip, Samsung, BCM2835, Atmel, `pinctrl-single` and
+  string-based controllers. Others show GPIO only. See [pinmaps.md](pinmaps.md#kernel-trees).
 
-How much dtective shows depends on how the kernel and the image on the system were built:
+### The live tree
 
-| Build with | With it | Without it |
-|------|------|------|
-| dtschema's `dt-validate` on the `PATH`, and `Documentation/devicetree/bindings/processed-schema.json` in the build, which `make dt_binding_schemas` writes on Linux 6.11 and later and `dt-mk-schema` on older kernels | Problems shows dt-validate's messages on the build's `.dtb` in the schema group. | The checked line names what is missing and the command that provides it. |
-| `CONFIG_IKCONFIG` and `CONFIG_IKCONFIG_PROC`, for `/proc/config.gz` | With `--build`, Kconfig gives each symbol's value in the running kernel. | Kconfig gives the values in the build's `.config`. |
-| The dtb built with symbols: `DTC_FLAGS=-@ make dtbs`, or `KERNEL_DTC_FLAGS = "-@"` in Yocto | Nodes go by the labels in the blob's `__symbols__`. | Nodes go by path, unless `--build` gives the labels. |
-| `CONFIG_DEBUG_FS`, with debugfs mounted on `/sys/kernel/debug` | Deferred probes show with the kernel's reason, and pins with what holds them, from `devices_deferred`, `pinctrl/*/pinmux-pins` and `gpio`. | A device without a driver is `?`, and pins show as the tree claims them. |
-| The modules installed with `make modules_install`, whose depmod writes `modules.alias` beside `modules.builtin.modinfo` in `/lib/modules/<release>` | Without `--build`, Context names the module that would drive a node and says whether it is loaded or built in. If `modules.builtin.modinfo` lists the `of:` aliases of built-in code, Context also says when no module matches a device that has no driver. | The explorer's status line says that drivers are named only when bound. |
-| A root login over ssh, as only root may read `/sys/firmware/fdt` | dtective reads the tree. | dtective stops and asks for `ssh:root@HOST`. |
+`ssh:HOST` reads a running system over ssh, and `/sys/firmware/fdt` reads the local one (root required). One walk reads
+the blob, bound drivers, debugfs deferred probes and pin maps, `/proc/config.gz`, and `/lib/modules` aliases. `r`
+re-reads and reports state changes; `d` filters to nodes with a device.
+
+| Mark | State |
+|------|-------|
+| ● | Bound driver, or with `--dtb` kernel boot setup (`*_OF_DECLARE` or syscon). |
+| ○ | Device with no driver bound. |
+| ◐ | Deferred probe (reason in Context). |
+| · | No bindable device (CPUs and class devices excluded). |
+| ? | No driver bound; debugfs unavailable. |
+
+Passing `--dtb <dtb>` adds that build's file history (labelled with the `.dtb` name), labels, bindings, drivers and
+Kconfig layout, while symbol values still come from `/proc/config.gz` when present.
+
+### Kernel build options
+
+| Option | With it | Without it |
+|--------|---------|------------|
+| `dt-validate` and `processed-schema.json` (`make dt_binding_schemas`) | Schema messages in Problems. | Checked line names what is missing. |
+| `CONFIG_IKCONFIG_PROC` | Live values from `/proc/config.gz`. | Values from the build's `.config`. |
+| `DTC_FLAGS=-@` (`KERNEL_DTC_FLAGS = "-@"` in Yocto) | Labels from `__symbols__`. | Paths only, unless `--dtb` supplies labels. |
+| `CONFIG_DEBUG_FS` mounted at `/sys/kernel/debug` | Deferred reasons and live pin owners. | Unbound devices show `?`; pins from tree only. |
+| `make modules_install` (`modules.alias`, `modules.builtin.modinfo`) | Module name and loaded state without `--dtb`. | Bound drivers only. |
+| Root ssh login | Reads `/sys/firmware/fdt`. | Asks for `ssh:root@HOST`. |
 
 ### Zephyr only
 
-On a kernel tree dtective writes no fixes: `f` says that fixes are Zephyr only, and the language server offers no
-quick fix. Sources has no macro rows, and the conflict checks leave out interrupts and DMA channels, which the kernel
-lets devices share. The checks against Zephyr's bindings need a Zephyr build too, as the checked line of `problems` says. On a kernel
-tree, the override check runs when sources are present and the boot group fills from a kernel log. The `west dtective`
-command and the build target belong to a west workspace.
+No `f` fixes or LSP quick fixes, no macro rows in Sources, no interrupt or DMA conflicts, no Zephyr binding checks, and
+no `west` command or build target. Overrides (with sources) and kernel log rows in `boot` both work on Linux.
 
 ## West
 

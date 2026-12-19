@@ -77,16 +77,22 @@ on your `PATH`. With a Rust toolchain, `cargo install dtective` works on every s
 
 ## Quick start
 
-1. Build your application once, for example:
+1. Build your devicetree once:
 
    ```sh
+   # Zephyr
    west build -b mimxrt1170_evk/mimxrt1176/cm7 samples/subsys/shell/shell_module
+
+   # Linux
+   make dtbs
    ```
 
-2. Run dtective in the build directory, or in the application directory that holds `build/`:
+2. Run dtective:
 
    ```sh
-   dtective
+   dtective                                   # Zephyr build/ or app dir
+   dtective arch/arm/boot/dts/st/stm32mp135f-dk.dtb   # Linux kernel build
+   dtective ssh:root@HOST                     # live Linux board
    ```
 
    ![The dtective screen with a numbered badge on each block](docs/media/screen.png)
@@ -107,10 +113,10 @@ on your `PATH`. With a Rust toolchain, `cargo install dtective` works on every s
 4. Press `e` to open your editor at the line under the cursor. When you save and rebuild, dtective reads the build
    again.
 
-`dtective <dir>` opens another build or application directory, and a sysbuild build opens its default image.
-`dtective <file>` opens a single devicetree file without build information, and `--log <file>` adds a build log
-whose devicetree errors dtective explains. `dtective <dtb>` opens a Linux kernel's devicetree, see
-[Linux kernel trees](#linux-kernel-trees).
+`dtective <dir>` opens a Zephyr build or app directory (sysbuild opens its default image). `dtective <dtb>` opens a
+Linux kernel build's `.dtb` or a standalone blob, `dtective <file>` opens a single `.dts` file, and `--log <file>` adds
+a build or kernel log. Pass `--dtb <dtb>` beside `ssh:root@HOST` to load that build's files, bindings and drivers on a
+live board. See [docs/usage.md](docs/usage.md#linux-kernel-trees) for Linux setup and options.
 
 ## The TUI
 
@@ -326,54 +332,10 @@ problem, for example:
 A command that fails, for example on a build that cannot be found, exits with status 2. Every command and option is in
 [docs/usage.md](docs/usage.md#command-line).
 
-## Linux kernel trees
-
-dtective opens a Linux kernel's devicetree too. Give it a `.dtb` in a kernel build, and it reads the build's
-preprocessed source, `.config` and compiled objects: Sources and Files show the `.dtsi` and `.dts` lines that write
-each node, Files its binding's description, and Kconfig and Context the driver that takes it, built in or as a module,
-or why the build left it out.
-
-```sh
-dtective node uart4 --build arch/arm/boot/dts/st/stm32mp135f-dk.dtb
-```
-
-```text
-/soc/serial@40010000 &uart4
-status okay · st,stm32h7-uart · serial
-
-Files
-st,stm32-uart.yaml  include: rs485.yaml · serial.yaml
-│
-└─┬ arch/arm/boot/dts/st/stm32mp131.dtsi:443  + compatible · reg · interrupts-extended · clocks · resets · wakeup-source
-  │ · dmas · dma-names · status
-  │
-  └── arch/arm/boot/dts/st/stm32mp135f-dk.dts:570  + pinctrl-names · pinctrl-0 · pinctrl-1 · pinctrl-2  - dmas ·
-      dma-names
-       ~ status "disabled" → "okay"
-
-Kconfig
-● SERIAL_STM32 y · STMicroelectronics STM32 serial port support
-  drivers/tty/serial/Kconfig:1408 · .config:3340
-…
-Context
-implemented by
-  drivers/tty/serial
-    = stm32-usart.c:1682  built
-…
-```
-
-`dtective ssh:root@HOST` opens the live tree of a running system and marks each node with what the kernel made of it:
-a bound driver, a device without one, a deferred probe or no device. `node`, `find`, `board`, `pins`, `problems` and
-`diff` work on kernel trees too. There `problems` runs dtc and dt-validate and checks for references to disabled
-nodes, pin conflicts, overlapping registers and writes in the board's `.dts` that have no effect. `explain` reads a
-kernel log or a `make CHECK_DTBS=y` log against the tree, and `dtective lsp` serves a kernel build's `.dtb` in your
-editor.
-[docs/usage.md](docs/usage.md#linux-kernel-trees) covers a `.dtb` alone, the live tree and what stays Zephyr only.
-
 ## Documentation
 
-- [docs/usage.md](docs/usage.md) describes the blocks, the layout, the keys, the Problems panel, build errors,
-  editing, the command line and Linux kernel trees.
+- [docs/usage.md](docs/usage.md) describes the blocks, the layout, the keys, the Problems panel, logs, editing, the
+  command line and Linux kernel trees.
 - [docs/editors.md](docs/editors.md) sets up the language server in VS Code, Zed and other editors.
 - [docs/configuration.md](docs/configuration.md) lists every entry of `config.toml`, the colour palettes among them.
 - [docs/install.md](docs/install.md) gives every way to install dtective, building from source among them.

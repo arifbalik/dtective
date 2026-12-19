@@ -47,7 +47,7 @@ pub struct Node {
     pub end_row: usize,
     /// Just past the closing `};` on `end_row`.
     pub end_col: usize,
-    /// From a `/* node '/x' defined in file:line */` comment, when present.
+    /// From a `/* node '/x' defined in file:line */` comment, or dtc's after the `{`, when present.
     pub origin: Option<Origin>,
 }
 
@@ -64,7 +64,7 @@ pub struct Property {
     /// Just past the `;` on `end_row`.
     pub end_row: usize,
     pub end_col: usize,
-    /// From a `/* in file:line */` comment, when present.
+    /// From a `/* in file:line */` comment, or dtc's after the `;`, when present.
     pub origin: Option<Origin>,
 }
 
@@ -90,7 +90,8 @@ pub enum Cell {
     Expr(String),
 }
 
-/// A file and 1-based line, path as written in the origin comment (relative to the west workspace).
+/// A file and 1-based line, path as written in the origin comment (relative to the west workspace),
+/// or for dtc's annotated output, as [`crate::dtc::read`] resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct Origin {
     pub file: PathBuf,
@@ -506,7 +507,7 @@ fn fill(out: &mut Node, ts: TsNode, src: &str, pending: &mut Option<Origin>) {
         match child.kind() {
             "node" => {
                 let mut node = node(child, src, &out.path);
-                node.origin = pending.take();
+                node.origin = pending.take().or(node.origin);
                 out.children.push(node);
             }
             "property" => out.props.push(property(child, src)),
@@ -533,6 +534,9 @@ fn fill(out: &mut Node, ts: TsNode, src: &str, pending: &mut Option<Origin>) {
                     let row = child.start_position().row;
                     if let Some(p) = out.props.last_mut().filter(|p| p.end_row == row) {
                         p.origin = Some(o);
+                    } else if out.row == row && out.origin.is_none() {
+                        // dtc's comment after a node's `{`
+                        out.origin = Some(o);
                     }
                 }
                 None => {}
@@ -704,11 +708,16 @@ fn quoted(s: &str) -> Option<String> {
 }
 
 /// `/* node '/x' defined in file:line */` gives (true, origin), `/* in file:line */` (false, origin).
+/// dtc's `-T -T` comment `/* file:line:col-line:col, ... */` gives (false, the first position),
+/// where a node was defined.
 fn origin_comment(t: &str) -> Option<(bool, Origin)> {
     let body = t.strip_prefix("/*")?.strip_suffix("*/")?.trim();
     let (is_node, at) = match body.strip_prefix("node '") {
         Some(rest) => (true, rest.split_once("' defined in ")?.1),
-        None => (false, body.strip_prefix("in ")?),
+        None => match body.strip_prefix("in ") {
+            Some(at) => (false, at),
+            None => (false, dtc_position(body)?),
+        },
     };
     let (file, line) = at.rsplit_once(':')?;
     let origin = Origin {
@@ -716,6 +725,18 @@ fn origin_comment(t: &str) -> Option<(bool, Origin)> {
         line: line.parse().ok()?,
     };
     Some((is_node, origin))
+}
+
+/// `file:line` of the first position in `file:line:col-line:col, ...`.
+fn dtc_position(body: &str) -> Option<&str> {
+    let first = body.split(", ").next()?;
+    let (at, end) = first.rsplit_once('-')?;
+    let (at, col) = at.rsplit_once(':')?;
+    let (file, line) = at.rsplit_once(':')?;
+    let (end_line, end_col) = end.split_once(':')?;
+    let numbers = [col, end_line, end_col].map(str::parse::<usize>);
+    let line = line.parse::<usize>().is_ok_and(|n| n > 0);
+    (line && !file.is_empty() && numbers.iter().all(Result::is_ok)).then_some(at)
 }
 
 fn errors(n: TsNode, src: &str, out: &mut Vec<(usize, String)>) {
@@ -941,6 +962,20 @@ mod tests {
             doc.nodes[0].origin,
             origin("zephyr/dts/common/skeleton.dtsi", 9)
         );
+    }
+
+    #[test]
+    fn dtc_comments_off_the_format_give_no_origin() {
+        let at = |c: &str| parse(&format!("/ {{\n\tx; /* {c} */\n}};\n")).nodes[0].props[0].clone();
+        assert_eq!(at("f:2:1-2:3, g:4:1-4:2").origin, origin("f", 2));
+        for c in [
+            ":1:2-3:4",
+            "f:0:1-1:1",
+            "f:1:1-1:1:1",
+            "<no-file>:<no-line>",
+        ] {
+            assert_eq!(at(c).origin, None, "{c}");
+        }
     }
 
     #[test]

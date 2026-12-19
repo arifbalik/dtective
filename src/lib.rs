@@ -2,15 +2,22 @@
 
 pub mod api;
 pub mod binding;
+pub mod blob;
 pub mod build;
 pub mod check;
 pub mod config;
 pub mod conflict;
+pub mod dtc;
 pub mod effect;
 pub mod explain;
 pub mod fix;
 pub mod kconfig;
+pub mod kernel;
 pub mod kind;
+pub mod linux_binding;
+pub mod linux_drivers;
+pub mod linux_used;
+pub mod live;
 pub mod pin;
 pub mod project;
 pub mod report;

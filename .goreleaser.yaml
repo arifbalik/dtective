@@ -24,13 +24,27 @@ builds:
     flags: [--release, --locked]
     env: [CARGO_PROFILE_RELEASE_STRIP=symbols, RUSTFLAGS=-C target-feature=+crt-static]
     targets: [x86_64-pc-windows-msvc]
+  # 32-bit Arm Linux (static, musl) for boards such as the STM32MP1, kept apart so it reaches only the release
+  # assets and install.sh, not the packages.
+  - id: armv7
+    builder: rust
+    binary: dtective
+    flags: [--release, --locked]
+    env: [CARGO_PROFILE_RELEASE_STRIP=symbols]
+    targets: [armv7-unknown-linux-musleabihf]
 
 # The bare binaries, named as install.sh, install.ps1, cargo-binstall and the west command expect them.
 archives:
   - id: bare
+    ids: [zig, xwin]
     formats: [binary]
     name_template: >-
       {{ .Binary }}-{{ if eq .Arch "amd64" }}x86_64{{ else }}aarch64{{ end }}-{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}
+
+  - id: armv7
+    ids: [armv7]
+    formats: [binary]
+    name_template: dtective-armv7-linux
 
   # Scoop takes an archive, so Windows also gets a zip.
   - id: zip
@@ -129,6 +143,7 @@ winget:
 
 aurs:
   - name: dtective-bin
+    ids: [bare]
     description: Zephyr devicetree explorer, checks and language server (prebuilt static binary)
     homepage: https://github.com/arifbalik/dtective
     license: Apache-2.0

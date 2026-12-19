@@ -47,7 +47,7 @@ pub struct Node {
     pub end_row: usize,
     /// Just past the closing `};` on `end_row`.
     pub end_col: usize,
-    /// From a `/* node '/x' defined in file:line */` comment, when present.
+    /// From a `/* node '/x' defined in file:line */` comment, or dtc's after the `{`, when present.
     pub origin: Option<Origin>,
 }
 
@@ -64,7 +64,7 @@ pub struct Property {
     /// Just past the `;` on `end_row`.
     pub end_row: usize,
     pub end_col: usize,
-    /// From a `/* in file:line */` comment, when present.
+    /// From a `/* in file:line */` comment, or dtc's after the `;`, when present.
     pub origin: Option<Origin>,
 }
 
@@ -90,7 +90,8 @@ pub enum Cell {
     Expr(String),
 }
 
-/// A file and 1-based line, path as written in the origin comment (relative to the west workspace).
+/// A file and 1-based line, path as written in the origin comment (relative to the west workspace),
+/// or for dtc's annotated output, as [`crate::dtc::read`] resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct Origin {
     pub file: PathBuf,
@@ -283,10 +284,11 @@ pub fn parse(src: &str) -> Doc {
     parser
         .set_language(&tree_sitter_devicetree::LANGUAGE.into())
         .expect("the bundled grammar matches the tree-sitter version");
-    // The grammar has no character literals; parse with each one as an identifier of the same
+    // The grammar has no character literals, `&{label/path}` references, `0X` nor C number
+    // suffixes; parse with each one as an identifier, `&label`, `0x` or spaces of the same
     // length, so every byte offset still points into `src`, which all text is taken from.
     let tree = parser
-        .parse(mask_chars(src).as_bytes(), None)
+        .parse(mask(src).as_bytes(), None)
         .expect("no timeout or cancellation is set");
     let root = tree.root_node();
 
@@ -298,16 +300,20 @@ pub fn parse(src: &str) -> Doc {
         ..Doc::default()
     };
     errors(root, src, &mut doc.errors);
-    let lines: Vec<&str> = src.split('\n').collect();
+    // Each line with whether it is ASCII, where columns in chars are the byte columns.
+    let lines: Vec<(&str, bool)> = src.split('\n').map(|l| (l, l.is_ascii())).collect();
     colour(&mut root.walk(), "", &lines, &mut doc.spans);
     doc.spans.sort_by_key(|s| (s.row, s.start));
     doc
 }
 
 /// `src` with every character literal outside strings and comments, e.g. `'D'` or `'\n'`, made
-/// underscores.
-fn mask_chars(src: &str) -> Cow<'_, str> {
-    if !src.contains('\'') {
+/// underscores, and in each `&{label/path}` reference what follows the `&` too; in a number such
+/// as `0X10UL`, the `X` made lower case and a suffix dtc takes (`U`, `L`, `UL`, `LL` or `ULL`)
+/// made spaces.
+fn mask(src: &str) -> Cow<'_, str> {
+    let number = |w: &[u8]| w[0].is_ascii_digit() && b"ULX".contains(&w[1]);
+    if !src.contains('\'') && !src.contains("&{") && !src.as_bytes().windows(2).any(number) {
         return Cow::Borrowed(src);
     }
     let mut b = src.as_bytes().to_vec();
@@ -337,12 +343,49 @@ fn mask_chars(src: &str) -> Cow<'_, str> {
                 b[i..i + body + 2].fill(b'_');
             }
             body + 2
+        } else if rest.starts_with(b"&{") && rest.get(2) != Some(&b'/') {
+            let path = |c: &u8| c.is_ascii_alphanumeric() || b",._+@/-".contains(c);
+            let end = 2 + rest[2..].iter().take_while(|c| path(c)).count();
+            if rest.get(end) == Some(&b'}') {
+                b[i + 1..=i + end].iter_mut().for_each(|c| {
+                    if !c.is_ascii_alphanumeric() {
+                        *c = b'_';
+                    }
+                });
+            }
+            end
+        } else if rest[0].is_ascii_digit() && !b[..i].last().is_some_and(|&c| name(c)) {
+            let len = rest.iter().take_while(|&&c| name(c)).count();
+            let digits = (rest[..len].iter())
+                .rposition(|c| !b"UL".contains(c))
+                .map_or(0, |d| d + 1);
+            let hex = rest.starts_with(b"0X") || rest.starts_with(b"0x");
+            let body = rest
+                .get(if hex { 2 } else { 0 }..digits)
+                .unwrap_or_default();
+            let digit = |c: &u8| c.is_ascii_digit() || hex && c.is_ascii_hexdigit();
+            let suffix = matches!(
+                &rest[digits..len],
+                b"" | b"U" | b"L" | b"UL" | b"LL" | b"ULL"
+            );
+            if suffix && !body.is_empty() && body.iter().all(digit) {
+                b[i + digits..i + len].fill(b' ');
+                if hex {
+                    b[i + 1] = b'x';
+                }
+            }
+            len
         } else {
             1
         };
         i += skip.max(1);
     }
     Cow::Owned(String::from_utf8(b).expect("only whole UTF-8 sequences became ASCII"))
+}
+
+/// A byte that may stand in a name, a label or a number.
+fn name(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b",._+?#@-".contains(&c)
 }
 
 /// `s` with whitespace runs as one space.
@@ -374,17 +417,12 @@ impl Built {
     /// `text` read with its `# <line> "<file>"` markers; a text without them is all `file`.
     pub fn new(text: &str, file: &Path) -> Self {
         let mut marks = vec![(0, file.to_path_buf(), 1)];
-        let lines = text.lines().enumerate().map(|(r, l)| {
-            let mark = (l.strip_prefix("# "))
-                .and_then(|m| m.split_once(" \""))
-                .and_then(|(n, f)| Some((n.parse().ok()?, quoted(f)?)));
-            match mark {
-                Some((line, f)) => {
-                    marks.push((r + 1, PathBuf::from(f), line));
-                    ""
-                }
-                None => l,
+        let lines = text.lines().enumerate().map(|(r, l)| match marker(l) {
+            Some((line, f)) => {
+                marks.push((r + 1, PathBuf::from(f), line));
+                ""
             }
+            None => l,
         });
         let text = lines.collect::<Vec<_>>().join("\n");
         Built {
@@ -431,26 +469,43 @@ impl Built {
     /// first, which defines it, and every later one that sets or deletes a property.
     pub fn layers(&self, merged: &Doc, path: &str) -> Vec<Layer> {
         let mut out = Vec::new();
-        // Labels by the path of the block that gives them, for a node deleted from the tree.
-        let mut labels: HashMap<&str, String> = HashMap::new();
-        // The path a `&label` or `&{/path}` names.
-        let resolve = |r: &str, labels: &HashMap<&str, String>| match r.strip_prefix('&') {
-            Some(r) if r.starts_with('{') => Some(r.trim_matches(['{', '}']).to_string()),
-            Some(l) => {
-                (merged.find_label(l).map(|n| n.path.clone())).or_else(|| labels.get(l).cloned())
+        // Each label's nodes at this point of the build, by path, in the order the blocks give it.
+        let mut labels: HashMap<&str, Vec<String>> = HashMap::new();
+        // The path a `&label`, `&{/path}` or `&{label/path}` names: a label stands for the first
+        // node that has it at this point, as dtc resolves it, not one that takes the label after
+        // a deletion.
+        let resolve = |r: &str, labels: &HashMap<&str, Vec<String>>| {
+            let r = r.strip_prefix('&')?.trim_matches(['{', '}']);
+            if r.starts_with('/') {
+                return Some(r.to_string());
             }
-            None => None,
+            let (l, rest) = r.split_once('/').unwrap_or((r, ""));
+            let node = (labels.get(l).and_then(|p| p.first()).cloned())
+                .or_else(|| merged.find_label(l).map(|n| n.path.clone()))?;
+            Some(match rest {
+                "" => node,
+                _ => format!("{node}/{rest}").replace("//", "/"),
+            })
         };
-        // A deletion of the node or a node above it drops the blocks before it.
-        let delete = |out: &mut Vec<Layer>, gone: Option<String>| {
-            if gone.is_some_and(|g| path == g || path.starts_with(&format!("{g}/"))) {
+        // A deletion of the node or a node above it drops the blocks before it, and the labels
+        // of the nodes it deletes.
+        let delete = |out: &mut Vec<Layer>, labels: &mut HashMap<_, Vec<String>>, gone| {
+            let Some(g): Option<String> = gone else {
+                return;
+            };
+            let under = |p: &str| {
+                (p.strip_prefix(g.as_str())).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+            };
+            if under(path) {
                 out.clear();
             }
+            labels.values_mut().for_each(|p| p.retain(|p| !under(p)));
         };
         let mut top_deleted = self.doc.deleted_nodes.iter().peekable();
         for top in &self.doc.nodes {
             while let Some((_, r)) = top_deleted.next_if(|(row, _)| *row < top.row) {
-                delete(&mut out, resolve(r, &labels));
+                let gone = resolve(r, &labels);
+                delete(&mut out, &mut labels, gone);
             }
             // The path a top block stands for: `/`, or the node its `&label` or `&{/path}` names.
             let base = match top.path.strip_prefix('&') {
@@ -465,17 +520,22 @@ impl Built {
                 stack.extend(n.children.iter().rev());
                 let full = format!("{base}{}", &n.path[top.path.len()..]).replace("//", "/");
                 for l in &n.labels {
-                    labels.insert(l, full.clone());
+                    labels.entry(l).or_default().push(full.clone());
                 }
                 for (_, d) in &n.deleted_nodes {
-                    let gone = resolve(d, &labels).or_else(|| Some(format!("{full}/{d}")));
-                    delete(&mut out, gone.map(|g| g.replace("//", "/")));
+                    let gone = resolve(d, &labels).unwrap_or_else(|| format!("{full}/{d}"));
+                    delete(&mut out, &mut labels, Some(gone.replace("//", "/")));
                 }
                 let writes = !n.props.is_empty() || !n.deleted.is_empty();
                 if full != path || !(out.is_empty() || writes) {
                     continue;
                 }
+                // dtc drops a `name` property, which must repeat the node's name.
+                let named = merged
+                    .find_path(path)
+                    .is_some_and(|m| m.prop("name").is_some());
                 let mut props = n.props.clone();
+                props.retain(|p| named || p.name != "name");
                 for p in &mut props {
                     p.origin = Some(self.at(p.row));
                 }
@@ -505,7 +565,7 @@ fn fill(out: &mut Node, ts: TsNode, src: &str, pending: &mut Option<Origin>) {
         match child.kind() {
             "node" => {
                 let mut node = node(child, src, &out.path);
-                node.origin = pending.take();
+                node.origin = pending.take().or(node.origin);
                 out.children.push(node);
             }
             "property" => out.props.push(property(child, src)),
@@ -532,6 +592,9 @@ fn fill(out: &mut Node, ts: TsNode, src: &str, pending: &mut Option<Origin>) {
                     let row = child.start_position().row;
                     if let Some(p) = out.props.last_mut().filter(|p| p.end_row == row) {
                         p.origin = Some(o);
+                    } else if out.row == row && out.origin.is_none() {
+                        // dtc's comment after a node's `{`
+                        out.origin = Some(o);
                     }
                 }
                 None => {}
@@ -591,13 +654,13 @@ fn property(ts: TsNode, src: &str) -> Property {
         (Some(s), Some(e)) => src.get(s.start_byte()..e.end_byte()).unwrap_or(""),
         _ => "",
     };
-    let value = parts
-        .iter()
-        .filter_map(|p| {
+    // `/bits/` sizes the first array only, as dtc reads it.
+    let value = (parts.iter().enumerate())
+        .filter_map(|(i, p)| {
             let t = text(*p, src);
             Some(match p.kind() {
                 "integer_cells" => Piece::Cells {
-                    bits,
+                    bits: if i == 0 { bits } else { 32 },
                     cells: cells(*p, src),
                 },
                 "string_literal" => {
@@ -687,9 +750,15 @@ fn ref_name(t: &str) -> String {
         .to_string()
 }
 
+/// A line marker `# <line> "<file>" [flags]`: the line of the next row and its file.
+pub fn marker(l: &str) -> Option<(usize, String)> {
+    let (n, f) = l.strip_prefix("# ")?.split_once(" \"")?;
+    Some((n.parse().ok()?, quoted(f)?))
+}
+
 /// The text of a line marker's file name up to its closing quote, without the `\` the
 /// preprocessor puts before each `\` and `"`, as in a Windows path.
-fn quoted(s: &str) -> Option<String> {
+pub fn quoted(s: &str) -> Option<String> {
     let mut out = String::new();
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
@@ -703,11 +772,16 @@ fn quoted(s: &str) -> Option<String> {
 }
 
 /// `/* node '/x' defined in file:line */` gives (true, origin), `/* in file:line */` (false, origin).
+/// dtc's `-T -T` comment `/* file:line:col-line:col, ... */` gives (false, the first position),
+/// where a node was defined.
 fn origin_comment(t: &str) -> Option<(bool, Origin)> {
     let body = t.strip_prefix("/*")?.strip_suffix("*/")?.trim();
     let (is_node, at) = match body.strip_prefix("node '") {
         Some(rest) => (true, rest.split_once("' defined in ")?.1),
-        None => (false, body.strip_prefix("in ")?),
+        None => match body.strip_prefix("in ") {
+            Some(at) => (false, at),
+            None => (false, dtc_position(body)?),
+        },
     };
     let (file, line) = at.rsplit_once(':')?;
     let origin = Origin {
@@ -715,6 +789,18 @@ fn origin_comment(t: &str) -> Option<(bool, Origin)> {
         line: line.parse().ok()?,
     };
     Some((is_node, origin))
+}
+
+/// `file:line` of the first position in `file:line:col-line:col, ...`.
+fn dtc_position(body: &str) -> Option<&str> {
+    let first = body.split(", ").next()?;
+    let (at, end) = first.rsplit_once('-')?;
+    let (at, col) = at.rsplit_once(':')?;
+    let (file, line) = at.rsplit_once(':')?;
+    let (end_line, end_col) = end.split_once(':')?;
+    let numbers = [col, end_line, end_col].map(str::parse::<usize>);
+    let line = line.parse::<usize>().is_ok_and(|n| n > 0);
+    (line && !file.is_empty() && numbers.iter().all(Result::is_ok)).then_some(at)
 }
 
 fn errors(n: TsNode, src: &str, out: &mut Vec<(usize, String)>) {
@@ -743,11 +829,17 @@ fn errors(n: TsNode, src: &str, out: &mut Vec<(usize, String)>) {
 }
 
 /// Push a span per token class; tokens directly inside an error-recovery node are `Error`.
-fn colour(c: &mut TreeCursor, parent: &str, lines: &[&str], out: &mut Vec<Span>) {
+fn colour(c: &mut TreeCursor, parent: &str, lines: &[(&str, bool)], out: &mut Vec<Span>) {
     loop {
         let n = c.node();
         let kind = n.kind();
-        let class = match (kind, c.field_name()) {
+        // A field lookup walks up through hidden repeat nodes, slow in long cell lists, so only
+        // the kinds matched by field below look theirs up.
+        let field = match kind {
+            "identifier" | "@" | "unit_address" => c.field_name(),
+            _ => None,
+        };
+        let class = match (kind, field) {
             ("comment", _) => Some(Class::Comment),
             _ if parent == "ERROR" && !matches!(kind, "node" | "property" | "ERROR") => {
                 Some(Class::Error)
@@ -789,11 +881,14 @@ fn colour(c: &mut TreeCursor, parent: &str, lines: &[&str], out: &mut Vec<Span>)
 }
 
 /// Push `n` as one span per row it covers, columns in chars.
-fn push(out: &mut Vec<Span>, lines: &[&str], n: TsNode, class: Class) {
-    let chars = |line: &str, byte: usize| line.get(..byte).map_or(byte, |s| s.chars().count());
+fn push(out: &mut Vec<Span>, lines: &[(&str, bool)], n: TsNode, class: Class) {
+    let chars = |(line, ascii): (&str, bool), byte: usize| match ascii {
+        true => byte,
+        false => line.get(..byte).map_or(byte, |s| s.chars().count()),
+    };
     let (s, e) = (n.start_position(), n.end_position());
     for row in s.row..=e.row {
-        let line = lines.get(row).copied().unwrap_or("");
+        let line = lines.get(row).copied().unwrap_or(("", true));
         let start = if row == s.row {
             chars(line, s.column)
         } else {
@@ -802,7 +897,7 @@ fn push(out: &mut Vec<Span>, lines: &[&str], n: TsNode, class: Class) {
         let end = if row == e.row {
             chars(line, e.column)
         } else {
-            line.chars().count()
+            chars(line, line.0.len())
         };
         if end > start {
             out.push(Span {
@@ -931,6 +1026,20 @@ mod tests {
             doc.nodes[0].origin,
             origin("zephyr/dts/common/skeleton.dtsi", 9)
         );
+    }
+
+    #[test]
+    fn dtc_comments_off_the_format_give_no_origin() {
+        let at = |c: &str| parse(&format!("/ {{\n\tx; /* {c} */\n}};\n")).nodes[0].props[0].clone();
+        assert_eq!(at("f:2:1-2:3, g:4:1-4:2").origin, origin("f", 2));
+        for c in [
+            ":1:2-3:4",
+            "f:0:1-1:1",
+            "f:1:1-1:1:1",
+            "<no-file>:<no-line>",
+        ] {
+            assert_eq!(at(c).origin, None, "{c}");
+        }
     }
 
     #[test]
@@ -1075,6 +1184,38 @@ mod tests {
         assert_eq!(n.prop("q").unwrap().refs(), ["/a/b"]);
     }
 
+    /// Numbers with C suffixes or an upper-case `0X` are one cell each, as the kernel's headers
+    /// write them, and `/bits/` sizes only the array it stands before, as dtc reads it.
+    #[test]
+    fn numbers_as_dtc_reads_them() {
+        let src = "/ { n { p = <0x8000U 1 102U 0X06000020 0x10UL (1U << 2)>;\n\
+                   q = /bits/ 8 <0x0 0x44>, <0x1 0x6b>; }; };";
+        let doc = parse(src);
+        assert!(doc.errors.is_empty(), "{:?}", doc.errors);
+        let n = doc.find_path("/n").unwrap();
+        let cells = [0x8000, 1, 102, 0x0600_0020, 0x10].map(Cell::Num);
+        let mut cells = cells.to_vec();
+        cells.push(Cell::Expr("(1U << 2)".into()));
+        assert_eq!(
+            n.prop("p").unwrap().value,
+            [Piece::Cells { bits: 32, cells }]
+        );
+        let q = [(8, 0, 0x44), (32, 1, 0x6b)]
+            .map(|(bits, a, b)| Piece::Cells {
+                bits,
+                cells: vec![Cell::Num(a), Cell::Num(b)],
+            })
+            .to_vec();
+        assert_eq!(n.prop("q").unwrap().value, q);
+        // dtc takes no lower-case suffix.
+        let doc = parse("/ { n { p = <1u>; }; };");
+        let one = [Piece::Cells {
+            bits: 32,
+            cells: vec![Cell::Num(1)],
+        }];
+        assert_ne!(doc.find_path("/n").unwrap().prop("p").unwrap().value, one);
+    }
+
     /// Character literals in macro arguments, as Zephyr's pinctrl headers use them, parse; a
     /// quote in a string or a comment stays as it is.
     #[test]
@@ -1106,7 +1247,7 @@ mod tests {
                    \t};\n};\n# 3 \"/b/board.dts\" 2\n&u {\n\tstatus = \"okay\";\n};\n\
                    / {\n\tsoc {\n\t\tother {};\n\t};\n};\n# 1 \"/b/app.overlay\" 1\n\
                    &{/soc/serial@1} {\n\tspeed = <9>;\n\tc { x; };\n};\n\
-                   &u {\n\t/delete-property/ speed;\n};\n";
+                   &u {\n\t/delete-property/ speed;\n};\n&{u/c} {\n\ty;\n};\n";
         let merged = parse("/ { soc { u: serial@1 { }; }; };");
         let built = Built::new(pre, Path::new("zephyr.dts"));
         assert!(built.doc.errors.is_empty(), "{:?}", built.doc.errors);
@@ -1137,7 +1278,10 @@ mod tests {
         assert_eq!(layers[2].props[0].origin, Some(at("/b/app.overlay", 2)));
         let soc = built.layers(&merged, "/soc");
         assert_eq!(soc.len(), 1, "{soc:#?}");
-        assert_eq!(built.layers(&merged, "/soc/serial@1/c")[0].line, 3);
+        // `&{label/path}` names a node below the label's.
+        let c = built.layers(&merged, "/soc/serial@1/c");
+        assert_eq!(c.iter().map(|l| l.line).collect::<Vec<_>>(), [3, 8]);
+        assert_eq!(c[1].props[0].name, "y");
         // A Windows path comes with its backslashes doubled.
         let win = Built::new(
             "# 1 \"C:\\\\zp\\\\a \\\"b\\\".dts\" 1\n/ { };\n",
@@ -1171,6 +1315,43 @@ mod tests {
             let seen: Vec<_> = layers.iter().map(|l| l.file.to_str().unwrap()).collect();
             assert_eq!(seen, ["/b/app.overlay"], "{delete}");
         }
+        // A `&label` block before the deletion writes the old node, not the new one that takes
+        // the label after it.
+        let board = "# 1 \"/b/soc.dtsi\" 1\n/ {\n mem {\n  m: m@1 {\n   reg = <1>;\n  };\n };\n};\n\
+                     # 1 \"/b/modem.dtsi\" 1\n&m {\n status = \"okay\";\n};\n\
+                     # 1 \"/b/board.dts\" 1\n/ {\n mem {\n  /delete-node/ m@1;\n  \
+                     m: m@2 {\n   reg = <2>;\n  };\n };\n};\n";
+        let merged = parse("/ { mem { m: m@2 { reg = <2>; }; }; };");
+        let built = Built::new(board, Path::new("a.dts"));
+        let layers = built.layers(&merged, "/mem/m@2");
+        let seen: Vec<_> = layers.iter().map(|l| l.file.to_str().unwrap()).collect();
+        assert_eq!(seen, ["/b/board.dts"]);
+        // A label two nodes have, one of them deleted before the `&label` block: the block writes
+        // the one left.
+        let pmics = "/ {\n k: a@1 {\n  reg = <1>;\n };\n p: p {\n  k: a@2 {\n   reg = <2>;\n  };\n \
+                     };\n};\n/delete-node/ &p;\n&k {\n x;\n};\n";
+        let merged = parse("/ { k: a@1 { reg = <1>; x; }; };");
+        let layers = Built::new(pmics, Path::new("a.dts")).layers(&merged, "/a@1");
+        let lines: Vec<_> = layers.iter().map(|l| l.line).collect();
+        assert_eq!(lines, [2, 12]);
+    }
+
+    /// dtc drops a `name` property that repeats the node's name, so it is no layer's write when
+    /// the merged tree has none; a tree that keeps it, as Zephyr's does, keeps the write.
+    #[test]
+    fn layers_without_a_name_property_dtc_dropped() {
+        let built = Built::new(
+            "/ { memory@0 { name = \"memory\"; reg = <0>; }; };",
+            Path::new("a.dts"),
+        );
+        let names = |merged: &str| {
+            let layers = built.layers(&parse(merged), "/memory@0");
+            let props = layers[0].props.iter().map(|p| p.name.clone());
+            props.collect::<Vec<_>>()
+        };
+        assert_eq!(names("/ { memory@0 { reg = <0>; }; };"), ["reg"]);
+        let kept = "/ { memory@0 { name = \"memory\"; reg = <0>; }; };";
+        assert_eq!(names(kept), ["name", "reg"]);
     }
 
     /// The MP135 build: uart4 from the SoC file, then the board's `&uart4`.

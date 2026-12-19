@@ -40,8 +40,8 @@ impl Family {
     }
 }
 
-/// Kind words by family: binding folders and the words given by compatible. A word in none is
-/// Other.
+/// Kind words by family: binding folders and the words given by compatible, then the kernel's
+/// folder names where Zephyr's differ (`leds` for `led`). A word in none is Other.
 const FAMILIES: [(Family, &[&str]); 7] = [
     (
         Family::Memory,
@@ -60,6 +60,9 @@ const FAMILIES: [(Family, &[&str]); 7] = [
             "disk",
             "sdhc",
             "retention",
+            "mmc",
+            "eeprom",
+            "fuse",
         ],
     ),
     (
@@ -105,6 +108,7 @@ const FAMILIES: [(Family, &[&str]); 7] = [
             "shi",
             "uaol",
             "alh",
+            "pci",
         ],
     ),
     (
@@ -141,7 +145,7 @@ const FAMILIES: [(Family, &[&str]); 7] = [
     ),
     (
         Family::Gpio,
-        &["gpio", "pinctrl", "led", "led_strip", "mux"],
+        &["gpio", "pinctrl", "led", "led_strip", "mux", "leds"],
     ),
     (
         Family::System,
@@ -179,6 +183,8 @@ const FAMILIES: [(Family, &[&str]); 7] = [
             "wuc",
             "dsp",
             "mhu",
+            "mailbox",
+            "hwlock",
         ],
     ),
     (
@@ -192,6 +198,7 @@ const FAMILIES: [(Family, &[&str]); 7] = [
             "sound",
             "buzzer",
             "haptics",
+            "media",
         ],
     ),
 ];
@@ -276,12 +283,14 @@ pub struct Kind {
 }
 
 /// Every node that has a kind, by path. `folder` names the binding folder of a compatible,
-/// `lookup` gives its binding, `app` is the application directory.
+/// `lookup` gives its binding, `app` is the application directory. With `reserved`, as on a
+/// kernel tree, a child of `/reserved-memory` with an address is memory.
 pub fn kinds(
     doc: &Doc,
     folder: &dyn Fn(&str) -> Option<String>,
     lookup: &dyn Fn(&str) -> Option<Binding>,
     app: Option<&Path>,
+    reserved: bool,
 ) -> HashMap<String, Kind> {
     // The bus a node provides to its children, from its binding's `bus:`.
     let bus = |n: &Node| {
@@ -295,7 +304,7 @@ pub fn kinds(
         for n in nodes {
             let mut chain: Vec<&Node> = chain.clone();
             chain.push(n);
-            if let Some(k) = kind(&chain, folder, &bus, &home) {
+            if let Some(k) = kind(&chain, folder, &bus, &home, reserved) {
                 out.insert(n.path.clone(), k);
             }
             walk.push((n.children.iter().collect(), chain));
@@ -310,6 +319,7 @@ fn kind(
     folder: &dyn Fn(&str) -> Option<String>,
     bus: &dyn Fn(&Node) -> Option<String>,
     home: &dyn Fn(&str) -> Option<&'static str>,
+    reserved: bool,
 ) -> Option<Kind> {
     let n = chain[chain.len() - 1];
     let parent = chain.len().checked_sub(2).map(|i| chain[i]);
@@ -320,6 +330,9 @@ fn kind(
     let word = if n.prop("zephyr,memory-region").is_some()
         || has(n, "mmio-sram")
         || device_type == Some("memory")
+        || reserved
+            && parent.is_some_and(|p| p.path == "/reserved-memory")
+            && n.prop("reg").is_some()
     {
         "memory".to_string()
     } else if parent.is_some_and(|p| has(p, "fixed-partitions") || has(p, "fixed-subpartitions")) {
@@ -438,7 +451,7 @@ mod tests {
             b.path = path(c).into();
             Some(b)
         };
-        let all = kinds(&doc, &folder, &lookup, Some(Path::new("/app")));
+        let all = kinds(&doc, &folder, &lookup, Some(Path::new("/app")), false);
         let at = |p: &str| all.get(p).map(|k| (k.word.as_str(), k.family, k.home));
         assert_eq!(
             at("/a"),
@@ -460,7 +473,7 @@ mod tests {
         let dirs = vec![ws.join("zephyr/dts/bindings")];
         let index = binding::Index::new(&dirs);
         let doc = crate::source::parse(&text);
-        let all = kinds(&doc, &|c| index.folder(c), &|c| index.one(c), None);
+        let all = kinds(&doc, &|c| index.folder(c), &|c| index.one(c), None, false);
         let at = |label: &str| {
             let k = &all[&doc.find_label(label).unwrap().path];
             let bus = k.bus.as_ref().map(|(p, a)| format!("{p} {a}"));

@@ -1,7 +1,7 @@
 # Pin maps
 
-This page explains how dtective decodes pins, how to check the decoding against Zephyr's headers, and how to add a
-vendor. The code lives in `src/pin.rs`.
+This page explains how dtective decodes pins, how to check the decoding against Zephyr's and the kernel's headers, and
+how to add a vendor. The code lives in `src/pin.rs`.
 
 dtective names the pins a build's nodes claim, for the Board view, `dtective pins` and the conflict check:
 
@@ -69,6 +69,47 @@ Headers write the field layouts in many forms, from plain `_POS` and `_MSK` defi
 such as `KINETIS_MUX`, and reading all of them would take a C expression evaluator. So each row cites its header and
 the lines that hold the fields, and a test checks that the header still holds them.
 
+## Kernel trees
+
+The kernel packs its pinctrl cells differently from Zephyr, so dtective reads a kernel tree with rows of its own,
+`KERNEL` in `src/pin.rs`, and never with the Zephyr rows in `LAYOUTS`. What was opened picks the table: a `.dtb` in a
+kernel build, a blob alone or a live tree reads as a kernel tree, and a Zephyr build or a source file as a Zephyr one.
+
+On a live tree dtective also reads what the kernel says holds each pin: the `pinmux-pins` file of every pin controller
+under `/sys/kernel/debug/pinctrl`, and `/sys/kernel/debug/gpio` for the GPIO lines a consumer requested. A pin is tied
+to the tree's claims by its pin controller's node and its name, and a GPIO line by its controller's node and its line,
+so no vendor needs a table of its own. A pin the tree gives to an enabled node is marked ○ when nothing holds it. A pin
+is marked ▲ when the kernel holds it for a device whose default state does not set it, or for a GPIO consumer while no
+node claims it. dtective cannot read the tree's claims on a pin controller whose cells it does not decode, so that
+controller's pins show by the kernel's name and get no mark. Some GPIO drivers, Qualcomm's and Marvell's among them,
+print their lines in a format of their own. dtective cannot tell what holds a line of such a chip, so its pins show as
+not known, with no mark. When debugfs cannot be read, the Pins part shows the tree's claims and a line under its
+heading says so.
+
+On kernel trees dtective decodes the STM32 pin controllers. The kernel's `STM32_PINMUX` in
+`include/dt-bindings/pinctrl/stm32-pinfunc.h` puts `PIN_NO(port, line)`, port * 16 + line, above an eight bit mode,
+while Zephyr's macro gives port and line fields of their own. The mode names the pin's function, such as `AF8`, `GPIO`
+or `ANALOG`. A GPIO bank takes its port as `pinctrl-stm32.c` does, from the first pin of its first `gpio-ranges` entry
+divided by 16, and else from its `st,bank-name`.
+
+Lines of other GPIO controllers keep the controller's name, such as `gpio1 5`. A controller with three GPIO cells names
+a line by every cell but the flags, so Allwinner's bank 1, pin 5 is `pio 1 5`. The kernel also reads the older `gpio`
+and `-gpio` properties, and dtective counts them too.
+
+Other vendors' pinctrl is not decoded yet. Each pin controller whose configurations a default state selects gets one
+line under the Pins heading and in `dtective pins`, such as `iomuxc not decoded yet: GPIO only`, and with `--json` the
+line goes to standard error.
+
+Only the default pinctrl state claims pins on a kernel tree: sleep, idle and other states are left out. Disabled nodes
+still show their pins, dimmed, and stay out of conflicts, as on Zephyr. A node's pinctrl and GPIO on the same pin are
+not a conflict either, and neither is a GPIO line the kernel shares: a line that regulators and a few other drivers
+request as shared, a line two nodes of one device name, such as peer USB hubs or an SDIO card and its host's power
+sequence, and, when the kernel's configuration has `CONFIG_GPIO_SHARED`, any line of a two-cell controller that two
+nodes name, as long as both are keys or neither is. The kernel refuses the rest, so dtective reports it as an error, or
+as a warning when only `CONFIG_GPIO_SHARED` would share the line and the tree has no kernel configuration, as with a
+`.dtb` alone. On Zephyr the driver that sets a pin up last takes it, while the kernel refuses a second request for a
+pin, so a conflict on a kernel tree says that.
+
 ## Checking the headers
 
 ```sh
@@ -82,6 +123,10 @@ still to add, and helper nodes such as GPIO port and pin function nodes.
 
 Run it after updating Zephyr or a HAL module. A failure means a layout changed: read the new header, then fix the row
 and the lines it cites.
+
+The same test checks the kernel rows against the source of a kernel build, from `DTECTIVE_LINUX_BUILD`, else
+`~/Work/linux-build/arm-multi_v7`, and skips without one. It fails when a line a kernel row cites is gone from
+`stm32-pinfunc.h`, or when the STM32 pin controllers that `drivers/pinctrl/stm32` matches differ from the kernel rows.
 
 ## Adding a vendor
 

@@ -8,12 +8,15 @@ use std::ptr;
 use serde::Serialize;
 
 pub use crate::api::{api, macros};
+use crate::blob;
 use crate::check::{Check, Edit, Problem, Severity};
 use crate::conflict::{self, Claim};
 use crate::explain::{self, Explained};
 use crate::kconfig::{self, Value, Why};
 use crate::kind::{self, Family};
-use crate::project::{Note, Project};
+use crate::linux_binding::Shown;
+use crate::live;
+use crate::project::{Note, Project, Tree};
 use crate::source::{Node, Origin, Property, squash};
 use crate::tooling::Run;
 use crate::usage::{How, Use};
@@ -225,6 +228,9 @@ pub fn binding_of(p: &Project, nodes: &[&Node], prop: Option<&str>) -> Binding {
         optional: Vec::new(),
         property: None,
     };
+    if !p.zephyr() {
+        return kernel_binding(p, nodes, prop, out);
+    }
     let Some(b) = p.node_binding(n) else {
         // The root's compatibles name the board and SoC, which never have a binding.
         out.none = (n.path != "/").then(|| no_binding(n, nodes.len()));
@@ -248,21 +254,52 @@ pub fn binding_of(p: &Project, nodes: &[&Node], prop: Option<&str>) -> Binding {
             false => out.optional.push(name.clone()),
         }
     }
-    out.property = prop.and_then(|c| {
-        let spec = b.properties.get(c)?;
-        Some(PropertyInfo {
-            name: c.into(),
-            from: spec.from.clone(),
-            choices: spec
-                .choices
-                .iter()
-                .flatten()
-                .map(|v| v.to_string())
-                .collect(),
-            about: spec.description.as_deref().map(sentence),
-        })
-    });
+    out.property = prop.and_then(|c| property_info(&b, c));
     (out.file, out.missing) = (Some(b.path), b.missing);
+    out
+}
+
+/// What binding `b` says of property `name`.
+fn property_info(b: &crate::binding::Binding, name: &str) -> Option<PropertyInfo> {
+    let spec = b.properties.get(name)?;
+    Some(PropertyInfo {
+        name: name.into(),
+        from: spec.from.clone(),
+        choices: spec
+            .choices
+            .iter()
+            .flatten()
+            .map(|v| v.to_string())
+            .collect(),
+        about: spec.description.as_deref().map(sentence),
+    })
+}
+
+/// [`binding_of`] on a tree that is not Zephyr's: the kernel schema, with the files it refers to
+/// and what it says of `prop`, a legacy `.txt` file, else why there is none; nothing without a
+/// kernel tree. The schemas spread a device's properties over files, so none are listed, and
+/// references into the dtschema package go unsaid.
+fn kernel_binding(p: &Project, nodes: &[&Node], prop: Option<&str>, mut out: Binding) -> Binding {
+    let Some(linux) = p.linux_bindings() else {
+        return out;
+    };
+    let (n, above) = nodes.split_last().expect("a node");
+    match linux.of(n, above) {
+        Some(Shown::Schema(f)) => {
+            let b = &f.binding;
+            let include = |rel: &String| Include {
+                name: rel.rsplit('/').next().unwrap_or(rel).into(),
+                file: Some(linux.root.join(rel)),
+            };
+            out.includes = b.includes.iter().map(include).collect();
+            out.property = prop.and_then(|c| property_info(b, c));
+            out.file = Some(b.path.clone());
+        }
+        Some(Shown::Legacy(path)) => out.file = Some(path.to_owned()),
+        // Depth 1, since a kernel schema describes a node without a compatible inside its
+        // parent's schema, not in a child-binding.
+        None => out.none = (n.path != "/").then(|| no_binding(n, 1)),
+    }
     out
 }
 
@@ -331,6 +368,10 @@ pub struct Write {
 /// Each block that writes node `n`, with what it changes; a write that keeps the value is left
 /// out, and so is a later block that changes nothing.
 pub fn sources(p: &Project, n: &Node) -> Files {
+    // A blob has no blocks to show.
+    if p.tree == Tree::Blob {
+        return Files::default();
+    }
     let layers = p.built.layers(&p.merged, &n.path);
     // A problem goes on the last block of its file that starts at or above its line.
     let on = |i: usize, o: &Origin| {
@@ -397,7 +438,8 @@ pub fn sources(p: &Project, n: &Node) -> Files {
             w.in_effect |= w.name == name;
         }
     }
-    let other = layers.iter().any(|l| l.file != p.dts);
+    // dtc's annotated text of a kernel build's blob has no lines to name.
+    let other = layers.iter().any(|l| l.file != p.dts) && p.tree == Tree::Dts;
     let merged = other.then(|| Origin {
         file: p.dts.clone(),
         line: n.row + 1,
@@ -422,6 +464,9 @@ pub struct Kconfig {
     pub entries: Vec<Entries>,
     /// Why the node gets no device, besides a status that is not okay.
     pub why: Vec<String>,
+    /// A kernel tree's drivers in place of the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<crate::linux_used::Kconfig>,
 }
 
 /// A Kconfig symbol where it is defined, with its prompt and `.config` value.
@@ -524,6 +569,9 @@ pub struct Attr {
 
 /// The node's Kconfig link.
 pub fn kconfig(p: &Project, n: &Node) -> Kconfig {
+    if let Some(k) = crate::linux_used::kconfig(p, n) {
+        return k;
+    }
     let index = match p.kconfig_for(n) {
         Ok(i) => i,
         Err(note) => {
@@ -580,7 +628,7 @@ pub fn kconfig(p: &Project, n: &Node) -> Kconfig {
         })
         .collect();
     let who = who(n).to_string();
-    let conf = p.build.as_ref().and_then(|b| b.conf_file.as_ref());
+    let conf = p.build().and_then(|b| b.conf_file.as_ref());
     let conf = conf
         .and_then(|c| c.file_name())
         .map(|c| c.to_string_lossy());
@@ -655,6 +703,7 @@ pub fn kconfig(p: &Project, n: &Node) -> Kconfig {
         symbols: r.links.iter().map(dt_has).collect(),
         entries,
         why,
+        kernel: None,
     }
 }
 
@@ -695,6 +744,15 @@ pub struct Context {
     /// What the node lacks, when nothing but its dependencies uses it.
     pub summary: Option<String>,
     pub sections: Vec<Section>,
+    /// A kernel tree's driver story: no sections from other uses, a shorter legend.
+    #[serde(skip)]
+    pub kernel: bool,
+    /// On a live tree, what the kernel made of the node: its first section.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub driver: Vec<crate::live::Seen>,
+    /// On a live tree without a kernel build, the modules that would drive the node.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<crate::live::Module>,
 }
 
 /// A dependency chain that keeps the node from being ready at boot, and its fix.
@@ -745,13 +803,15 @@ pub enum Mark {
     Node,
     /// `○` a use that does not apply: a CMake call that does not run, a disabled image.
     NotRun,
+    /// No mark: a compatible no driver matches, with why in the note.
+    None,
 }
 
 /// Node `n`'s Context, from what uses it.
 pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
     let mut notes = Vec::new();
     match &p.index {
-        None if p.build.is_some() => notes.push(Note::new("scanning the build…")),
+        None if p.build().is_some() => notes.push(Note::new("scanning the build…")),
         Some(Err(e)) => notes.push(Note {
             text: e.clone(),
             error: true,
@@ -761,7 +821,7 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
         )),
         _ => {}
     }
-    if p.kconfig.is_none() && p.build.is_some() {
+    if p.kconfig.is_none() && p.build().is_some() {
         notes.push(Note::new("Reading the Kconfig files."));
     }
     let mine = |q: &&Problem| q.kind == Check::Boot && q.node == n.path;
@@ -780,17 +840,28 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
         not_ready,
         summary: None,
         sections: Vec::new(),
+        kernel: false,
+        driver: p.live.as_ref().map(|l| l.seen(n)).unwrap_or_default(),
+        modules: p.live.as_ref().map(|l| l.modules(n)).unwrap_or_default(),
     };
+    // A live tree without a kernel build says what the kernel made of the node, and only that.
+    if p.live_alone().is_some() {
+        return c;
+    }
     let graph = |u: &&Use| {
         matches!(
             u.how,
             How::Requires(_) | How::RequiredBy(_) | How::Image { .. }
         )
     };
-    let scanned = p.index.is_some() || p.build.is_none();
+    let kernel = crate::linux_used::context(p, n, uses, &mut c);
+    if c.kernel {
+        return c;
+    }
+    let scanned = !kernel && (p.index.is_some() || p.build().is_none());
     if scanned && uses.iter().all(|u| graph(&u)) {
         c.summary = Some(
-            match (&p.build, uses.is_empty()) {
+            match (p.build(), uses.is_empty()) {
                 (None, _) => {
                     "No other node refers to this one. Open a build directory to see the \
                      drivers, code and Kconfig lines that use it."
@@ -910,7 +981,7 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
 
 /// `item` added to the last of `groups` when it has the same directory, else to a new one; an
 /// item with no directory joins the last group.
-fn add(groups: &mut Vec<Group>, dir: Option<String>, item: Item) {
+pub(crate) fn add(groups: &mut Vec<Group>, dir: Option<String>, item: Item) {
     match groups.last_mut() {
         Some(g) if dir.is_none() || g.dir == dir => g.items.push(item),
         _ => groups.push(Group {
@@ -930,7 +1001,7 @@ fn tooling(p: &Project, uses: &[Use]) -> Vec<Section> {
     };
     // A file of the build by its path in the build directory.
     let in_build = |u: &Use| {
-        let b = (p.build.as_ref()).and_then(|b| u.file.strip_prefix(&b.dir).ok());
+        let b = p.build().and_then(|b| u.file.strip_prefix(&b.dir).ok());
         let f = b.map_or_else(|| p.rel(&u.file), crate::slashed);
         format!("{f}:{}", u.line.unwrap_or(1))
     };
@@ -990,7 +1061,7 @@ fn tooling(p: &Project, uses: &[Use]) -> Vec<Section> {
     out.push(s);
 
     // Test files by their path from above the application directory.
-    let app = p.build.as_ref().and_then(|b| b.app_dir.parent());
+    let app = p.build().and_then(|b| b.app_dir.parent());
     let in_app = |f: &Path| {
         let r = app.and_then(|a| f.strip_prefix(a).ok());
         r.map_or_else(|| p.rel(f), crate::slashed)
@@ -1086,7 +1157,7 @@ pub struct ProblemRow {
     pub message: String,
     pub why: String,
     pub fix: String,
-    /// The file and 1-based line to edit, and how to name them.
+    /// The file and 1-based line to edit, and how to name them; line 0 in a blob.
     pub file: PathBuf,
     pub line: usize,
     pub place: String,
@@ -1133,15 +1204,18 @@ pub fn problems(p: &Project) -> Problems {
         Check::Boot,
     ] {
         for q in p.all_problems().filter(|q| q.kind == group) {
-            // The origin file when it is there, else the line in the merged text.
+            // The origin file when it is there, else the line in the merged text; a blob has no
+            // lines, so line 0.
             let origin = q.at.as_ref().filter(|_| p.root.is_some());
             let (file, line) = match origin.map(|o| (p.full(&o.file), o.line.max(1))) {
                 Some((f, l)) if f.is_file() => (f, l),
+                _ if p.tree == Tree::Blob => (p.dts.clone(), 0),
                 _ => (p.dts.clone(), q.row + 1),
             };
-            let place = match &q.at {
-                Some(o) => format!("{}:{}", crate::slashed(&o.file), o.line),
-                None => format!("{}:{line}", p.rel(&file)),
+            let place = match (&q.at, line) {
+                (Some(o), _) => format!("{}:{}", crate::slashed(&o.file), o.line),
+                (None, 0) => p.rel(&file),
+                (None, _) => format!("{}:{line}", p.rel(&file)),
             };
             let needle = (q.property.clone())
                 .or_else(|| p.merged.find_path(&q.node)?.labels.first().cloned())
@@ -1195,15 +1269,20 @@ pub fn problems(p: &Project) -> Problems {
             edit: None,
         });
     }
-    let mut checked = vec![match p.has_bindings() {
-        true => "bindings, references".to_string(),
-        false => "references (no bindings found)".into(),
-    }];
+    // Only dtc and the pin conflict check read a kernel's tree or a blob.
+    let mut checked = match (p.zephyr(), p.has_bindings()) {
+        (false, _) => Vec::new(),
+        (true, true) => vec!["bindings, references".to_string()],
+        (true, false) => vec!["references (no bindings found)".into()],
+    };
     checked.push(match &p.dtc {
         None => "dtc running…".into(),
         Some(Ok(_)) => "dtc".into(),
         Some(Err(e)) => format!("dtc failed: {e}"),
     });
+    if !p.zephyr() {
+        checked.extend(["pin conflicts", "the other checks are Zephyr only"].map(String::from));
+    }
     if let Some(log) = &p.log {
         let log = p.rel(log);
         checked.push(match &p.explained {
@@ -1253,6 +1332,40 @@ pub struct PinRow {
     /// Why the board shares the pin on purpose, when it does.
     #[serde(skip)]
     pub shared: Option<&'static str>,
+    /// What a live tree's kernel says holds the pin, when debugfs could be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<Kernel>,
+}
+
+/// What the kernel says holds a pin, and how that differs from the tree.
+#[derive(Serialize)]
+pub struct Kernel {
+    #[serde(flatten)]
+    pub held: live::Held,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub differs: Option<Differs>,
+    /// Why, a line each, as Context shows it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub why: Vec<String>,
+}
+
+/// How the kernel and the tree disagree on a pin.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Differs {
+    /// The tree gives the pin to an enabled node and nothing holds it.
+    Unclaimed,
+    /// The kernel holds the pin for something the tree does not give it to.
+    Other,
+}
+
+impl Differs {
+    pub fn mark(self) -> &'static str {
+        match self {
+            Differs::Unclaimed => "○",
+            Differs::Other => "▲",
+        }
+    }
 }
 
 /// One node's hold on a pin.
@@ -1282,16 +1395,43 @@ pub struct PinUser {
     pub conflict: bool,
 }
 
-/// The pins in port order with the claims `keep` keeps; the conflicts are among all claims.
+/// The lines under the Pins heading of a tree that is not Zephyr's: each pin controller whose
+/// cells are not read.
+pub fn pin_notes(p: &Project) -> Vec<String> {
+    let mut out = Vec::new();
+    if !p.zephyr() {
+        out.extend(
+            crate::pin::undecoded(&p.merged)
+                .into_iter()
+                .map(crate::pin::not_decoded),
+        );
+    }
+    out
+}
+
+/// The live tree whose debugfs could not be read, where it was read: ` on mp135`, or nothing for
+/// this system.
+pub fn no_debugfs(p: &Project) -> Option<String> {
+    let l = p.live.as_ref().filter(|l| l.snap.deferred.is_none())?;
+    Some(l.host().map(|h| format!(" on {h}")).unwrap_or_default())
+}
+
+/// The pins in port order with the claims `keep` keeps; the conflicts are among all claims. On a
+/// live tree whose debugfs was read, each pin has what the kernel says holds it, and a pin the
+/// kernel holds and the tree does not claim has a row of its own.
 pub fn pins(p: &Project, keep: &dyn Fn(&Claim) -> bool) -> Vec<PinRow> {
     let claims = p.claims();
+    let held = (p.live.as_ref()).and_then(|l| {
+        let undecoded = crate::pin::undecoded(&p.merged);
+        Some((l, l.held(&p.merged, &undecoded)?))
+    });
     let shared = conflict::shared(&p.merged, &claims);
     let bad = |c: &Claim| {
         let mine = |s: &&(&Claim, &Claim, _)| ptr::eq(s.0, c) || ptr::eq(s.1, c);
         shared.iter().filter(mine).any(|s| s.2.is_none())
     };
     let why = |c: &Claim| shared.iter().find_map(|s| s.2.filter(|_| s.0.pin == c.pin));
-    let mut rows: Vec<PinRow> = Vec::new();
+    let mut rows: Vec<(crate::pin::Pin, PinRow)> = Vec::new();
     for c in claims.iter().filter(|c| keep(c)) {
         let pin = c.pin.to_string();
         let user = PinUser {
@@ -1309,16 +1449,106 @@ pub fn pins(p: &Project, keep: &dyn Fn(&Claim) -> bool) -> Vec<PinRow> {
             conflict: bad(c),
         };
         match rows.last_mut() {
-            Some(r) if r.pin == pin => r.users.push(user),
-            _ => rows.push(PinRow {
-                conflict: shared.iter().any(|s| s.2.is_none() && s.0.pin == c.pin),
-                shared: why(c),
-                pin,
-                users: vec![user],
-            }),
+            Some((_, r)) if r.pin == pin => r.users.push(user),
+            _ => rows.push((
+                c.pin.clone(),
+                PinRow {
+                    conflict: shared.iter().any(|s| s.2.is_none() && s.0.pin == c.pin),
+                    shared: why(c),
+                    pin,
+                    users: vec![user],
+                    kernel: None,
+                },
+            )),
         }
     }
-    rows
+    let Some((l, mut held)) = held else {
+        return rows.into_iter().map(|(_, r)| r).collect();
+    };
+    // A pin the kernel holds and no node claims.
+    for (pin, h) in &held {
+        if !rows.iter().any(|(p, _)| p == pin) && (h.device().is_some() || h.requested()) {
+            let row = PinRow {
+                pin: pin.to_string(),
+                conflict: false,
+                users: Vec::new(),
+                shared: None,
+                kernel: None,
+            };
+            rows.push((pin.clone(), row));
+        }
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    for (pin, r) in &mut rows {
+        let h = held.iter().position(|(p, _)| p == pin);
+        let h = h.map(|i| held.swap_remove(i).1).unwrap_or_default();
+        r.kernel = Some(kernel(p, l, &claims, pin, h));
+    }
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+/// What the kernel holds pin `pin` with, against the enabled claims among `claims` that hold it
+/// while running: free when the tree gives it out, or held by a device whose node's pinctrl does
+/// not set it or by a GPIO consumer when no node claims it; neither when either side is unread.
+fn kernel(
+    p: &Project,
+    l: &live::Live,
+    claims: &[Claim],
+    pin: &crate::pin::Pin,
+    held: live::Held,
+) -> Kernel {
+    let on: Vec<&Claim> = (claims.iter())
+        .filter(|c| c.pin == *pin && c.enabled && c.runtime())
+        .collect();
+    let mut why = Vec::new();
+    let muxes = |d: &str| {
+        on.iter()
+            .any(|c| c.prop.name.starts_with("pinctrl-") && l.node_of(d) == Some(&c.node.path))
+    };
+    let differs = match held.device() {
+        _ if held.unread.is_some() => {
+            why.extend(held.unread.clone());
+            None
+        }
+        None if !on.is_empty() && !held.requested() => {
+            let mut nodes: Vec<&Node> = on.iter().map(|c| c.node).collect();
+            nodes.dedup_by_key(|n| n.row);
+            for n in nodes {
+                why.extend(l.seen(n).iter().map(|s| s.words(crate::check::who(n))));
+            }
+            Some(Differs::Unclaimed)
+        }
+        Some(d) if !muxes(d) => {
+            let n = l.node_of(d).and_then(|n| p.merged.find_path(n));
+            why.push(match n {
+                Some(n) => {
+                    let mine = claims.iter().filter(|c| ptr::eq(c.node, n) && c.runtime());
+                    let mut pins: Vec<String> = mine.map(|c| c.pin.to_string()).collect();
+                    pins.dedup();
+                    let off = claims.iter().any(|c| ptr::eq(c.node, n) && !c.enabled);
+                    let to = if pins.is_empty() {
+                        "no pin".into()
+                    } else {
+                        pins.join(" ")
+                    };
+                    let off = if off { " and has disabled" } else { "" };
+                    format!(
+                        "{d} is {}, which the tree connects to {to}{off}",
+                        crate::check::who(n)
+                    )
+                }
+                None => format!("no node of the tree has the device {d}"),
+            });
+            Some(Differs::Other)
+        }
+        _ if on.is_empty() && held.requested() => {
+            let consumer = held.gpio.as_ref().map(|g| g.consumer.as_str());
+            why.extend(consumer.map(|c| format!("no node in the tree names the consumer {c}")));
+            Some(Differs::Other)
+        }
+        _ => None,
+    };
+    Kernel { held, differs, why }
 }
 
 // ---- find ----
@@ -1657,6 +1887,9 @@ pub struct Diff {
     pub nodes: Vec<NodeDiff>,
     pub problems_added: Vec<ProblemRow>,
     pub problems_removed: Vec<ProblemRow>,
+    /// Whether both were checked, so that the problems compare; not when one is a live tree.
+    #[serde(skip)]
+    pub checked: bool,
 }
 
 /// A node only one build has, or whose status or property values differ. `old` and `new` are
@@ -1686,9 +1919,13 @@ impl Diff {
 /// Build `b` against build `a`: the values come from the merged tree of each build, the problems
 /// from the problems report.
 pub fn diff(a: &Project, b: &Project) -> Diff {
+    // Kernel trees and blobs compare values as bytes, references by node, without the `phandle`
+    // properties dtc numbers on its own.
+    let linux = !a.zephyr() || !b.zephyr();
     let nodes = |p: &Project| {
         let node = |n: &Node| {
-            let props = (n.props.iter().filter(|q| q.name != "status"))
+            let dtc = |q: &&Property| linux && matches!(&*q.name, "phandle" | "linux,phandle");
+            let props = (n.props.iter().filter(|q| q.name != "status" && !dtc(q)))
                 .map(|q| (q.name.clone(), squash(&q.raw)));
             (
                 n.path.clone(),
@@ -1703,6 +1940,14 @@ pub fn diff(a: &Project, b: &Project) -> Diff {
                 (Some((_, x)), Some((_, y))) => changes(x, y),
                 _ => Vec::new(),
             };
+            let same = |name: &String| {
+                let (x, y) = (a.merged.find_path(&path), b.merged.find_path(&path));
+                match (x.and_then(|n| n.prop(name)), y.and_then(|n| n.prop(name))) {
+                    (Some(x), Some(y)) => linux && blob::same_value(x, &a.merged, y, &b.merged),
+                    _ => false,
+                }
+            };
+            let props: Vec<_> = props.into_iter().filter(|(n, _, _)| !same(n)).collect();
             NodeDiff {
                 path,
                 old: x.map(|x| x.0),
@@ -1728,6 +1973,7 @@ pub fn diff(a: &Project, b: &Project) -> Diff {
         nodes,
         problems_added: only(&pb, &pa),
         problems_removed: only(&pa, &pb),
+        checked: a.dtc.is_some() && b.dtc.is_some(),
     }
 }
 
@@ -1778,6 +2024,30 @@ mod tests {
             (reg.old.as_deref(), reg.new.as_deref()),
             (Some("<0x50>"), Some("<0x51>"))
         );
+    }
+
+    /// A kernel tree read with its origins and the same dtb read as a blob hold the same values,
+    /// whatever phandle numbers, labels and grouping each shows; two boards differ in their
+    /// values, never in the `phandle` numbers dtc gave each.
+    #[test]
+    fn diff_of_kernel_trees() {
+        let Some(build) = crate::kernel::linux_build() else {
+            return;
+        };
+        let dts = build.join("arch/arm/boot/dts/st");
+        let cfg = crate::config::Zephyr::default();
+        let a = Project::open(&dts.join("stm32mp135f-dk.dtb"), None, &cfg).unwrap();
+        let mut b = Project::open(&dts.join("stm32mp135f-dk.dtb"), None, &cfg).unwrap();
+        let mut blob = blob::read(&std::fs::read(&b.dts).unwrap()).unwrap();
+        blob.refer(None, None);
+        (b.merged, b.tree) = (blob.doc, Tree::Blob);
+        let paths = |d: &Diff| d.nodes.iter().map(|n| n.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&diff(&a, &b)), Vec::<String>::new());
+        let b = Project::open(&dts.join("stm32mp157c-dk2.dtb"), None, &cfg).unwrap();
+        let d = diff(&a, &b);
+        let props = d.nodes.iter().flat_map(|n| &n.props);
+        assert!(props.clone().count() > 0);
+        assert!(props.clone().all(|p| p.name != "phandle"));
     }
 
     /// Find reads an address with leading zeros as a prefix and counts a region that holds it
@@ -2113,5 +2383,131 @@ mod tests {
         let root = p.merged.find_path("/").unwrap();
         let b = binding_of(&p, &[root], None);
         assert!(b.file.is_none() && b.none.is_none(), "{:?}", b.none);
+    }
+
+    /// The MP135F-DK kernel tree: kinds from the kernel's schema folders, the I2C buses with
+    /// their devices, the console `/chosen` names through an alias, no merged node at a line of
+    /// the blob, and only dtc's messages and pin conflicts checked.
+    #[test]
+    fn the_mp135_kernel_tree() {
+        let Some(build) = crate::kernel::linux_build() else {
+            return;
+        };
+        let dtb = build.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
+        let p = Project::open(&dtb, None, &crate::config::Zephyr::default()).unwrap();
+        let goodix = p.find("goodix").unwrap();
+        let k = &p.kinds()[&goodix.path];
+        assert_eq!((k.word.as_str(), k.family), ("input", Family::Sensors));
+        let b = board(&p, &|_| true);
+        let i2c5 = b.buses.iter().find(|b| b.who == "i2c5").unwrap();
+        let on: Vec<&str> = i2c5.devices.iter().map(|d| d.who.as_str()).collect();
+        assert_eq!(on, ["stmipi", "gc2145", "goodix"]);
+        assert_eq!(
+            (b.roles[0].who.as_str(), &b.roles[0].roles[..]),
+            ("uart4", &["stdout-path".to_string()][..])
+        );
+        let s = sources(&p, goodix);
+        assert!(s.merged.is_none() && !s.layers.is_empty());
+        // dtc may still be running: its entry comes first either way.
+        let checked = problems(&p).checked;
+        assert!(checked[0].starts_with("dtc"), "{checked:?}");
+        assert_eq!(
+            checked[1..],
+            ["pin conflicts", "the other checks are Zephyr only"]
+        );
+    }
+
+    /// A kernel tree's Files names the schema with the files it refers to, without property
+    /// lists or the dtschema files it cannot reach, a child schema under its parent, a legacy
+    /// file for a vendor's compatible, else why there is none; a blob alone names nothing.
+    #[test]
+    fn kernel_bindings() {
+        let dir = std::env::temp_dir().join(format!("{}-kernel-bindings", crate::NAME));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("k.dts");
+        let text = "/dts-v1/;\n/ {\n\tu { compatible = \"st,stm32h7-uart\"; };\n\
+                    \tt { compatible = \"st,stm32-timers\";\n\
+                    \t\tpwm { compatible = \"st,stm32-pwm\"; };\n\t};\n\
+                    \tt2 { compatible = \"st,stm32-timers\";\n\
+                    \t\tmid { pwm { compatible = \"st,stm32-pwm\"; }; };\n\t};\n\
+                    \tx { compatible = \"acme,widget\", \"st,stm32h7-uart\"; };\n\
+                    \tw { compatible = \"acme,none\", \"acme,widget\"; };\n\
+                    \tl { compatible = \"legacy\"; };\n\tplain { };\n};\n";
+        std::fs::write(&file, text).unwrap();
+        let cfg = crate::config::Zephyr::default();
+        let mut p = Project::open(&file, None, &cfg).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
+        let source = fixtures.join("linux_binding");
+        p.tree = Tree::Annotated;
+        p.context = crate::project::Context::Kernel(crate::kernel::Kernel {
+            dir: dir.clone(),
+            source: source.clone(),
+            arch: "arm".into(),
+        });
+        let of = |path: &str, prop: Option<&str>| {
+            let chain = p
+                .merged
+                .chain(&p.merged.path_at(p.merged.find_path(path).unwrap().row));
+            binding_of(&p, &chain, prop)
+        };
+        let name = |b: &Binding| {
+            let f = b
+                .file
+                .as_ref()
+                .map(|f| f.file_name().unwrap().to_string_lossy());
+            (f.unwrap_or_default().to_string(), b.none.clone())
+        };
+        let uart = of("/u", Some("dma-names"));
+        assert_eq!(name(&uart).0, "st,stm32-uart.yaml");
+        let bindings = dunce::canonicalize(source.join("Documentation/devicetree/bindings"));
+        let serial = bindings.unwrap().join("serial/serial.yaml");
+        let inc: Vec<_> = uart
+            .includes
+            .iter()
+            .map(|i| (&*i.name, i.file.as_ref()))
+            .collect();
+        assert_eq!(inc, [("serial.yaml", Some(&serial))]);
+        assert!(uart.missing.is_empty() && uart.required.is_empty() && uart.optional.is_empty());
+        let dma = uart.property.unwrap();
+        assert_eq!(
+            (dma.name.as_str(), dma.choices),
+            ("dma-names", vec!["rx".into(), "tx".into()])
+        );
+        assert_eq!(name(&of("/t/pwm", None)).0, "st,stm32-timers.yaml");
+        assert_eq!(name(&of("/w", None)).0, "acme-widget.txt");
+        // A child schema counts under the nearest node above with compatibles, and the first
+        // compatible with a binding wins, even a legacy one.
+        assert_eq!(name(&of("/t2/mid/pwm", None)).0, "st,stm32-timers.yaml");
+        assert_eq!(name(&of("/x", None)).0, "acme-widget.txt");
+        let dcd = of("/u", Some("dcd-gpios")).property.unwrap();
+        assert_eq!(dcd.from.as_deref(), Some("serial.yaml"));
+        let none = |s: &str| (String::new(), Some(s.to_string()));
+        assert_eq!(name(&of("/l", None)), none("no binding found for legacy"));
+        assert_eq!(name(&of("/plain", None)), none("no binding: no compatible"));
+        assert_eq!(name(&of("/", None)), (String::new(), None));
+
+        // A kernel source tree without bindings names none.
+        let mut q = Project::open(&file, None, &cfg).unwrap();
+        q.tree = Tree::Annotated;
+        q.context = crate::project::Context::Kernel(crate::kernel::Kernel {
+            dir: dir.clone(),
+            source: dir.clone(),
+            arch: "arm".into(),
+        });
+        let u = q.merged.path_at(q.merged.find_path("/u").unwrap().row);
+        let b = binding_of(&q, &q.merged.chain(&u), None);
+        assert!(b.file.is_none() && b.none.is_none(), "{:?}", b.none);
+
+        let blob = fixtures.join("blob/zephyr.dtb");
+        let p = Project::open(&blob, None, &cfg).unwrap();
+        let n = p
+            .merged
+            .walk()
+            .find(|n| n.path != "/" && n.compatibles().next().is_some())
+            .unwrap();
+        let chain = p.merged.chain(&p.merged.path_at(n.row));
+        let b = binding_of(&p, &chain, None);
+        assert!(b.file.is_none() && b.none.is_none(), "{:?}", b.none);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

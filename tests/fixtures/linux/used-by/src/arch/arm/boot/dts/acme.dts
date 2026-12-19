@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	serial@1000 {
+		compatible = "acme,uart";
+		reg = <0x1000 0x100>;
+	};
+
+	mmc@2000 {
+		compatible = "acme,mmc", "arm,primecell";
+		arm,primecell-periphid = <0x01341181>;
+		reg = <0x2000 0x1000>;
+	};
+
+	trace@4000 {
+		compatible = "acme,trace", "arm,primecell";
+		arm,primecell-periphid = <0x000bb999>;
+		reg = <0x4000 0x1000>;
+	};
+
+	clock-controller@5000 {
+		compatible = "acme,clk";
+		reg = <0x5000 0x100>;
+	};
+
+	timer {
+		compatible = "acme,timer";
+	};
+
+	syscon@6000 {
+		compatible = "acme,syscfg", "syscon";
+		reg = <0x6000 0x100>;
+	};
+
+	card@3000 {
+		compatible = "acme,mmc-legacy";
+		reg = <0x3000 0x100>;
+	};
+};

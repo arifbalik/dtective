@@ -69,7 +69,8 @@ struct Layout {
     /// Where names spell the pin: `Node` for configuration node names such as uart4_tx_pd6,
     /// `Last` for macros such as UART0_TX_PTB17, `First` for macros such as PB3A_CAN0_RX.
     spelled: Spelled,
-    /// The header, relative to the west workspace, and lines of it that hold the fields above.
+    /// The header, relative to the west workspace (to the kernel source for [`KERNEL`] rows), and
+    /// lines of it that hold the fields above.
     #[cfg_attr(not(test), expect(dead_code, reason = "read by the pinmaps test"))]
     header: &'static str,
     #[cfg_attr(not(test), expect(dead_code, reason = "read by the pinmaps test"))]
@@ -82,6 +83,8 @@ enum Spelled {
     NodeFirst,
     Last,
     First,
+    /// The cell's mode names the function: AF8, GPIO, ANALOG (see [`stm32_mode`]).
+    Mode,
 }
 
 const NO: fn(u64) -> bool = |_| false;
@@ -501,6 +504,117 @@ const LAYOUTS: &[Layout] = &[
     },
 ];
 
+/// The STM32 pin controllers of the kernel, by the compatibles pinctrl-stm32 matches; read on
+/// kernel trees only, where [`LAYOUTS`] is not.
+const KERNEL: &[Layout] = &[
+    stm32("st,stm32f429-pinctrl"),
+    stm32("st,stm32f469-pinctrl"),
+    stm32("st,stm32f746-pinctrl"),
+    stm32("st,stm32f769-pinctrl"),
+    stm32("st,stm32h743-pinctrl"),
+    stm32("st,stm32mp135-pinctrl"),
+    stm32("st,stm32mp157-pinctrl"),
+    stm32("st,stm32mp157-z-pinctrl"),
+    stm32("st,stm32mp257-pinctrl"),
+    stm32("st,stm32mp257-z-pinctrl"),
+];
+
+/// The kernel's STM32_PINMUX, unlike Zephyr's: PIN_NO(port, line), port * 16 + line, above an
+/// eight bit mode.
+const fn stm32(ctl: &'static str) -> Layout {
+    Layout {
+        ctl,
+        port: (12, 0xff),
+        pin: (8, 0xf),
+        skip: NO,
+        name: pa,
+        spelled: Spelled::Mode,
+        header: "include/dt-bindings/pinctrl/stm32-pinfunc.h",
+        says: &[
+            "#define GPIO 0x0",
+            "#define AF0 0x1",
+            "#define AF15 0x10",
+            "#define ANALOG 0x11",
+            "#define RSVD 0x12",
+            "#define PIN_NO(port, line) (((port) - 'A') * 0x10 + (line))",
+            "#define STM32_PINMUX(port, line, mode) (((PIN_NO(port, line)) << 8) | (mode))",
+        ],
+    }
+}
+
+/// The mode of a kernel STM32 cell as stm32-pinfunc.h names it.
+fn stm32_mode(v: u64) -> Option<String> {
+    Some(match v & 0xff {
+        0 => GPIO.into(),
+        m @ 1..=0x10 => format!("AF{}", m - 1),
+        0x11 => "ANALOG".into(),
+        0x12 => "RSVD".into(),
+        _ => return None,
+    })
+}
+
+/// The port of a kernel STM32 GPIO bank as pinctrl-stm32.c finds it: the first pin of its
+/// first `gpio-ranges` entry over 16, else its `st,bank-name`, GPIOA. Its line N is pin N.
+fn stm32_bank(n: &Node) -> Option<(Port, u64)> {
+    let ranges = n
+        .prop("gpio-ranges")
+        .map(|p| binding::cells(p).collect::<Vec<_>>());
+    let first = ranges.and_then(|c| number(c.get(2)?)).map(|pin| pin / 16);
+    let named = || match n
+        .prop("st,bank-name")?
+        .strs()
+        .next()?
+        .strip_prefix("GPIO")?
+    {
+        b if b.len() == 1 && b.as_bytes()[0].is_ascii_uppercase() => {
+            Some(u64::from(b.as_bytes()[0] - b'A'))
+        }
+        _ => None,
+    };
+    Some((Port::Letter("P", first.or_else(named)?), 0))
+}
+
+/// The pin controllers that a kernel tree's default pinctrl states select configurations of and
+/// no kernel row reads, once each in tree order: each configuration's nearest node above with a
+/// compatible.
+pub fn undecoded(doc: &Doc) -> Vec<&Node> {
+    let mut out: Vec<&Node> = Vec::new();
+    fn default(n: &Node) -> Option<&Property> {
+        let i = n
+            .prop("pinctrl-names")?
+            .strs()
+            .position(|s| s == "default")?;
+        n.prop(&format!("pinctrl-{i}"))
+    }
+    let states = doc.walk().filter_map(default);
+    for config in states
+        .flat_map(Property::refs)
+        .filter_map(|r| binding::target(doc, r))
+    {
+        let mut at = config.path.as_str();
+        let ctl = loop {
+            let Some((up, _)) = at.rsplit_once('/').filter(|(up, _)| !up.is_empty()) else {
+                break None;
+            };
+            match doc.find_path(up) {
+                Some(n) if n.prop("compatible").is_some() => break Some(n),
+                _ => at = up,
+            }
+        };
+        let Some(ctl) = ctl else { continue };
+        let read = ctl.compatibles().any(|c| KERNEL.iter().any(|l| l.ctl == c));
+        if !read && !out.iter().any(|n| n.path == ctl.path) {
+            out.push(ctl);
+        }
+    }
+    out
+}
+
+/// The line that says pin controller `ctl`'s cells are not read, as the Pins part shows it.
+pub fn not_decoded(ctl: &Node) -> String {
+    format!("{} not decoded yet: GPIO only", crate::check::who(ctl))
+}
+
 fn at(port: Port, pin: u64) -> Pin {
     Pin { port, pin }
 }
@@ -576,6 +690,8 @@ pub struct Map<'a> {
     lines: HashMap<(&'a str, u64), u64>,
     /// i.MX pad names by mux register.
     pads: HashMap<u64, String>,
+    /// A kernel tree: its cells read by [`KERNEL`], its ports by [`stm32_bank`].
+    linux: bool,
 }
 
 /// An i.MX GPIO function node's name: the pad, then the GPIO port and line, as in
@@ -592,10 +708,33 @@ impl<'a> Map<'a> {
     /// register block apart, so the step between the lowest addresses numbers them; a Nordic
     /// port has a `port` property. A Kinetis GPIO controller points at its port, and the
     /// port's label `porta`, `portb`... gives the number pinctrl_nxp_port.c knows it by; an
-    /// RV32M1 one does the same.
-    pub fn new(doc: &'a Doc) -> Self {
+    /// RV32M1 one does the same. On a kernel tree (`linux`) only the STM32 banks get ports, by
+    /// [`stm32_bank`]; the lines of other controllers keep the controller's name.
+    pub fn new(doc: &'a Doc, linux: bool) -> Self {
         let mut out = HashMap::new();
         let ctrl = |n: &Node| n.prop("gpio-controller").is_some();
+        let other = |n: &Node| {
+            let name = n.labels.first().unwrap_or(&n.name).clone();
+            (Port::Other(n.row, name), 0)
+        };
+        if linux {
+            for n in doc.walk().filter(|n| ctrl(n)) {
+                let up = n.path.rsplit_once('/').and_then(|(p, _)| doc.find_path(p));
+                let stm32 =
+                    up.is_some_and(|p| p.compatibles().any(|c| KERNEL.iter().any(|l| l.ctl == c)));
+                let port = stm32.then(|| stm32_bank(n)).flatten();
+                out.insert(n.path.as_str(), port.unwrap_or_else(|| other(n)));
+            }
+            let (mcx, lpc, lines, pads) = (false, false, HashMap::new(), HashMap::new());
+            return Map {
+                ports: out,
+                mcx,
+                lpc,
+                lines,
+                pads,
+                linux,
+            };
+        }
         let address = |n: &Node, p| Some(binding::regs(n.prop("reg")?, Some(p))?.first()?.0);
         let kinetis_port = |n: &Node| {
             let to = n
@@ -658,10 +797,7 @@ impl<'a> Map<'a> {
             if !out.contains_key(n.path.as_str()) {
                 let port = (kinetis_port(n).map(|p| (kinetis(mcx, p), 0)))
                     .or_else(|| own_port(n))
-                    .unwrap_or_else(|| {
-                        let name = n.labels.first().unwrap_or(&n.name).clone();
-                        (Port::Other(n.row, name), 0)
-                    });
+                    .unwrap_or_else(|| other(n));
                 out.insert(n.path.as_str(), port);
             }
         }
@@ -674,7 +810,25 @@ impl<'a> Map<'a> {
             lpc,
             lines,
             pads,
+            linux,
         }
+    }
+
+    /// The line of GPIO controller `ctrl` that specifier `spec` names: its first cell, and on a
+    /// kernel tree every cell but the flags of a controller with more than two, as Allwinner's
+    /// bank and pin, which then shows as `pio 1 5`.
+    pub fn line(&self, ctrl: &Node, spec: &[u64]) -> Option<Pin> {
+        let (Some((Port::Other(row, name), _)), [at @ .., pin, _]) =
+            (self.ports.get(ctrl.path.as_str()), spec)
+        else {
+            return self.gpio(ctrl, *spec.first()?);
+        };
+        if !self.linux || at.is_empty() {
+            return self.gpio(ctrl, spec[0]);
+        }
+        let at: Vec<String> = at.iter().map(u64::to_string).collect();
+        let port = Port::Other(*row, format!("{name} {}", at.join(" ")));
+        Some(Pin { port, pin: *pin })
     }
 
     /// Line `line` of GPIO controller `ctrl`.
@@ -716,7 +870,8 @@ impl<'a> Map<'a> {
             .and_then(|(p, _)| doc.find_path(p));
         let layout = parent.and_then(|p| {
             let mut c = p.compatibles();
-            c.find_map(|c| LAYOUTS.iter().find(|l| l.ctl == c))
+            let table = if self.linux { KERNEL } else { LAYOUTS };
+            c.find_map(|c| table.iter().find(|l| l.ctl == c))
         });
         for group in std::iter::once(config).chain(&config.children) {
             // Nordic calls the cells `psels`, Silicon Labs `pins`.
@@ -767,6 +922,10 @@ impl<'a> Map<'a> {
                 }
                 // The name that spells the function: the configuration node's, such as
                 // uart4_tx_pd6, else the macro the cell is written as, such as UART0_TX_PTB17.
+                if l.spelled == Spelled::Mode {
+                    out.push((pin, stm32_mode(v)));
+                    continue;
+                }
                 let name = match l.spelled {
                     Spelled::Node | Spelled::NodeFirst => Some(config.name.as_str()),
                     _ => macros
@@ -867,9 +1026,230 @@ mod tests {
     fn shown(src: &str, written: &str) -> Vec<String> {
         let doc = parse(src);
         let written = |p: &Property| p.name.starts_with("pin").then(|| written.to_string());
-        let all = crate::conflict::claims(&doc, &HashMap::new(), &written);
-        let show = |c: &crate::conflict::Claim| format!("{} {} {}", c.pin, c.who(), c.what());
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &written, false, Some(false));
         all.iter().map(show).collect()
+    }
+
+    /// A claim as pin, node and function or property.
+    fn show(c: &crate::conflict::Claim) -> String {
+        format!("{} {} {}", c.pin, c.who(), c.what())
+    }
+
+    /// A kernel tree's STM32 cells as the kernel's STM32_PINMUX packs them, the function the
+    /// cell's mode; a bank's port from its first gpio-ranges entry, else its st,bank-name. Only
+    /// the default state claims pins; one node's pinctrl and GPIO on one pin, and a disabled node,
+    /// do not conflict.
+    /// Read as a Zephyr tree, the kernel's cells give no pin.
+    #[test]
+    fn kernel_stm32_pins() {
+        // STM32_PINMUX('D', 6, AF8) and ('D', 8, AF8), their ANALOG sleep state, ('D', 2, AF12),
+        // ('Z', 4, AF6).
+        let src = r#"/ { soc { #address-cells = <1>; #size-cells = <1>; ranges;
+            pinctrl: pinctrl@50002000 { compatible = "st,stm32mp135-pinctrl";
+                #address-cells = <1>; #size-cells = <1>; ranges = <0 0x50002000 0x8400>;
+                gpioa: gpio@50002000 { gpio-controller; #gpio-cells = <2>; reg = <0x0 0x400>;
+                    st,bank-name = "GPIOA"; gpio-ranges = <&pinctrl 0 0 16>;
+                    hog { gpio-hog; gpios = <5 0>; output-high; }; };
+                gpiod: gpio@50005000 { gpio-controller; #gpio-cells = <2>; reg = <0x3000 0x400>;
+                    st,bank-name = "GPIOD"; };
+                gpioh: gpio@50009000 { gpio-controller; #gpio-cells = <2>; reg = <0x7000 0x400>;
+                    st,bank-name = "GPIOX"; gpio-ranges = <&pinctrl 2 114 12>; };
+                uart4_pins: uart4-0 { pins1 { pinmux = <0x3609>; }; pins2 { pinmux = <0x3809>; }; };
+                uart4_sleep: uart4-sleep-0 { pins { pinmux = <0x3611>, <0x3811>; }; };
+                sdmmc1_pins: sdmmc1-0 { pins { pinmux = <0x320d>; }; };
+            };
+            pinctrl_z: pinctrl@54004000 { compatible = "st,stm32mp157-z-pinctrl";
+                #address-cells = <1>; #size-cells = <1>; ranges = <0 0x54004000 0x400>;
+                gpioz: gpio@54004000 { gpio-controller; #gpio-cells = <2>; reg = <0 0x400>;
+                    st,bank-name = "GPIOZ"; gpio-ranges = <&pinctrl_z 0 400 8>; };
+                i2c4_pins: i2c4-0 { pins { pinmux = <0x19407>; }; };
+            };
+            uart4: serial@40010000 { pinctrl-names = "default", "sleep";
+                pinctrl-0 = <&uart4_pins>; pinctrl-1 = <&uart4_sleep>; };
+            sdmmc1: mmc@58005000 { pinctrl-names = "default"; pinctrl-0 = <&sdmmc1_pins>;
+                cd-gpios = <&gpiod 2 0>; };
+            i2c4: i2c@5c002000 { pinctrl-names = "default"; pinctrl-0 = <&i2c4_pins>; };
+            spi5: spi@44009000 { pinctrl-names = "default"; pinctrl-0 = <&uart4_pins>;
+                status = "disabled"; };
+        };
+        keys { compatible = "gpio-keys"; key: key { gpios = <&gpiod 6 0>; }; };
+        leds { compatible = "gpio-leds"; led: led { gpios = <&gpioh 2 0>; }; }; };"#;
+        let doc = parse(src);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
+        let shown: Vec<String> = all.iter().map(show).collect();
+        assert_eq!(
+            shown,
+            [
+                "PA5 hog gpios",
+                "PD2 sdmmc1 AF12",
+                "PD2 sdmmc1 cd-gpios",
+                "PD6 uart4 AF8",
+                "PD6 spi5 AF8",
+                "PD6 key gpios",
+                "PD8 uart4 AF8",
+                "PD8 spi5 AF8",
+                "PH2 led gpios",
+                "PZ4 i2c4 AF6",
+            ]
+        );
+        let pairs = crate::conflict::conflicts(&doc, &all);
+        let found: Vec<_> = pairs.iter().map(|(a, b)| (a.who(), b.who())).collect();
+        assert_eq!(found, [("uart4", "key")]);
+        let zephyr = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, false, Some(false));
+        assert!(zephyr.iter().all(|c| c.state.is_none()));
+    }
+
+    /// On a kernel tree a line of a controller with three GPIO cells is every cell but the
+    /// flags, Allwinner's bank and pin; a Zephyr tree reads the first cell.
+    #[test]
+    fn kernel_lines_of_three_cells() {
+        let src = r#"/ { pio: pinctrl@1c20800 { compatible = "allwinner,sun8i-h3-pinctrl";
+                gpio-controller; #gpio-cells = <3>; };
+            leds { compatible = "gpio-leds"; a { gpios = <&pio 1 5 0>; };
+                b { gpios = <&pio 2 5 0>; }; }; };"#;
+        let doc = parse(src);
+        let shown = |linux| {
+            let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, linux, Some(false));
+            all.iter().map(show).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(true), ["pio 1 5 a gpios", "pio 2 5 b gpios"]);
+        assert_eq!(shown(false), ["pio 1 a gpios", "pio 2 b gpios"]);
+    }
+
+    /// The kernel's regulators may share an enable GPIO, whatever their driver names it, also
+    /// with a hog; a key and an LED may not, nor regulators on Zephyr.
+    #[test]
+    fn kernel_regulators_share_an_enable_gpio() {
+        let src = r#"/ { gpio1: gpio@1 { gpio-controller; #gpio-cells = <2>;
+                h { gpio-hog; gpios = <5 0>; }; };
+            a { compatible = "regulator-fixed"; gpio = <&gpio1 3 0>; };
+            b { compatible = "regulator-gpio"; enable-gpios = <&gpio1 3 0>; };
+            pmic { ldo { regulator-name = "c"; maxim,ena-gpios = <&gpio1 3 0>; }; };
+            d { compatible = "regulator-fixed"; gpios = <&gpio1 5 0>; };
+            keys { compatible = "gpio-keys"; key { gpios = <&gpio1 4 0>; }; };
+            leds { compatible = "gpio-leds"; led { gpios = <&gpio1 4 0>; }; }; };"#;
+        let doc = parse(src);
+        let found = |linux| {
+            let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, linux, Some(false));
+            let shared = crate::conflict::shared(&doc, &all);
+            (shared.iter())
+                .map(|(a, b, why)| format!("{} {} {}", a.who(), b.who(), why.unwrap_or("-")))
+                .collect::<Vec<_>>()
+        };
+        let share = "regulators share an enable GPIO";
+        assert_eq!(
+            found(true),
+            [
+                format!("a b {share}"),
+                format!("a ldo {share}"),
+                "key led -".into(),
+                "h d a regulator shares a hog's line".into(),
+            ]
+        );
+        assert!(
+            found(false).iter().all(|f| f.ends_with(" -")),
+            "{:?}",
+            found(false)
+        );
+    }
+
+    /// A kernel built with CONFIG_GPIO_SHARED shares a line two nodes name, but not with a hog,
+    /// between a key and a node that drives it, or on a controller of three cells; without the
+    /// configuration such a pair is a warning. Drivers that ask for a line others may share, peer
+    /// hubs, and a card with its host's power sequence share it on any kernel.
+    #[test]
+    fn kernel_shared_lines() {
+        let src = r#"/ { gpio1: gpio@1 { gpio-controller; #gpio-cells = <2>;
+                h { gpio-hog; gpios = <6 0>; }; };
+            pio: pinctrl@2 { gpio-controller; #gpio-cells = <3>; };
+            amp1 { reset-gpios = <&gpio1 3 0>; }; amp2 { reset-gpios = <&gpio1 3 0>; };
+            keys { compatible = "gpio-keys"; key { gpios = <&gpio1 4 0>; }; };
+            cam { reset-gpios = <&gpio1 4 0>; };
+            phy1 { coma-mode-gpios = <&gpio1 5 0>; }; phy2 { coma-mode-gpios = <&gpio1 5 0>; };
+            e { enable-gpios = <&gpio1 6 0>; };
+            panel { compatible = "panel-mipi-dbi-spi"; dc-gpios = <&gpio1 7 0>; };
+            reg { regulator-name = "r"; enable-gpios = <&gpio1 7 0>; };
+            aic { compatible = "ti,tlv320aic3x"; reset-gpios = <&gpio1 8 0>; };
+            pcm { compatible = "ti,pcm3168a"; reset-gpios = <&gpio1 8 0>; };
+            hub1: hub1 { peer-hub = <&hub2>; reset-gpios = <&gpio1 9 0>; };
+            hub2: hub2 { peer-hub = <&hub1>; reset-gpios = <&gpio1 9 0>; };
+            seq: seq { compatible = "mmc-pwrseq-simple"; reset-gpios = <&gpio1 10 0>; };
+            mmc { mmc-pwrseq = <&seq>; wifi { reset-gpios = <&gpio1 10 0>; }; };
+            p { reset-gpios = <&pio 1 3 0>; }; q { reset-gpios = <&pio 1 3 0>; }; };"#;
+        let doc = parse(src);
+        let claims =
+            |shares| crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, shares);
+        let found = |shares| {
+            let all = claims(shares);
+            let shared = crate::conflict::shared(&doc, &all);
+            (shared.iter())
+                .map(|(a, b, why)| format!("{} {} {}", a.who(), b.who(), why.unwrap_or("-")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let rest = "key cam -, phy1 phy2 both drivers share the line, h e -, \
+                    panel reg both drivers share the line, aic pcm both drivers share the line, \
+                    hub1 hub2 peer hubs are one device, \
+                    seq wifi the card's power sequence holds the line, p q -";
+        let kernel = "amp1 amp2 the kernel shares the line";
+        assert_eq!(found(Some(true)), format!("{kernel}, {rest}"));
+        assert_eq!(found(Some(false)), format!("amp1 amp2 -, {rest}"));
+        assert_eq!(found(None), format!("amp1 amp2 -, {rest}"));
+        let severities = |shares| {
+            let found = crate::conflict::pins(&doc, &claims(shares), true);
+            found
+                .iter()
+                .map(|p| format!("{:?}", p.severity))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(severities(None), ["Warning", "Error", "Error", "Error"]);
+        assert_eq!(severities(Some(false)), ["Error"; 4]);
+    }
+
+    /// The pin controllers of a kernel tree whose cells no row reads, by the nearest node with a
+    /// compatible above each configuration a default state selects, once each.
+    #[test]
+    fn undecoded_pin_controllers() {
+        let src = r#"/ { compatible = "board";
+            pinctrl { compatible = "rockchip,rk3568-pinctrl", "x";
+                uart2 { uart2_xfer: uart2-xfer { rockchip,pins = <0 1 2 3>; };
+                    uart2_cts: uart2-cts { rockchip,pins = <0 2 2 3>; }; }; };
+            pinctrl@50002000 { compatible = "st,stm32mp135-pinctrl";
+                uart4_pins: uart4-0 { pins { pinmux = <0x3609>; }; }; };
+            serial@1 { pinctrl-names = "default"; pinctrl-0 = <&uart2_xfer &uart2_cts>; };
+            serial@2 { pinctrl-names = "default"; pinctrl-0 = <&uart4_pins>; }; };"#;
+        let doc = parse(src);
+        let shown: Vec<String> = undecoded(&doc).into_iter().map(not_decoded).collect();
+        assert_eq!(shown, ["pinctrl not decoded yet: GPIO only"]);
+    }
+
+    /// The MP135F-DK kernel tree, as dtc annotates it: every STM32 cell decoded, the RTC's pins
+    /// named as not decoded, and PA13 both the user button's and the red LED's.
+    #[test]
+    fn mp135_kernel_pins() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/dtc-origins/stm32mp135f-dk.annotated.dts"
+        );
+        let doc = parse(&std::fs::read_to_string(file).unwrap());
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, true, Some(false));
+        let shown: Vec<String> = all.iter().map(show).collect();
+        assert!(shown.contains(&"PD6 uart4 AF8".to_string()), "{shown:?}");
+        assert!(shown.contains(&"PH2 goodix GPIO".to_string()), "{shown:?}");
+        let mut pins: Vec<&Pin> = all.iter().map(|c| &c.pin).collect();
+        pins.dedup();
+        assert_eq!(pins.len(), 94);
+        let pairs = crate::conflict::conflicts(&doc, &all);
+        let found: Vec<_> = pairs
+            .iter()
+            .map(|(a, b)| (a.pin.to_string(), a.who(), b.who()))
+            .collect();
+        assert_eq!(found, [("PA13".to_string(), "button-user", "led-red")]);
+        let rtc: Vec<&str> = undecoded(&doc)
+            .iter()
+            .map(|n| crate::check::who(n))
+            .collect();
+        assert_eq!(rtc, ["rtc"]);
     }
 
     /// Kinetis ports by letter, MCX ports by number, as their GPIO labels count them; the pins
@@ -944,7 +1324,7 @@ mod tests {
         );
         // A state that makes the pad a GPIO sets it up for the key; the LED takes lpuart1's pad.
         let doc = parse(src);
-        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None);
+        let all = crate::conflict::claims(&doc, &HashMap::new(), &|_| None, false, Some(false));
         let pairs = crate::conflict::conflicts(&doc, &all);
         let found: Vec<_> = pairs.iter().map(|(a, b)| (a.who(), b.who())).collect();
         assert_eq!(found, [("lpuart1", "led")]);
@@ -1147,20 +1527,7 @@ mod tests {
         let Some(pinctrl) = crate::workspace_dir("zephyr/dts/bindings/pinctrl") else {
             return;
         };
-        let ws = crate::workspace().unwrap();
-        let read = |f: &str| std::fs::read_to_string(ws.join(f)).unwrap_or_default();
-        let flat = |s: &str| {
-            s.replace('\\', " ")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let mut moved = Vec::new();
-        for l in LAYOUTS {
-            let text = flat(&read(l.header));
-            let gone = l.says.iter().filter(|s| !text.contains(&flat(s)));
-            moved.extend(gone.map(|s| format!("{} in {}: {s}", l.ctl, l.header)));
-        }
+        let moved = moved(LAYOUTS, &crate::workspace().unwrap());
         let mut new = Vec::new();
         let dir = std::fs::read_dir(pinctrl).unwrap();
         for f in dir.flatten() {
@@ -1182,6 +1549,54 @@ mod tests {
             "headers no longer say:\n{}",
             moved.join("\n")
         );
+    }
+
+    /// The lines of `rows`' headers under `dir` that the headers no longer say.
+    fn moved(rows: &[Layout], dir: &Path) -> Vec<String> {
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+        let flat = |s: &str| {
+            s.replace('\\', " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut moved = Vec::new();
+        for l in rows {
+            let text = flat(&read(l.header));
+            let gone = l.says.iter().filter(|s| !text.contains(&flat(s)));
+            moved.extend(gone.map(|s| format!("{} in {}: {s}", l.ctl, l.header)));
+        }
+        moved
+    }
+
+    /// As [`pinmaps`] for the kernel rows, against the kernel source of the test build
+    /// (`DTECTIVE_LINUX_BUILD`, else `~/Work/linux-build/arm-multi_v7`): their header still says
+    /// what they read, and they are the STM32 pin controllers that drivers/pinctrl/stm32 matches.
+    #[test]
+    fn kernel_pinmaps() {
+        let Some(build) = crate::kernel::linux_build() else {
+            return;
+        };
+        let source = crate::kernel::at(&build).unwrap().source;
+        let moved = moved(KERNEL, &source);
+        assert!(
+            moved.is_empty(),
+            "headers no longer say:\n{}",
+            moved.join("\n")
+        );
+        let matched = Regex::new(r#"\.compatible = "(st,stm32[^"]*-pinctrl)""#).unwrap();
+        let dir = std::fs::read_dir(source.join("drivers/pinctrl/stm32")).unwrap();
+        let mut found: Vec<String> = (dir.flatten())
+            .flat_map(|f| {
+                let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+                let c: Vec<String> = matched.captures_iter(&text).map(|c| c[1].into()).collect();
+                c
+            })
+            .collect();
+        found.sort();
+        let mut rows: Vec<&str> = KERNEL.iter().map(|l| l.ctl).collect();
+        rows.sort();
+        assert_eq!(found, rows);
     }
 
     /// The function names come from Zephyr's nrf-pinctrl.h.

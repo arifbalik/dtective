@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+// A board for the live pin tests: an STM32MP13 pin controller with two GPIO banks, a uart and a
+// camera whose default states mux pins, a disabled uart that shares one, and an LED and a button
+// on one GPIO.
+// Rebuild with dtc -I dts -O dtb -o pins.dtb pins.dts
+/dts-v1/;
+
+/ {
+	model = "Acme Pin Board";
+	compatible = "acme,pins";
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		pinctrl: pinctrl@50002000 {
+			compatible = "st,stm32mp135-pinctrl";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges = <0 0x50002000 0x8400>;
+
+			gpioa: gpio@50002000 {
+				gpio-controller;
+				#gpio-cells = <2>;
+				reg = <0x0 0x400>;
+				st,bank-name = "GPIOA";
+				ngpios = <16>;
+				gpio-ranges = <&pinctrl 0 0 16>;
+			};
+
+			gpiod: gpio@50005000 {
+				gpio-controller;
+				#gpio-cells = <2>;
+				reg = <0x3000 0x400>;
+				st,bank-name = "GPIOD";
+				ngpios = <16>;
+				gpio-ranges = <&pinctrl 0 48 16>;
+			};
+
+			// STM32_PINMUX('D', 6, AF8)
+			uart4_pins: uart4-0 {
+				pins {
+					pinmux = <0x3609>;
+				};
+			};
+
+			// PD0 and PA9, AF13
+			dcmipp_pins: dcmipp-0 {
+				pins {
+					pinmux = <0x300e 0x090e>;
+				};
+			};
+
+			// PA9, AF7
+			usart1_pins: usart1-0 {
+				pins {
+					pinmux = <0x0908>;
+				};
+			};
+		};
+
+		serial@40010000 {
+			compatible = "st,stm32h7-uart";
+			reg = <0x40010000 0x400>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart4_pins>;
+		};
+
+		dcmipp@5a000000 {
+			compatible = "st,stm32mp13-dcmipp";
+			reg = <0x5a000000 0x400>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&dcmipp_pins>;
+		};
+
+		serial@4c000000 {
+			compatible = "st,stm32h7-uart";
+			reg = <0x4c000000 0x400>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&usart1_pins>;
+			status = "disabled";
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led-red {
+			gpios = <&gpioa 13 1>;
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		button-user {
+			gpios = <&gpioa 13 0>;
+		};
+	};
+};

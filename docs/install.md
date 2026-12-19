@@ -3,13 +3,14 @@
 dtective installs five ways: from crates.io, from PyPI, as a prebuilt binary, from source, or as a module of a Zephyr
 workspace. The editor extensions for VS Code and Zed are described in [editors.md](editors.md).
 
-The `dtc` rows of the Problems panel also need `dtc` on the `PATH`.
+The `dtc` rows of the Problems panel also need `dtc` on the `PATH`. A kernel build's own `scripts/dtc/dtc` comes
+first when there is one.
 
 | Way | Needs | Gives you |
 |-----|-------|-----------|
 | [crates.io](#from-cratesio) | A Rust toolchain | `dtective` built for your machine |
 | [PyPI](#from-pypi) | Python 3.8 or newer | `dtective` in your Python environment, no Rust toolchain needed |
-| [Prebuilt binary](#prebuilt-binary) | Linux or macOS on x86_64 or aarch64, or Windows on x86_64 | One binary |
+| [Prebuilt binary](#prebuilt-binary) | Linux (x86_64, aarch64, armv7), macOS, or Windows on x86_64 | One binary |
 | [Source](#from-source) | A Rust toolchain and `git` | `target/release/dtective`, or `dtective` installed by cargo |
 | [Zephyr workspace](#in-a-zephyr-workspace) | `west` | `west dtective`, `west build -t dtective` and devicetree errors explained during `west build` |
 
@@ -34,9 +35,9 @@ toolchain is needed. On other systems pip builds dtective from source, which nee
 
 ## Prebuilt binary
 
-Each release has a static binary for Linux on x86_64 and aarch64, binaries for macOS on Apple silicon and Intel, one
-for Windows on x86_64, a `SHA256SUMS` file and the VS Code extension as `.vsix` files, one per system with dtective
-inside.
+Each release has a static binary for Linux on x86_64, aarch64 and 32-bit Arm (armv7), binaries for macOS on Apple
+silicon and Intel, one for Windows on x86_64, a `SHA256SUMS` file and the VS Code extension as `.vsix` files with
+dtective inside, one per system except armv7.
 
 The install scripts pick the binary for your machine, check it against `SHA256SUMS` and put it on your `PATH`. On
 Linux and macOS, and in Git Bash on Windows:

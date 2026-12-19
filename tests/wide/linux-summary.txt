@@ -1,0 +1,106 @@
+arm64-defconfig: 1919 dtbs, Linux 7.3.9, Version: DTC 1.7.2-g53373d13
+
+command runs
+   1919 node ok
+   1919 pins ok
+   1919 problems ok
+0 with a panic
+
+facts, as count and key, by category
+
+pins
+    166  none used
+
+problem
+     17  dtc warning
+
+read
+   1595  with origins
+    324  from the blob: fdtoverlay built it from … and overlays
+
+slowest dtbs, milliseconds for the three commands
+   5631  arm64:boot:dts:freescale:imx93-9x9-qsb-can1.dtb
+   5542  arm64:boot:dts:freescale:imx93-9x9-qsb-i3c.dtb
+   5523  arm64:boot:dts:freescale:imx93-9x9-qsb-ontat-kd50g21-40nt-a1.dtb
+   5148  arm64:boot:dts:freescale:imx93-9x9-qsb-tianma-tm050rdh03.dtb
+   5048  arm64:boot:dts:freescale:imx93-kontron-bl-osm-s.dtb
+   5000  arm64:boot:dts:freescale:imx93-9x9-qsb.dtb
+   4991  arm64:boot:dts:freescale:imx93-phyboard-nash.dtb
+   4755  arm64:boot:dts:qcom:x1p42100-asus-zenbook-a14.dtb
+   4727  arm64:boot:dts:qcom:purwa-iot-evk.dtb
+   4673  arm64:boot:dts:freescale:imx93-11x11-frdm-pixpaper.dtb
+
+time: 3782.9 s in the commands, 247.9 s wall clock
+
+
+arm-multi_v7: 1455 dtbs, Linux 7.3.9, Version: DTC 1.7.2-g53373d13
+
+command runs
+   1455 node ok
+   1455 pins ok
+   1455 problems ok
+0 with a panic
+
+facts, as count and key, by category
+
+pins
+    157  none used
+
+problem
+     43  conflict error
+      3  dtc warning
+
+read
+   1416  with origins
+     39  from the blob: fdtoverlay built it from … and overlays
+
+slowest dtbs, milliseconds for the three commands
+  27674  arm:boot:dts:nxp:imx:imx6q-phytec-mira-rdk-nand.dtb
+  27381  arm:boot:dts:nxp:imx:imx6q-pico-dwarf.dtb
+  27324  arm:boot:dts:nxp:imx:imx6q-phytec-pbab01.dtb
+  26909  arm:boot:dts:nxp:imx:imx6q-pico-nymph.dtb
+  26115  arm:boot:dts:nxp:imx:imx6q-pico-hobbit.dtb
+  24842  arm:boot:dts:nxp:imx:imx6q-pico-pi.dtb
+  22793  arm:boot:dts:nxp:imx:imx6q-phytec-mira-rdk-emmc.dtb
+  20332  arm:boot:dts:nxp:imx:imx6q-nitrogen6x.dtb
+  20221  arm:boot:dts:nxp:imx:imx6q-novena.dtb
+  19770  arm:boot:dts:nxp:imx:imx6q-mccmon6.dtb
+
+time: 5292.9 s in the commands, 340.8 s wall clock
+
+
+arm-multi_v7-5.10: 1009 dtbs, Linux 5.10.276, Version: DTC 1.6.0-gcbca977e
+
+command runs
+   1009 node ok
+   1009 pins ok
+   1009 problems ok
+0 with a panic
+
+facts, as count and key, by category
+
+pins
+     97  none used
+
+problem
+     32  conflict error
+     12  dtc warning
+
+read
+   1009  with origins
+
+slowest dtbs, milliseconds for the three commands
+   5168  arm:boot:dts:am335x-boneblack-wireless.dtb
+   5150  arm:boot:dts:am335x-evm.dtb
+   5125  arm:boot:dts:am335x-evmsk.dtb
+   5120  arm:boot:dts:am335x-cm-t335.dtb
+   5120  arm:boot:dts:am335x-boneblack.dtb
+   5111  arm:boot:dts:am335x-guardian.dtb
+   5111  arm:boot:dts:am335x-baltos-ir5221.dtb
+   5111  arm:boot:dts:am335x-baltos-ir3220.dtb
+   5090  arm:boot:dts:am335x-bonegreen-wireless.dtb
+   5075  arm:boot:dts:am335x-boneblue.dtb
+
+time: 1301.5 s in the commands, 87.1 s wall clock
+
+

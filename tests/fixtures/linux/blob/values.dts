@@ -1,0 +1,5 @@
+/dts-v1/;
+/memreserve/ 0x1000 0x2000;
+/ { p0; p1 = "okay"; p2 = "a","b"; p3 = "ab",""; p4 = [61 00 00]; p5 = [00]; p6 = <1>; p7 = "tab\there \"q\" \\"; p8 = [01 02 03];
+ p9 = [61 00 00 62 00]; p10 = "\a\b\v\f\r\n"; p11 = [ff 00]; p12 = /bits/ 64 <5>;
+ n { linux,phandle = <7>; }; };

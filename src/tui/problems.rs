@@ -33,10 +33,19 @@ pub(super) struct State {
 }
 
 impl App {
-    /// Check the merged tree, then run dtc and explain the build log in the background.
+    /// Check the merged tree, then scan the kernel bindings, run dtc and explain the build log in
+    /// the background.
     pub(super) fn check(&mut self) {
-        let slow = self.p.check();
         let (tx, rx) = mpsc::channel();
+        if let Some(scan) = self.p.binding_scan() {
+            let tx = tx.clone();
+            std::thread::spawn(move || drop(tx.send(scan())));
+        }
+        let slow = self.p.check();
+        if let Some(s) = dtective::linux_used::scan(&self.p) {
+            let tx = tx.clone();
+            std::thread::spawn(move || drop(tx.send(s.run(true))));
+        }
         std::thread::spawn(move || slow.run(|d| drop(tx.send(d))));
         self.problems.running = Some(rx);
         self.refresh();
@@ -59,8 +68,13 @@ impl App {
             }
         }
         for d in got {
+            // The text colours names by the kinds the kernel bindings give.
+            let kinds = matches!(d, Done::Bindings(_));
             self.p.take(d);
             self.refresh();
+            if kinds {
+                self.retext();
+            }
         }
     }
 

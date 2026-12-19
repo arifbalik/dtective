@@ -72,7 +72,7 @@ impl Ink {
 /// and the words to fill in muted, when on.
 pub fn help(ink: Ink, text: &str) -> String {
     let c = &ink.c;
-    let token = regex::Regex::new(r"\s+|[\[\]|●]|[^\s\[\]|●]+").unwrap();
+    let token = regex::Regex::new(r"\s+|[\[\]|●]|ssh:|[^\s\[\]|●]+").unwrap();
     let mut commands = false;
     let lines = text.lines().map(|l| {
         if !l.starts_with(' ') && l.ends_with(':') {
@@ -119,7 +119,11 @@ pub fn node(ink: Ink, p: &Project, r: &NodeReport, prop: Option<&str>) -> String
     let mut what = vec![format!("status {}", r.status)];
     what.extend(r.compatible.first().cloned());
     if let Some(k) = &r.kind {
-        what.push(format!("{} ({})", k.word, k.family.name()));
+        // A kernel tree's kind is its binding folder's name alone.
+        what.push(match p.zephyr() {
+            true => format!("{} ({})", k.word, k.family.name()),
+            false => k.word.clone(),
+        });
         what.extend(k.fact.clone());
         let on = (r.bus.iter().zip(&k.bus)).map(|(b, (_, a))| format!("on {b} {a}"));
         what.extend(on);
@@ -133,12 +137,32 @@ pub fn node(ink: Ink, p: &Project, r: &NodeReport, prop: Option<&str>) -> String
     };
     // The full Kconfig entries, as the `?` popup shows them, when there are any.
     let k = &r.kconfig;
-    let entries = (!k.entries.is_empty() || !k.why.is_empty()).then(|| App::kconfig_entry(c, k));
+    let defined = k
+        .kernel
+        .iter()
+        .flat_map(|x| &x.symbols)
+        .any(|s| s.entry.is_some());
+    let entries =
+        (!k.entries.is_empty() || !k.why.is_empty() || defined).then(|| App::kconfig_entry(c, k));
+    // A kernel tree's Makefile line beside its place, no block for a node without a driver,
+    let kconfig = match &k.kernel {
+        Some(x) => Some(super::used_by::kconfig_lines(c, x, true).0).filter(|l| !l.is_empty()),
+        None => Some(kconfig_lines(c, k).0),
+    };
+    // and no legend after a kernel tree's Context.
+    let mut context = context_lines(c, &r.context).0;
+    if r.context.kernel && !r.context.sections.is_empty() {
+        context.pop();
+    }
     let blocks = [
-        ("Files", Some(files.into_iter().map(|r| r.0).collect())),
-        ("Kconfig", Some(kconfig_lines(c, k).0)),
+        // A blob names no file.
+        (
+            "Files",
+            (!files.is_empty()).then(|| files.into_iter().map(|r| r.0).collect()),
+        ),
+        ("Kconfig", kconfig),
         ("Kconfig entries", entries),
-        ("Context", Some(context_lines(c, &r.context).0)),
+        ("Context", Some(context)),
         (
             "Problems",
             Some(problem_list(c, &problems, WIDTH.into(), None).0),
@@ -188,9 +212,13 @@ pub fn github(p: &Project, r: &Problems) -> String {
             .map_or(p.rel(&q.file), dtective::slashed);
         let text = format!("{}\n{}", q.message, q.fix);
         let (file, title) = (prop(&file), prop(&format!("{NAME} {}", q.group)));
+        // Line 0 is a blob's: the annotation goes on the file.
+        let line = match q.line {
+            0 => String::new(),
+            n => format!(",line={n}"),
+        };
         format!(
-            "::{level} file={file},line={},title={title}::{}\n",
-            q.line,
+            "::{level} file={file}{line},title={title}::{}\n",
             data(text.trim_end())
         )
     };
@@ -198,20 +226,44 @@ pub fn github(p: &Project, r: &Problems) -> String {
 }
 
 /// The pins two enabled nodes set up at run time, each user on a line with the line that claims
-/// the pin, then every pin in port order with its users.
+/// the pin, then on a live tree the pins whose holder the kernel tells otherwise, then every pin
+/// in port order with its users and what the kernel says holds it, when there are any.
 pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
     let (c, kinds) = (&ink.c, p.kinds());
     let family = |n: &str| kinds.get(n).map(|k| k.family);
     let bad: Vec<&PinRow> = rows.iter().filter(|r| r.conflict).collect();
     let n = bad.len();
-    let mut lines = vec![Line::from(vec![
-        format!("{} pins used", rows.len()).fg(c.muted),
+    let used = rows.iter().filter(|r| !r.users.is_empty()).count();
+    let differ: Vec<(&PinRow, &report::Kernel)> = (rows.iter())
+        .filter_map(|r| Some((r, r.kernel.as_ref().filter(|k| k.differs.is_some())?)))
+        .collect();
+    let mut head = vec![
+        format!("{used} pins used").fg(c.muted),
         format!(" · {n} conflict{}", if n == 1 { "" } else { "s" }).fg(if n > 0 {
             c.error
         } else {
             c.muted
         }),
-    ])];
+    ];
+    let read = rows.iter().any(|r| r.kernel.is_some());
+    if read {
+        let d = differ.len();
+        let text = format!(
+            " · {d} differ{} from the kernel",
+            if d == 1 { "s" } else { "" }
+        );
+        head.push(text.fg(if d > 0 { c.warning } else { c.muted }));
+    }
+    let mut lines = vec![Line::from(head)];
+    let on = report::no_debugfs(p);
+    if let Some(on) = &on {
+        let text =
+            format!("/sys/kernel/debug cannot be read{on}: pins show as the tree claims them");
+        lines.push(text.fg(c.muted).into());
+    }
+    for note in report::pin_notes(p) {
+        lines.push(note.fg(c.muted).into());
+    }
     // A node once per pin, by a claim in the conflict; one that holds the pin only in another
     // pinctrl state takes no part.
     fn users(r: &PinRow) -> Vec<&PinUser> {
@@ -225,10 +277,14 @@ pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
     let wf = all.iter().map(|u| u.what.len()).max().unwrap_or(0);
     let wp = all.iter().filter_map(|u| prop(u)).map(|p| p.len()).max();
     if n > 0 {
+        let settled = match p.zephyr() {
+            true => ": two enabled nodes set up the same pin, the one set up last wins",
+            false => ": two enabled nodes request the same pin, the second request fails",
+        };
         lines.push(Line::default());
         lines.push(Line::from(vec![
             "Conflicts".fg(c.error).bold(),
-            ": two enabled nodes set up the same pin, the one set up last wins".fg(c.error),
+            settled.fg(c.error),
         ]));
     }
     for r in bad {
@@ -245,13 +301,110 @@ pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
             sp.push(at.fg(c.muted));
             lines.push(Line::from(sp));
         }
+        if let Some(k) = &r.kernel {
+            lines.push(Line::from(vec![
+                "      kernel ".fg(c.muted),
+                says(&k.held, true).into(),
+            ]));
+        }
+    }
+    if !differ.is_empty() {
+        let on = p
+            .live
+            .as_ref()
+            .and_then(|l| l.host())
+            .map(|h| format!(" on {h}"));
+        let what = format!(
+            ": what /sys/kernel/debug{} says holds the pin",
+            on.unwrap_or_default()
+        );
+        lines.push(Line::default());
+        lines.push(Line::from(vec!["Kernel differs".bold(), what.fg(c.muted)]));
+    }
+    // The free pins by the node they are given to, with its state; then each pin held otherwise.
+    let mut free: Vec<(&PinUser, Vec<&str>, &[String])> = Vec::new();
+    for (r, k) in differ
+        .iter()
+        .filter(|(_, k)| k.differs == Some(report::Differs::Unclaimed))
+    {
+        let Some(u) = r.users.iter().find(|u| u.enabled && u.runtime) else {
+            continue;
+        };
+        match free.iter_mut().find(|f| f.0.node == u.node && f.2 == k.why) {
+            Some(f) => f.1.push(&r.pin),
+            None => free.push((u, vec![&r.pin], &k.why)),
+        }
+    }
+    let ww = free.iter().map(|f| f.0.who.len()).max().unwrap_or(0);
+    for (u, pins, why) in &free {
+        let n = format!(
+            "{} pin{} UNCLAIMED",
+            pins.len(),
+            if pins.len() == 1 { "" } else { "s" }
+        );
+        // An expander's pins, `pinctrl@21 3`, have a space in their names.
+        let sep = if pins.iter().any(|p| p.contains(' ')) {
+            ", "
+        } else {
+            " "
+        };
+        lines.push(Line::from(vec![
+            "  ○ ".fg(c.warning),
+            format!("{:<ww$}  ", u.who).fg(c.family(family(&u.node))),
+            format!("{n}  {}  ", pins.join(sep)).into(),
+            why.join("; ").fg(c.muted),
+        ]));
+    }
+    let other: Vec<_> = (differ.iter())
+        .filter(|(_, k)| k.differs == Some(report::Differs::Other))
+        .collect();
+    let wp = other.iter().map(|(r, _)| r.pin.len()).max().unwrap_or(0);
+    for (r, k) in other {
+        let users: Vec<String> = (r.users.iter().filter(|u| u.enabled && u.runtime))
+            .map(|u| format!("{} {}", u.who, u.what))
+            .collect();
+        let tree = if users.is_empty() {
+            "nothing".into()
+        } else {
+            users.join(" · ")
+        };
+        lines.push(Line::from(vec![
+            "  ▲ ".fg(c.warning),
+            format!(
+                "{:<wp$}  tree {tree} · kernel {}  ",
+                r.pin,
+                says(&k.held, false)
+            )
+            .into(),
+            k.why.join("; ").fg(c.muted),
+        ]));
+    }
+    if rows.is_empty() {
+        return ink.text(lines);
     }
     let w = rows.iter().map(|r| r.pin.len()).max().unwrap_or(0);
     lines.push(Line::default());
     lines.push("All pins".bold().into());
-    lines.push(format!("  {:<1$}USED BY", "PIN", w + 3).fg(c.muted).into());
-    lines.extend(rows.iter().map(|r| {
-        let mut l = pin_line(c, r, w, &family, !ink.on);
+    let all: Vec<Line> = (rows.iter())
+        .map(|r| pin_line(c, r, w, &family, !ink.on, false))
+        .collect();
+    // The kernel's column two after the widest.
+    let wk = all.iter().map(|l| l.width()).max().unwrap_or(0) + 2;
+    let kernel = match read {
+        true => format!("{:<1$}KERNEL", "USED BY", wk - w - 3),
+        false => "USED BY".into(),
+    };
+    lines.push(format!("  {:<1$}{kernel}", "PIN", w + 3).fg(c.muted).into());
+    lines.extend(rows.iter().zip(all).map(|(r, mut l)| {
+        if let Some(k) = &r.kernel {
+            let gap = wk - l.width();
+            let short = Span::from(k.held.short());
+            l.spans.push(" ".repeat(gap).into());
+            l.spans.push(match k.differs {
+                Some(_) => short.fg(c.warning),
+                None => short,
+            });
+        }
         l.spans.insert(0, "  ".into());
         l.spans.extend(
             r.shared
@@ -260,6 +413,28 @@ pub fn pins(ink: Ink, p: &Project, rows: &[PinRow]) -> String {
         l
     }));
     ink.text(lines)
+}
+
+/// What the kernel says of a pin: its pinmux-pins line without the group, and without the pin
+/// unless `pin`, then the GPIO consumer that holds it.
+fn says(h: &dtective::live::Held, pin: bool) -> String {
+    let mux = h.mux.as_ref().map(|m| {
+        let said = (m.line.split_once("): "))
+            .filter(|_| !pin)
+            .map_or(&*m.line, |(_, s)| s);
+        said.rsplit_once(" group ")
+            .map_or(said, |(s, _)| s)
+            .to_string()
+    });
+    let gpio = h
+        .gpio
+        .as_ref()
+        .map(|g| format!("{} {}", g.consumer, g.state));
+    let parts: Vec<String> = mux.into_iter().chain(gpio).collect();
+    match parts.is_empty() {
+        true => h.short(),
+        false => parts.join(" · "),
+    }
 }
 
 /// The memory map, the buses with their devices and the roles, as the Board view shows them.
@@ -409,6 +584,7 @@ pub fn diff(ink: Ink, d: &report::Diff) -> String {
     );
     lines.push(Line::from(match d.is_empty() {
         true => "no differences".to_string(),
+        false if !d.checked => format!("{nodes} changed"),
         false => format!(
             "{nodes} changed · {added} added · {} gone",
             d.problems_removed.len()

@@ -224,6 +224,61 @@ fn info(g: &mut Gallery, app: &mut App, b: B, cases: &[(&str, String, Option<&st
     }
 }
 
+/// The Kconfig and Context blocks of a kernel build's nodes, `w` wide, once the whole tree is
+/// searched for each, and the whole screen: the MP135F-DK dtb of `DTECTIVE_LINUX_BUILD`, else of
+/// `~/Work/linux-build/arm-multi_v7`.
+fn kernel(g: &mut Gallery, w: u16) {
+    let dir = dtective::kernel::linux_build();
+    let dtb = dir.map(|d| d.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb"));
+    let app = dtb
+        .filter(|d| d.is_file())
+        .and_then(|d| App::open(&d, None, Config::default()).ok());
+    let Some(mut app) = app else {
+        return g.note(
+            "kernel build".into(),
+            "no kernel build with stm32mp135f-dk.dtb",
+        );
+    };
+    settle(&mut app);
+    let searching = |app: &App| {
+        let n = app.selected();
+        n.is_some_and(|n| {
+            app.context_report(n)
+                .notes
+                .iter()
+                .any(|n| n.text.starts_with("searching"))
+        })
+    };
+    let cases = [
+        ("built in, a fallback and a text match", "ethernet1"),
+        ("module", "dcmipp"),
+        ("okay node, symbol not set", "goodix"),
+        ("no driver", "crc1"),
+        ("AMBA device, by its peripheral id", "sdmmc1"),
+        (
+            "AMBA device without a peripheral id",
+            "/soc/bus@50080000/etm@500dc000",
+        ),
+        ("no compatible", "/chosen"),
+    ];
+    for (case, key) in cases {
+        cursor(&mut app, key, None);
+        let start = Instant::now();
+        while searching(&app) && start.elapsed() < std::time::Duration::from_secs(60) {
+            app.landed();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for b in [B::Kconfig, B::Context] {
+            info(g, &mut app, b, &[(case, key.into(), None)], w);
+        }
+    }
+    cursor(&mut app, "ethernet1", None);
+    g.tile(
+        "whole screen · ethernet1 · 220x55".into(),
+        draw(&mut app, 220, 55),
+    );
+}
+
 /// Each Nodes view `w` by `h`, the tree also with each filter on and Kind and Board with okay
 /// only, node `key` selected before each, then Board with its first pin picked and its users in
 /// Context: the whole screen, or the Nodes block alone.
@@ -293,6 +348,35 @@ fn first(app: &App, f: impl Fn(&App, &Node) -> bool) -> Option<String> {
         .walk()
         .find(|n| n.path != "/" && f(app, n))
         .map(|n| n.path.clone())
+}
+
+/// Files on the STM32MP135F-DK tree of the kernel build `DTECTIVE_LINUX_BUILD`, else
+/// `~/Work/linux-build/arm-multi_v7`: the kernel schemas.
+fn kernel_files(g: &mut Gallery, w: u16) {
+    g.section("Files · MP135 kernel build (stm32mp135f-dk.dtb)");
+    let build = std::env::var_os("DTECTIVE_LINUX_BUILD").filter(|v| !v.is_empty());
+    let home =
+        || Some(PathBuf::from(std::env::var_os("HOME")?).join("Work/linux-build/arm-multi_v7"));
+    let dtb = build.map(PathBuf::from).or_else(home).unwrap_or_default();
+    let dtb = dtb.join("arch/arm/boot/dts/st/stm32mp135f-dk.dtb");
+    let Ok(mut app) = App::open(&dtb, None, Config::default()) else {
+        return g.note(
+            "Files · MP135 kernel build".into(),
+            format!("no {}", dtb.display()),
+        );
+    };
+    settle(&mut app);
+    let cases = [
+        ("one include", "ethernet1".into(), None),
+        ("two includes", "sdmmc1".into(), None),
+        ("no include", "dcmipp".into(), None),
+        ("cursor on a property", "ethernet1".into(), Some("snps,pbl")),
+        ("no binding: simple-bus", "/soc".into(), None),
+        ("no binding: no compatible", "/chosen".into(), None),
+        ("no binding found", "/options/u-boot".into(), None),
+        ("root", "/".into(), Some("model")),
+    ];
+    info(g, &mut app, B::Files, &cases, w);
 }
 
 #[test]
@@ -372,6 +456,7 @@ fn gallery() {
         ("faults.dts, required missing", "usart1".into(), None),
     ];
     info(&mut g, &mut faults, B::Files, &cases, w);
+    kernel_files(&mut g, w);
     g.section("Files · nRF54H20 (big/nrf54h20dk-all)");
     match scanned(&dtective::build_dir(NRF)) {
         Some(mut app) => {
@@ -487,6 +572,21 @@ fn gallery() {
         }
         None => g.note("Context · real build".into(), build()),
     }
+    // A file word shows as a link while the mouse pointer is on it.
+    if let Some(mut app) = scanned(&dtective::build_dir(TSC)) {
+        cursor(&mut app, "tsc", None);
+        draw(&mut app, 200, 60);
+        let at = area(&app, B::Context);
+        let file = (app.links.iter()).find(|(r, t)| {
+            at.contains(r.as_position()) && matches!(t, super::link::Target::File(..))
+        });
+        app.pointer = file.map(|f| f.0.as_position());
+        let buf = draw(&mut app, 200, 60);
+        g.tile(
+            "Context · tsc · the pointer on a file word".into(),
+            crop(&buf, at),
+        );
+    }
     g.section("Context · build tooling: CMake, linker script, flash runner, tests, other images");
     let builds = [
         (
@@ -538,6 +638,9 @@ fn gallery() {
         &[("file opened alone", "uart4".into(), None)],
         w,
     );
+
+    g.section("Kconfig and Context · kernel build (stm32mp135f-dk.dtb)");
+    kernel(&mut g, w);
 
     // 5. Problems panel and the build error popup.
     g.section("Problems");
@@ -684,6 +787,7 @@ fn gallery() {
 
     // 8. The pin grid of boards with conflicts and with many ports.
     pin_grids(&mut g);
+    live(&mut g);
 
     let out = PathBuf::from(TARGET).join("gallery.html");
     fs::write(&out, g.html()).unwrap();
@@ -694,6 +798,70 @@ fn gallery() {
         start.elapsed(),
         out.display()
     );
+}
+
+/// A live tree, the board fixture as `ssh:root@board` shows it: the screen, and Context in each
+/// state, with debugfs and without.
+fn live(g: &mut Gallery) {
+    g.section("Live tree · the board fixture over ssh");
+    for debugfs in [true, false] {
+        let mut app = super::live::tests::board(debugfs);
+        let what = if debugfs {
+            "debugfs read"
+        } else {
+            "no debugfs"
+        };
+        g.tile(format!("screen · {what} · 150x41"), draw(&mut app, 150, 41));
+        let cases: Vec<(&str, String, Option<&str>)> = vec![
+            ("bound", "/soc/serial@1000".into(), None),
+            ("deferred or unknown", "/soc/i2c@2000/touch@5d".into(), None),
+            ("device, no driver", "/soc/crc@3000".into(), None),
+            ("no device", "/soc/connector".into(), None),
+            ("disabled", "/soc/spi@4000".into(), None),
+        ];
+        info(g, &mut app, B::Context, &cases, 73);
+    }
+    let mut app = super::live::tests::board(true);
+    info(
+        g,
+        &mut app,
+        B::Kconfig,
+        &[("no --build", "/soc/serial@1000".into(), None)],
+        73,
+    );
+
+    g.section("Live pins · the pins fixture over ssh");
+    for (debugfs, pins) in [
+        (true, &["PA9", "PA13", "PD0", "PD3"][..]),
+        (false, &["PD0"]),
+    ] {
+        let mut app = super::live::tests::pins(debugfs);
+        let what = if debugfs {
+            "debugfs read"
+        } else {
+            "no debugfs"
+        };
+        for pin in pins {
+            super::live::tests::pick(&mut app, pin);
+            g.tile(
+                format!("Board view · {pin} · {what} · 220x55"),
+                draw(&mut app, 220, 55),
+            );
+        }
+        // `dtective pins ssh:board` as plain text.
+        let rows = report::pins(&app.p, &|_| true);
+        let out = text::pins(Ink::default(), &app.p, &rows);
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(
+            0,
+            0,
+            150,
+            out.lines().count() as u16,
+        ));
+        for (y, l) in out.lines().enumerate() {
+            buf.set_string(0, y as u16, l, ratatui::style::Style::new());
+        }
+        g.tile(format!("pins ssh:board · {what}"), buf);
+    }
 }
 
 /// The terminal size of the GIF and the screenshots of whole screens: small enough that the text

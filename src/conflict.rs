@@ -22,6 +22,12 @@ pub struct Claim<'a> {
     pub state: Option<String>,
     /// The pin's function in that state, such as `TX`, when known.
     pub function: Option<String>,
+    /// The claim is read from a kernel tree.
+    pub linux: bool,
+    /// Whether the kernel's gpiolib-shared.c shares the line among the nodes that name it, which it
+    /// does for a GPIO of two cells outside a hog on a kernel built with CONFIG_GPIO_SHARED;
+    /// `None` for such a GPIO when the kernel's configuration is unknown.
+    pub shared: Option<bool>,
 }
 
 impl Claim<'_> {
@@ -44,17 +50,22 @@ impl Claim<'_> {
 /// Every pin claim in `doc`, enabled or not, in pin order. `functions` names Nordic pin functions
 /// by number (see [`pin::nrf_functions`]) and `written` gives a property as its file writes it,
 /// for the macros that name other pins' functions; without them a claim has no function.
+/// `linux` reads the pins as a kernel tree lays them out (see [`pin::Map::new`]), and its
+/// default pinctrl states only; `shares` says whether the kernel has CONFIG_GPIO_SHARED, `None`
+/// when unknown.
 pub fn claims<'a>(
     doc: &'a Doc,
     functions: &HashMap<u64, String>,
     written: &dyn Fn(&Property) -> Option<String>,
+    linux: bool,
+    shares: Option<bool>,
 ) -> Vec<Claim<'a>> {
     let all = nodes(doc);
-    let map = pin::Map::new(doc);
+    let map = pin::Map::new(doc, linux);
     let mut out = Vec::new();
     for (chain, enabled) in &all {
         let node = chain[chain.len() - 1];
-        let mut claim = |pin, prop, state, function| {
+        let mut claim = |pin, prop, state, function, shared| {
             out.push(Claim {
                 pin,
                 node,
@@ -62,13 +73,25 @@ pub fn claims<'a>(
                 prop,
                 state,
                 function,
+                linux,
+                shared,
             })
         };
+        let hog = node.prop("gpio-hog").is_some();
         for p in &node.props {
-            if p.name == "gpios" || p.name.ends_with("-gpios") {
-                for (ctrl, line) in gpios(doc, p, chain) {
-                    if let Some(pin) = map.gpio(ctrl, line) {
-                        claim(pin, p, None, None);
+            // The kernel also reads the older `gpio` and `-gpio` forms (of_find_gpio).
+            let old = linux && (p.name == "gpio" || p.name.ends_with("-gpio"));
+            if p.name == "gpios" || p.name.ends_with("-gpios") || old {
+                for (ctrl, spec) in gpios(doc, p, chain) {
+                    if let Some(pin) = map.line(ctrl, &spec) {
+                        let gpiolib = linux && !hog && spec.len() == 2;
+                        claim(
+                            pin,
+                            p,
+                            None,
+                            None,
+                            if gpiolib { shares } else { Some(false) },
+                        );
                     }
                 }
             }
@@ -78,9 +101,13 @@ pub fn claims<'a>(
             let names = node.prop("pinctrl-names");
             let state = i.parse::<usize>().ok().and_then(|i| names?.strs().nth(i));
             let state = state.unwrap_or(&p.name).to_string();
+            // A kernel tree's sleep, idle and other states are not claims.
+            if linux && state != "default" {
+                continue;
+            }
             for config in p.refs().into_iter().filter_map(|r| binding::target(doc, r)) {
                 for (pin, function) in map.pinctrl(doc, config, functions, written) {
-                    claim(pin, p, Some(state.clone()), function);
+                    claim(pin, p, Some(state.clone()), function, Some(false));
                 }
             }
         }
@@ -89,27 +116,37 @@ pub fn claims<'a>(
     out
 }
 
-/// The controller and pin of each entry of GPIO property `p`; a hog's `gpios` has no phandle and
-/// names pins of its parent.
-fn gpios<'a>(doc: &'a Doc, p: &Property, chain: &[&'a Node]) -> Vec<(&'a Node, u64)> {
+/// The controller and specifier of each entry of GPIO property `p`, its line first; a hog's
+/// `gpios` has no phandle and names pins of its parent.
+fn gpios<'a>(doc: &'a Doc, p: &Property, chain: &[&'a Node]) -> Vec<(&'a Node, Vec<u64>)> {
     let node = chain[chain.len() - 1];
     let parent = chain.len().checked_sub(2).map(|i| chain[i]);
     match parent.filter(|_| node.prop("gpio-hog").is_some()) {
         Some(ctrl) => {
             let n = binding::num(ctrl, "#gpio-cells").unwrap_or(2).max(1) as usize;
             let cells: Vec<&Cell> = binding::cells(p).collect();
-            let pins = cells.chunks(n).filter_map(|c| number(c[0]));
-            pins.map(|pin| (ctrl, pin)).collect()
+            let pins = cells.chunks(n).filter(|c| number(c[0]).is_some());
+            pins.map(|c| (ctrl, c.iter().filter_map(|c| number(c)).collect()))
+                .collect()
         }
-        None => binding::specifiers(p, doc, None, &|_| None)
+        // A GPIO property's cells count by #gpio-cells, whatever its name ends in.
+        None => binding::specifiers(p, doc, Some(&gpio_space()), &|_| None)
             .unwrap_or_default()
             .into_iter()
             .filter_map(|e| {
                 let spec: Option<Vec<u64>> = e.cells.iter().map(number).collect();
                 let (ctrl, spec) = through_maps(doc, e.target, spec?)?;
-                Some((ctrl, *spec.first()?))
+                spec.first()?;
+                Some((ctrl, spec))
             })
             .collect(),
+    }
+}
+
+fn gpio_space() -> binding::PropSpec {
+    binding::PropSpec {
+        specifier_space: Some("gpio".into()),
+        ..Default::default()
     }
 }
 
@@ -255,7 +292,11 @@ pub fn conflicts<'a, 'c>(
 /// may offer one LED both as a GPIO LED and as a PWM LED for an application to use one of the
 /// two, so a gpio-leds child and the PWM controller a pwm-leds child drives may share a pin.
 /// NEORV32's GPIO has an input port and an output port under the same numbers (gpio_neorv32.c),
-/// so a gpio-keys child reads an input that a gpio-leds child does not drive.
+/// so a gpio-keys child reads an input that a gpio-leds child does not drive. The kernel's
+/// regulators may share one enable GPIO, also with a hog, and a few other drivers ask for a line
+/// the same way. A kernel built with CONFIG_GPIO_SHARED shares every [`Claim::shared`] line, and
+/// any kernel requests a line once for two nodes of one device: USB hub peers, and an SDIO card
+/// with the power sequence of its host.
 pub fn shared<'a, 'c>(
     doc: &'a Doc,
     claims: &'c [Claim<'a>],
@@ -275,6 +316,54 @@ pub fn shared<'a, 'c>(
         }
         _ => false,
     };
+    // The kernel's regulators ask for their enable GPIO as one others may share
+    // (GPIOD_FLAGS_BIT_NONEXCLUSIVE), and the regulator core shares it among them: fixed.c reads
+    // `gpio`, other drivers such as enable-gpios, maxim,ena-gpios or samsung,ext-control-gpios.
+    // A hog holds its line from the start, and such a request still gets it.
+    let enable = |c: &Claim| {
+        let n = c.node;
+        let regulator =
+            n.prop("regulator-name").is_some() || n.compatibles().any(|y| y.contains("regulator"));
+        let fixed = n.compatibles().any(|y| y == "regulator-fixed");
+        let name = c.prop.name.as_str();
+        let named = name.contains("ena") || name.contains("ext-control");
+        c.linux && regulator && (named || fixed && matches!(name, "gpio" | "gpios"))
+    };
+    // Other drivers ask the same way: LAN8814 PHYs for coma mode (micrel.c), VSC8584 PHYs for
+    // load-save, Aspeed's FSI master for its routing jumper, MIPI DBI panels for D/C, and TI's
+    // PCM3168A and TLV320AIC3x codecs for their reset.
+    let asks = |c: &Claim| {
+        let any = |l: &[&str]| c.node.compatibles().any(|y| l.contains(&y));
+        let reset = [
+            "ti,pcm3168a",
+            "ti,tlv320aic3x",
+            "ti,tlv320aic33",
+            "ti,tlv320aic3007",
+            "ti,tlv320aic3104",
+            "ti,tlv320aic3106",
+        ];
+        c.linux
+            && match c.prop.name.as_str() {
+                "coma-mode-gpios" | "load-save-gpios" | "fsi-routing-gpios" => true,
+                "dc-gpios" => any(&["panel-mipi-dbi-spi"]),
+                "reset-gpios" => any(&reset),
+                _ => false,
+            }
+    };
+    let hog = |c: &Claim| c.linux && c.node.prop("gpio-hog").is_some();
+    // `x`'s property `name` points at `y`, by reference or, in a blob, by phandle number.
+    let points = |x: &Node, name: &str, y: &Node| {
+        let Some(p) = x.prop(name) else { return false };
+        let number = |p: &Property| binding::cells(p).find_map(number);
+        let to = |r| binding::target(doc, r).is_some_and(|t| t.path == y.path);
+        p.refs().into_iter().any(to) || y.prop("phandle").is_some_and(|q| number(q) == number(p))
+    };
+    // onboard_usb_dev_pdevs.c makes one device of two peer hubs. pwrseq_simple.c resets the card
+    // under the host that names it, and the card's own driver never asks for the line.
+    let peers = |a: &Claim, b: &Claim| points(a.node, "peer-hub", b.node);
+    let pwrseq = |a: &Claim, b: &Claim| {
+        binding::parent(doc, b.node).is_some_and(|h| points(h, "mmc-pwrseq", a.node))
+    };
     let used = claims.iter().filter(|c| c.enabled && c.runtime());
     let mut all = pairs(used.map(|c| (&c.pin, c)), |c| c.node);
     // A pinctrl state that makes the pin a GPIO sets it up for the node that uses it as one.
@@ -286,45 +375,48 @@ pub fn shared<'a, 'c>(
         _ if neorv32(a) && (key(a) && led(b) || led(a) && key(b)) => {
             Some("a key reads the input port, an LED drives the output port")
         }
+        _ if enable(a) && enable(b) => Some("regulators share an enable GPIO"),
+        _ if hog(a) && enable(b) || enable(a) && hog(b) => Some("a regulator shares a hog's line"),
+        _ if (asks(a) || enable(a)) && (asks(b) || enable(b)) => {
+            Some("both drivers share the line")
+        }
+        _ if a.linux && (peers(a, b) || peers(b, a)) => Some("peer hubs are one device"),
+        _ if a.linux && (pwrseq(a, b) || pwrseq(b, a)) => {
+            Some("the card's power sequence holds the line")
+        }
+        _ if shares(doc, a, b) == Some(true) => Some("the kernel shares the line"),
         _ => None,
     };
     all.into_iter().map(|(a, b)| (a, b, why(a, b))).collect()
+}
+
+/// Whether gpiolib-shared.c shares the line of `a` and `b`, `None` when that turns on a kernel
+/// configuration dtective does not have. Each node gets a proxy of the line, which refuses a
+/// second direction: a key reads its line, other users drive theirs.
+fn shares(doc: &Doc, a: &Claim, b: &Claim) -> Option<bool> {
+    let key = |c: &Claim| parent_is(doc, c.node, "gpio-keys");
+    let no = [a.shared, b.shared].contains(&Some(false)) || key(a) != key(b);
+    if no {
+        Some(false)
+    } else {
+        a.shared.and(b.shared)
+    }
 }
 
 /// The conflicts between enabled nodes in `doc`: a pin two nodes use while they run, overlapping
 /// registers, a shared interrupt or DMA channel. `binding_of` gives a node's binding, for the
 /// names of interrupt and DMA cells.
 pub fn problems(doc: &Doc, binding_of: &dyn Fn(&Node) -> Option<Binding>) -> Vec<Problem> {
-    let mut out = Vec::new();
+    let mut out = pins(
+        doc,
+        &claims(doc, &HashMap::new(), &|_| None, false, Some(false)),
+        false,
+    );
     let all = nodes(doc);
     let live: Vec<(&[&Node], &Node)> = (all.iter())
         .filter(|(_, okay)| *okay)
         .map(|(c, _)| (c.as_slice(), c[c.len() - 1]))
         .collect();
-
-    let claims = claims(doc, &HashMap::new(), &|_| None);
-    for (a, b) in conflicts(doc, &claims) {
-        let pin = &a.pin;
-        let (pa, pb) = (place(a.prop.origin.as_ref()), place(b.prop.origin.as_ref()));
-        out.push(problem(
-            Severity::Error,
-            b.node,
-            b.prop,
-            format!("{pin} is also {}'s pin ({})", a.who(), a.what()),
-            format!(
-                "{} takes {pin} in {} at {pa}, and {} takes it in {} at {pb}. A pin carries one \
-                 function at a time: the driver that sets it up last takes it from the other.",
-                a.who(),
-                a.prop.name,
-                b.who(),
-                b.prop.name,
-            ),
-            format!(
-                "move {} to a free pin or disable one of the two, at {pb}",
-                b.who()
-            ),
-        ));
-    }
 
     // Registers of devices in the CPU's address space: every node between the root and the node
     // maps its children's addresses with ranges. A node without a compatible has no driver, such
@@ -480,6 +572,58 @@ pub fn problems(doc: &Doc, binding_of: &dyn Fn(&Node) -> Option<Binding>) -> Vec
     out
 }
 
+/// The pins two enabled nodes of `doc` use while they run, among `claims`, as problems; `linux`
+/// words them as the kernel settles them.
+pub fn pins(doc: &Doc, claims: &[Claim], linux: bool) -> Vec<Problem> {
+    let settled = if linux {
+        "A pin has one owner at a time: the second request for it fails, -EBUSY for a GPIO."
+    } else {
+        "A pin carries one function at a time: the driver that sets it up last takes it \
+         from the other."
+    };
+    // A blob or a live tree has no origins: its places go unsaid, as dtc's problems word them.
+    let at = |c: &Claim, word: &str| match (&c.prop.origin, linux) {
+        (None, true) => String::new(),
+        (o, _) => format!("{word}{}", place(o.as_ref())),
+    };
+    let mut out = Vec::new();
+    for (a, b) in conflicts(doc, claims) {
+        let pin = &a.pin;
+        let (pa, pb) = (at(a, " at "), at(b, " at "));
+        let fix = match at(b, ", at ") {
+            f if f.is_empty() => ", in the source of the tree".to_string(),
+            f => f,
+        };
+        // Without the kernel's configuration, a line gpiolib-shared.c would share is a doubt.
+        let (severity, settled) = match shares(doc, a, b) {
+            None => (
+                Severity::Warning,
+                "A kernel built with CONFIG_GPIO_SHARED shares the line, others refuse the second \
+                 request, -EBUSY; this tree comes without the kernel's configuration.",
+            ),
+            _ => (Severity::Error, settled),
+        };
+        out.push(problem(
+            severity,
+            b.node,
+            b.prop,
+            format!("{pin} is also {}'s pin ({})", a.who(), a.what()),
+            format!(
+                "{} takes {pin} in {}{pa}, and {} takes it in {}{pb}. {settled}",
+                a.who(),
+                a.prop.name,
+                b.who(),
+                b.prop.name,
+            ),
+            format!(
+                "move {} to a free pin or disable one of the two{fix}",
+                b.who()
+            ),
+        ));
+    }
+    out
+}
+
 /// Whether `.dtsi` files set both properties: the SoC's authors placed them so on purpose, as
 /// Nordic's CLOCK and POWER share one address, and a board or application cannot change it.
 fn by_design(p: &Property, q: &Property) -> bool {
@@ -577,7 +721,7 @@ mod tests {
     fn claims_of_the_fixture() {
         let doc = fixture();
         let functions = HashMap::from([(0, "TX".to_string())]);
-        let all = claims(&doc, &functions, &|_| None);
+        let all = claims(&doc, &functions, &|_| None, false, Some(false));
         let shown: Vec<String> = (all.iter())
             .map(|c| {
                 let state = c.state.as_deref().unwrap_or("gpio");
@@ -607,6 +751,38 @@ mod tests {
         assert!(sleep.clone().count() == 1 && sleep.clone().all(|c| !c.runtime()));
     }
 
+    /// A pin conflict says how Zephyr or the kernel settles it; a kernel tree without origins
+    /// names no place.
+    #[test]
+    fn conflict_wording() {
+        let doc = parse(
+            r#"/ { gpio: gpio@1 { gpio-controller; #gpio-cells = <2>; };
+                leds { compatible = "gpio-leds"; a { gpios = <&gpio 4 0>; };
+                    b { gpios = <&gpio 4 0>; }; }; };"#,
+        );
+        let why = |linux| {
+            let found = pins(
+                &doc,
+                &claims(&doc, &HashMap::new(), &|_| None, linux, Some(false)),
+                linux,
+            );
+            let p = &found[0];
+            format!("{} | {}", p.why, p.fix)
+        };
+        assert_eq!(
+            why(false),
+            "a takes gpio 4 in gpios at the source, and b takes it in gpios at the source. A pin \
+             carries one function at a time: the driver that sets it up last takes it from the \
+             other. | move b to a free pin or disable one of the two, at the source"
+        );
+        assert_eq!(
+            why(true),
+            "a takes gpio 4 in gpios, and b takes it in gpios. A pin has one owner at a time: the \
+             second request for it fails, -EBUSY for a GPIO. | move b to a free pin or disable \
+             one of the two, in the source of the tree"
+        );
+    }
+
     /// A NEORV32 key and LED on one GPIO number use its input and its output port, a pin shared
     /// on purpose; two LEDs there still conflict.
     #[test]
@@ -622,7 +798,7 @@ mod tests {
         };
         let found = |c| {
             let doc = tree(c);
-            let all = claims(&doc, &HashMap::new(), &|_| None);
+            let all = claims(&doc, &HashMap::new(), &|_| None, false, Some(false));
             let pairs = shared(&doc, &all);
             pairs
                 .iter()
@@ -657,7 +833,7 @@ mod tests {
                 };
             }; };"#,
         );
-        let all = claims(&doc, &HashMap::new(), &|_| None);
+        let all = claims(&doc, &HashMap::new(), &|_| None, false, Some(false));
         let shown: Vec<String> = (all.iter())
             .map(|c| format!("{} {}", c.pin, c.what()))
             .collect();
@@ -688,7 +864,7 @@ mod tests {
                 l { gpios = <&hdr 13 1>; };
                 m { gpios = <&sub 0 0>; }; }; };"#,
         );
-        let all = claims(&doc, &HashMap::new(), &|_| None);
+        let all = claims(&doc, &HashMap::new(), &|_| None, false, Some(false));
         let shown: Vec<String> = (all.iter())
             .map(|c| format!("{} {}", c.pin, c.who()))
             .collect();
@@ -714,7 +890,7 @@ mod tests {
                 gpio-map = <1 0 &gpioa 0>; };
             leds { compatible = "gpio-leds"; l { gpios = <&hdr 1 7>; }; }; };"#,
         );
-        let all = claims(&doc, &HashMap::new(), &|_| None);
+        let all = claims(&doc, &HashMap::new(), &|_| None, false, Some(false));
         let shown: Vec<String> = (all.iter())
             .map(|c| format!("{} {}", c.pin, c.who()))
             .collect();
@@ -850,7 +1026,13 @@ mod tests {
             let found = problems(&doc, &|n| binding::node_binding(n, &doc, &|c| index.one(c)));
             let messages: Vec<&str> = found.iter().map(|p| p.message.as_str()).collect();
             assert_eq!(messages, conflicts, "{name}");
-            let all = claims(&doc, &pin::nrf_functions(&ws.join("zephyr")), &|_| None);
+            let all = claims(
+                &doc,
+                &pin::nrf_functions(&ws.join("zephyr")),
+                &|_| None,
+                false,
+                Some(false),
+            );
             let shown: Vec<String> = (all.iter())
                 .filter(|c| c.enabled && c.runtime())
                 .map(|c| format!("{} {} {}", c.pin, c.who(), c.what()))

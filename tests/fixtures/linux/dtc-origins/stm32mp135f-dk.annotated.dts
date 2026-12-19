@@ -1,0 +1,2861 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+// dtc -I dts -O dts -T -T on stm32mp135f-dk.dts (Linux 7.3.9), with paths cut to the file name.
+/dts-v1/;
+
+/ { /* stm32mp131.dtsi:11:3-1922:3, stm32mp133.dtsi:9:3-37:3, stm32mp135f-dk.dts:17:3-153:3 */
+	#address-cells = <0x01>; /* stm32mp131.dtsi:12:2-12:23 */
+	#size-cells = <0x01>; /* stm32mp131.dtsi:13:2-13:20 */
+	model = "STMicroelectronics STM32MP135F-DK Discovery Board"; /* stm32mp135f-dk.dts:18:2-18:62 */
+	compatible = "st,stm32mp135f-dk", "st,stm32mp135"; /* stm32mp135f-dk.dts:19:2-19:52 */
+
+	cpus { /* stm32mp131.dtsi:15:7-24:4 */
+		#address-cells = <0x01>; /* stm32mp131.dtsi:16:3-16:24 */
+		#size-cells = <0x00>; /* stm32mp131.dtsi:17:3-17:21 */
+
+		cpu0: cpu@0 { /* stm32mp131.dtsi:19:15-23:5 */
+			compatible = "arm,cortex-a7"; /* stm32mp131.dtsi:20:4-20:33 */
+			device_type = "cpu"; /* stm32mp131.dtsi:21:4-21:24 */
+			reg = <0x00>; /* stm32mp131.dtsi:22:4-22:14 */
+			phandle = <0x01>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:19:15-23:5 */
+	}; /* stm32mp131.dtsi:15:7-24:4 */
+
+	arm-pmu { /* stm32mp131.dtsi:26:10-31:4 */
+		compatible = "arm,cortex-a7-pmu"; /* stm32mp131.dtsi:27:3-27:36 */
+		interrupts = <0x00 0x85 0x04>; /* stm32mp131.dtsi:28:3-28:26 */
+		interrupt-affinity = <&cpu0>; /* stm32mp131.dtsi:29:3-29:32 */
+		interrupt-parent = <&intc>; /* stm32mp131.dtsi:30:3-30:30 */
+	}; /* stm32mp131.dtsi:26:10-31:4 */
+
+	arm_wdt: watchdog { /* stm32mp131.dtsi:33:20-37:4, stm32mp135f-dk.dts:180:10-183:3 */
+		compatible = "arm,smc-wdt"; /* stm32mp131.dtsi:34:3-34:30 */
+		arm,smc-id = <0xbc000000>; /* stm32mp131.dtsi:35:3-35:29 */
+		status = "okay"; /* stm32mp135f-dk.dts:182:2-182:18 */
+		timeout-sec = <0x20>; /* stm32mp135f-dk.dts:181:2-181:21 */
+	}; /* stm32mp131.dtsi:33:20-37:4, stm32mp135f-dk.dts:180:10-183:3 */
+
+	firmware { /* stm32mp131.dtsi:39:11-85:4 */
+
+		optee { /* stm32mp131.dtsi:40:9-45:5 */
+			method = "smc"; /* stm32mp131.dtsi:41:4-41:19 */
+			compatible = "linaro,optee-tz"; /* stm32mp131.dtsi:42:4-42:35 */
+			interrupt-parent = <&intc>; /* stm32mp131.dtsi:43:4-43:31 */
+			interrupts = <0x01 0x0f 0x108>; /* stm32mp131.dtsi:44:4-44:54 */
+		}; /* stm32mp131.dtsi:40:9-45:5 */
+
+		scmi: scmi { /* stm32mp131.dtsi:47:14-84:5 */
+			compatible = "linaro,scmi-optee"; /* stm32mp131.dtsi:48:4-48:37 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:49:4-49:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:50:4-50:22 */
+			linaro,optee-channel-id = <0x00>; /* stm32mp131.dtsi:51:4-51:34 */
+
+			scmi_clk: protocol@14 { /* stm32mp131.dtsi:53:26-56:6 */
+				reg = <0x14>; /* stm32mp131.dtsi:54:5-54:18 */
+				#clock-cells = <0x01>; /* stm32mp131.dtsi:55:5-55:24 */
+				phandle = <0x1d>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:53:26-56:6 */
+
+			scmi_reset: protocol@16 { /* stm32mp131.dtsi:58:28-61:6 */
+				reg = <0x16>; /* stm32mp131.dtsi:59:5-59:18 */
+				#reset-cells = <0x01>; /* stm32mp131.dtsi:60:5-60:24 */
+				phandle = <0x62>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:58:28-61:6 */
+
+			scmi_voltd: protocol@17 { /* stm32mp131.dtsi:63:28-83:6 */
+				reg = <0x17>; /* stm32mp131.dtsi:64:5-64:18 */
+
+				scmi_regu: regulators { /* stm32mp131.dtsi:66:27-82:7, stm32mp135f-dk.dts:418:12-439:3 */
+					#address-cells = <0x01>; /* stm32mp131.dtsi:67:6-67:27 */
+					#size-cells = <0x00>; /* stm32mp131.dtsi:68:6-68:24 */
+
+					scmi_reg11: regulator@0 { /* stm32mp131.dtsi:70:30-73:8 */
+						reg = <0x00>; /* stm32mp131.dtsi:71:7-71:17 */
+						regulator-name = "reg11"; /* stm32mp131.dtsi:72:7-72:32 */
+						phandle = <0x57>; /* <no-file>:<no-line> */
+					}; /* stm32mp131.dtsi:70:30-73:8 */
+
+					scmi_reg18: regulator@1 { /* stm32mp131.dtsi:74:30-77:8 */
+						reg = <0x01>; /* stm32mp131.dtsi:75:7-75:17 */
+						regulator-name = "reg18"; /* stm32mp131.dtsi:76:7-76:32 */
+						phandle = <0x58>; /* <no-file>:<no-line> */
+					}; /* stm32mp131.dtsi:74:30-77:8 */
+
+					scmi_usb33: regulator@2 { /* stm32mp131.dtsi:78:30-81:8 */
+						reg = <0x02>; /* stm32mp131.dtsi:79:7-79:17 */
+						regulator-name = "usb33"; /* stm32mp131.dtsi:80:7-80:32 */
+						phandle = <0x2c>; /* <no-file>:<no-line> */
+					}; /* stm32mp131.dtsi:78:30-81:8 */
+
+					scmi_vdd_adc: regulator@10 { /* stm32mp135f-dk.dts:419:29-422:4 */
+						reg = <0x0a>; /* stm32mp135f-dk.dts:420:3-420:14 */
+						regulator-name = "vdd_adc"; /* stm32mp135f-dk.dts:421:3-421:30 */
+						phandle = <0x5b>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:419:29-422:4 */
+
+					scmi_vdd_usb: regulator@13 { /* stm32mp135f-dk.dts:423:29-426:4 */
+						reg = <0x0d>; /* stm32mp135f-dk.dts:424:3-424:14 */
+						regulator-name = "vdd_usb"; /* stm32mp135f-dk.dts:425:3-425:30 */
+						phandle = <0x59>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:423:29-426:4 */
+
+					scmi_vdd_sd: regulator@14 { /* stm32mp135f-dk.dts:427:28-430:4 */
+						reg = <0x0e>; /* stm32mp135f-dk.dts:428:3-428:14 */
+						regulator-name = "vdd_sd"; /* stm32mp135f-dk.dts:429:3-429:29 */
+						phandle = <0x4b>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:427:28-430:4 */
+
+					scmi_v1v8_periph: regulator@15 { /* stm32mp135f-dk.dts:431:33-434:4 */
+						reg = <0x0f>; /* stm32mp135f-dk.dts:432:3-432:14 */
+						regulator-name = "v1v8_periph"; /* stm32mp135f-dk.dts:433:3-433:34 */
+						phandle = <0x3c>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:431:33-434:4 */
+
+					scmi_v3v3_sw: regulator@19 { /* stm32mp135f-dk.dts:435:29-438:4 */
+						reg = <0x13>; /* stm32mp135f-dk.dts:436:3-436:14 */
+						regulator-name = "v3v3_sw"; /* stm32mp135f-dk.dts:437:3-437:30 */
+						phandle = <0x27>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:435:29-438:4 */
+				}; /* stm32mp131.dtsi:66:27-82:7, stm32mp135f-dk.dts:418:12-439:3 */
+			}; /* stm32mp131.dtsi:63:28-83:6 */
+		}; /* stm32mp131.dtsi:47:14-84:5 */
+	}; /* stm32mp131.dtsi:39:11-85:4 */
+
+	intc: interrupt-controller@a0021000 { /* stm32mp131.dtsi:87:38-93:4 */
+		compatible = "arm,cortex-a7-gic"; /* stm32mp131.dtsi:88:3-88:36 */
+		#interrupt-cells = <0x03>; /* stm32mp131.dtsi:89:3-89:26 */
+		interrupt-controller; /* stm32mp131.dtsi:90:3-90:24 */
+		reg = <0xa0021000 0x1000>, <0xa0022000 0x2000>; /* stm32mp131.dtsi:91:3-92:29 */
+		phandle = <0x02>; /* <no-file>:<no-line> */
+	}; /* stm32mp131.dtsi:87:38-93:4 */
+
+	psci { /* stm32mp131.dtsi:95:7-98:4 */
+		compatible = "arm,psci-1.0"; /* stm32mp131.dtsi:96:3-96:31 */
+		method = "smc"; /* stm32mp131.dtsi:97:3-97:18 */
+	}; /* stm32mp131.dtsi:95:7-98:4 */
+
+	timer { /* stm32mp131.dtsi:100:8-108:4 */
+		compatible = "arm,armv7-timer"; /* stm32mp131.dtsi:101:3-101:34 */
+		interrupts = <0x01 0x0d 0x108>, <0x01 0x0e 0x108>, <0x01 0x0b 0x108>, <0x01 0x0a 0x108>; /* stm32mp131.dtsi:102:3-105:46 */
+		interrupt-parent = <&intc>; /* stm32mp131.dtsi:106:3-106:30 */
+		always-on; /* stm32mp131.dtsi:107:3-107:13 */
+	}; /* stm32mp131.dtsi:100:8-108:4 */
+
+	thermal-zones { /* stm32mp131.dtsi:110:16-133:4 */
+
+		cpu_thermal: cpu-thermal { /* stm32mp131.dtsi:111:28-132:5 */
+			polling-delay-passive = <0x00>; /* stm32mp131.dtsi:112:4-112:32 */
+			polling-delay = <0x00>; /* stm32mp131.dtsi:113:4-113:24 */
+			thermal-sensors = <&dts>; /* stm32mp131.dtsi:114:4-114:29 */
+
+			trips { /* stm32mp131.dtsi:116:10-128:6 */
+
+				cpu_alert1: cpu-alert1 { /* stm32mp131.dtsi:117:28-121:7 */
+					temperature = <0x14c08>; /* stm32mp131.dtsi:118:6-118:28 */
+					hysteresis = <0x00>; /* stm32mp131.dtsi:119:6-119:23 */
+					type = "passive"; /* stm32mp131.dtsi:120:6-120:23 */
+				}; /* stm32mp131.dtsi:117:28-121:7 */
+
+				cpu-crit { /* stm32mp131.dtsi:123:14-127:7 */
+					temperature = <0x1d4c0>; /* stm32mp131.dtsi:124:6-124:29 */
+					hysteresis = <0x00>; /* stm32mp131.dtsi:125:6-125:23 */
+					type = "critical"; /* stm32mp131.dtsi:126:6-126:24 */
+				}; /* stm32mp131.dtsi:123:14-127:7 */
+			}; /* stm32mp131.dtsi:116:10-128:6 */
+
+			cooling-maps { /* stm32mp131.dtsi:130:17-131:6 */
+			}; /* stm32mp131.dtsi:130:17-131:6 */
+		}; /* stm32mp131.dtsi:111:28-132:5 */
+	}; /* stm32mp131.dtsi:110:16-133:4 */
+
+	soc { /* stm32mp131.dtsi:135:6-1921:4, stm32mp133.dtsi:10:6-36:4 */
+		compatible = "simple-bus"; /* stm32mp131.dtsi:136:3-136:29 */
+		#address-cells = <0x01>; /* stm32mp131.dtsi:137:3-137:24 */
+		#size-cells = <0x01>; /* stm32mp131.dtsi:138:3-138:21 */
+		interrupt-parent = <&intc>; /* stm32mp131.dtsi:139:3-139:30 */
+		ranges; /* stm32mp131.dtsi:140:3-140:10 */
+
+		timers2: timer@40000000 { /* stm32mp131.dtsi:142:27-175:5 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:143:4-143:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:144:4-144:22 */
+			compatible = "st,stm32-timers"; /* stm32mp131.dtsi:145:4-145:35 */
+			reg = <0x40000000 0x400>; /* stm32mp131.dtsi:146:4-146:29 */
+			interrupts = <0x00 0x1d 0x04>; /* stm32mp131.dtsi:147:4-147:26 */
+			interrupt-names = "global"; /* stm32mp131.dtsi:148:4-148:31 */
+			clocks = <&rcc 0x69>; /* stm32mp131.dtsi:149:4-149:24 */
+			clock-names = "int"; /* stm32mp131.dtsi:150:4-150:24 */
+			dmas = <&dmamux1 0x12 0x400 0x01>, <&dmamux1 0x13 0x400 0x01>, <&dmamux1 0x14 0x400 0x01>, <&dmamux1 0x15 0x400 0x01>, <&dmamux1 0x16 0x400 0x01>; /* stm32mp131.dtsi:151:4-155:35 */
+			dma-names = "ch1", "ch2", "ch3", "ch4", "up"; /* stm32mp131.dtsi:156:4-156:49 */
+			status = "disabled"; /* stm32mp131.dtsi:157:4-157:24 */
+
+			pwm { /* stm32mp131.dtsi:159:8-163:6 */
+				compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:160:5-160:33 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:161:5-161:22 */
+				status = "disabled"; /* stm32mp131.dtsi:162:5-162:25 */
+			}; /* stm32mp131.dtsi:159:8-163:6 */
+
+			timer@1 { /* stm32mp131.dtsi:165:12-169:6 */
+				compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:166:5-166:45 */
+				reg = <0x01>; /* stm32mp131.dtsi:167:5-167:15 */
+				status = "disabled"; /* stm32mp131.dtsi:168:5-168:25 */
+			}; /* stm32mp131.dtsi:165:12-169:6 */
+
+			counter { /* stm32mp131.dtsi:171:12-174:6 */
+				compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:172:5-172:43 */
+				status = "disabled"; /* stm32mp131.dtsi:173:5-173:25 */
+			}; /* stm32mp131.dtsi:171:12-174:6 */
+		}; /* stm32mp131.dtsi:142:27-175:5 */
+
+		timers3: timer@40001000 { /* stm32mp131.dtsi:177:27-211:5, stm32mp135f-dk.dts:485:10-505:3 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:178:4-178:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:179:4-179:22 */
+			compatible = "st,stm32-timers"; /* stm32mp131.dtsi:180:4-180:35 */
+			reg = <0x40001000 0x400>; /* stm32mp131.dtsi:181:4-181:29 */
+			interrupts = <0x00 0x1e 0x04>; /* stm32mp131.dtsi:182:4-182:26 */
+			interrupt-names = "global"; /* stm32mp131.dtsi:183:4-183:31 */
+			clocks = <&rcc 0x6a>; /* stm32mp131.dtsi:184:4-184:24 */
+			clock-names = "int"; /* stm32mp131.dtsi:185:4-185:24 */
+			status = "disabled"; /* stm32mp135f-dk.dts:488:2-488:22 */
+
+			pwm { /* stm32mp131.dtsi:195:8-199:6, stm32mp135f-dk.dts:492:6-501:4 */
+				compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:196:5-196:33 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:197:5-197:22 */
+				status = "okay"; /* stm32mp135f-dk.dts:500:3-500:19 */
+				pinctrl-0 = <&pwm3_pins_a>; /* stm32mp135f-dk.dts:497:3-497:30 */
+				pinctrl-1 = <&pwm3_sleep_pins_a>; /* stm32mp135f-dk.dts:498:3-498:36 */
+				pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:499:3-499:38 */
+			}; /* stm32mp131.dtsi:195:8-199:6, stm32mp135f-dk.dts:492:6-501:4 */
+
+			timer@2 { /* stm32mp131.dtsi:201:12-205:6, stm32mp135f-dk.dts:502:10-504:4 */
+				compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:202:5-202:45 */
+				reg = <0x02>; /* stm32mp131.dtsi:203:5-203:15 */
+				status = "okay"; /* stm32mp135f-dk.dts:503:3-503:19 */
+			}; /* stm32mp131.dtsi:201:12-205:6, stm32mp135f-dk.dts:502:10-504:4 */
+
+			counter { /* stm32mp131.dtsi:207:12-210:6, stm32mp135f-dk.dts:489:10-491:4 */
+				compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:208:5-208:43 */
+				status = "okay"; /* stm32mp135f-dk.dts:490:3-490:19 */
+			}; /* stm32mp131.dtsi:207:12-210:6, stm32mp135f-dk.dts:489:10-491:4 */
+		}; /* stm32mp131.dtsi:177:27-211:5, stm32mp135f-dk.dts:485:10-505:3 */
+
+		timers4: timer@40002000 { /* stm32mp131.dtsi:213:27-245:5, stm32mp135f-dk.dts:507:10-527:3 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:214:4-214:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:215:4-215:22 */
+			compatible = "st,stm32-timers"; /* stm32mp131.dtsi:216:4-216:35 */
+			reg = <0x40002000 0x400>; /* stm32mp131.dtsi:217:4-217:29 */
+			interrupts = <0x00 0x1f 0x04>; /* stm32mp131.dtsi:218:4-218:26 */
+			interrupt-names = "global"; /* stm32mp131.dtsi:219:4-219:31 */
+			clocks = <&rcc 0x6b>; /* stm32mp131.dtsi:220:4-220:24 */
+			clock-names = "int"; /* stm32mp131.dtsi:221:4-221:24 */
+			status = "disabled"; /* stm32mp135f-dk.dts:510:2-510:22 */
+
+			pwm { /* stm32mp131.dtsi:229:8-233:6, stm32mp135f-dk.dts:514:6-523:4 */
+				compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:230:5-230:33 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:231:5-231:22 */
+				status = "okay"; /* stm32mp135f-dk.dts:522:3-522:19 */
+				pinctrl-0 = <&pwm4_pins_a>; /* stm32mp135f-dk.dts:519:3-519:30 */
+				pinctrl-1 = <&pwm4_sleep_pins_a>; /* stm32mp135f-dk.dts:520:3-520:36 */
+				pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:521:3-521:38 */
+			}; /* stm32mp131.dtsi:229:8-233:6, stm32mp135f-dk.dts:514:6-523:4 */
+
+			timer@3 { /* stm32mp131.dtsi:235:12-239:6, stm32mp135f-dk.dts:524:10-526:4 */
+				compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:236:5-236:45 */
+				reg = <0x03>; /* stm32mp131.dtsi:237:5-237:15 */
+				status = "okay"; /* stm32mp135f-dk.dts:525:3-525:19 */
+			}; /* stm32mp131.dtsi:235:12-239:6, stm32mp135f-dk.dts:524:10-526:4 */
+
+			counter { /* stm32mp131.dtsi:241:12-244:6, stm32mp135f-dk.dts:511:10-513:4 */
+				compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:242:5-242:43 */
+				status = "okay"; /* stm32mp135f-dk.dts:512:3-512:19 */
+			}; /* stm32mp131.dtsi:241:12-244:6, stm32mp135f-dk.dts:511:10-513:4 */
+		}; /* stm32mp131.dtsi:213:27-245:5, stm32mp135f-dk.dts:507:10-527:3 */
+
+		timers5: timer@40003000 { /* stm32mp131.dtsi:247:27-281:5 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:248:4-248:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:249:4-249:22 */
+			compatible = "st,stm32-timers"; /* stm32mp131.dtsi:250:4-250:35 */
+			reg = <0x40003000 0x400>; /* stm32mp131.dtsi:251:4-251:29 */
+			interrupts = <0x00 0x33 0x04>; /* stm32mp131.dtsi:252:4-252:26 */
+			interrupt-names = "global"; /* stm32mp131.dtsi:253:4-253:31 */
+			clocks = <&rcc 0x6c>; /* stm32mp131.dtsi:254:4-254:24 */
+			clock-names = "int"; /* stm32mp131.dtsi:255:4-255:24 */
+			dmas = <&dmamux1 0x37 0x400 0x01>, <&dmamux1 0x38 0x400 0x01>, <&dmamux1 0x39 0x400 0x01>, <&dmamux1 0x3a 0x400 0x01>, <&dmamux1 0x3b 0x400 0x01>, <&dmamux1 0x3c 0x400 0x01>; /* stm32mp131.dtsi:256:4-261:35 */
+			dma-names = "ch1", "ch2", "ch3", "ch4", "up", "trig"; /* stm32mp131.dtsi:262:4-262:57 */
+			status = "disabled"; /* stm32mp131.dtsi:263:4-263:24 */
+
+			pwm { /* stm32mp131.dtsi:265:8-269:6 */
+				compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:266:5-266:33 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:267:5-267:22 */
+				status = "disabled"; /* stm32mp131.dtsi:268:5-268:25 */
+			}; /* stm32mp131.dtsi:265:8-269:6 */
+
+			timer@4 { /* stm32mp131.dtsi:271:12-275:6 */
+				compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:272:5-272:45 */
+				reg = <0x04>; /* stm32mp131.dtsi:273:5-273:15 */
+				status = "disabled"; /* stm32mp131.dtsi:274:5-274:25 */
+			}; /* stm32mp131.dtsi:271:12-275:6 */
+
+			counter { /* stm32mp131.dtsi:277:12-280:6 */
+				compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:278:5-278:43 */
+				status = "disabled"; /* stm32mp131.dtsi:279:5-279:25 */
+			}; /* stm32mp131.dtsi:277:12-280:6 */
+		}; /* stm32mp131.dtsi:247:27-281:5 */
+
+		timers6: timer@40004000 { /* stm32mp131.dtsi:283:27-306:5 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:284:4-284:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:285:4-285:22 */
+			compatible = "st,stm32-timers"; /* stm32mp131.dtsi:286:4-286:35 */
+			reg = <0x40004000 0x400>; /* stm32mp131.dtsi:287:4-287:29 */
+			interrupts = <0x00 0x37 0x04>; /* stm32mp131.dtsi:288:4-288:26 */
+			interrupt-names = "global"; /* stm32mp131.dtsi:289:4-289:31 */
+			clocks = <&rcc 0x6d>; /* stm32mp131.dtsi:290:4-290:24 */
+			clock-names = "int"; /* stm32mp131.dtsi:291:4-291:24 */
+			dmas = <&dmamux1 0x45 0x400 0x01>; /* stm32mp131.dtsi:292:4-292:35 */
+			dma-names = "up"; /* stm32mp131.dtsi:293:4-293:21 */
+			status = "disabled"; /* stm32mp131.dtsi:294:4-294:24 */
+
+			counter { /* stm32mp131.dtsi:296:12-299:6 */
+				compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:297:5-297:43 */
+				status = "disabled"; /* stm32mp131.dtsi:298:5-298:25 */
+			}; /* stm32mp131.dtsi:296:12-299:6 */
+
+			timer@5 { /* stm32mp131.dtsi:301:12-305:6 */
+				compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:302:5-302:45 */
+				reg = <0x05>; /* stm32mp131.dtsi:303:5-303:15 */
+				status = "disabled"; /* stm32mp131.dtsi:304:5-304:25 */
+			}; /* stm32mp131.dtsi:301:12-305:6 */
+		}; /* stm32mp131.dtsi:283:27-306:5 */
+
+		timers7: timer@40005000 { /* stm32mp131.dtsi:308:27-331:5 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:309:4-309:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:310:4-310:22 */
+			compatible = "st,stm32-timers"; /* stm32mp131.dtsi:311:4-311:35 */
+			reg = <0x40005000 0x400>; /* stm32mp131.dtsi:312:4-312:29 */
+			interrupts = <0x00 0x38 0x04>; /* stm32mp131.dtsi:313:4-313:26 */
+			interrupt-names = "global"; /* stm32mp131.dtsi:314:4-314:31 */
+			clocks = <&rcc 0x6e>; /* stm32mp131.dtsi:315:4-315:24 */
+			clock-names = "int"; /* stm32mp131.dtsi:316:4-316:24 */
+			dmas = <&dmamux1 0x46 0x400 0x01>; /* stm32mp131.dtsi:317:4-317:35 */
+			dma-names = "up"; /* stm32mp131.dtsi:318:4-318:21 */
+			status = "disabled"; /* stm32mp131.dtsi:319:4-319:24 */
+
+			counter { /* stm32mp131.dtsi:321:12-324:6 */
+				compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:322:5-322:43 */
+				status = "disabled"; /* stm32mp131.dtsi:323:5-323:25 */
+			}; /* stm32mp131.dtsi:321:12-324:6 */
+
+			timer@6 { /* stm32mp131.dtsi:326:12-330:6 */
+				compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:327:5-327:45 */
+				reg = <0x06>; /* stm32mp131.dtsi:328:5-328:15 */
+				status = "disabled"; /* stm32mp131.dtsi:329:5-329:25 */
+			}; /* stm32mp131.dtsi:326:12-330:6 */
+		}; /* stm32mp131.dtsi:308:27-331:5 */
+
+		lptimer1: timer@40009000 { /* stm32mp131.dtsi:333:28-365:5 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:334:4-334:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:335:4-335:22 */
+			compatible = "st,stm32-lptimer"; /* stm32mp131.dtsi:336:4-336:36 */
+			reg = <0x40009000 0x400>; /* stm32mp131.dtsi:337:4-337:29 */
+			interrupts-extended = <&exti 0x2f 0x04>; /* stm32mp131.dtsi:338:4-338:39 */
+			clocks = <&rcc 0x77>; /* stm32mp131.dtsi:339:4-339:24 */
+			clock-names = "mux"; /* stm32mp131.dtsi:340:4-340:24 */
+			wakeup-source; /* stm32mp131.dtsi:341:4-341:18 */
+			status = "disabled"; /* stm32mp131.dtsi:342:4-342:24 */
+
+			pwm { /* stm32mp131.dtsi:344:8-348:6 */
+				compatible = "st,stm32-pwm-lp"; /* stm32mp131.dtsi:345:5-345:36 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:346:5-346:22 */
+				status = "disabled"; /* stm32mp131.dtsi:347:5-347:25 */
+			}; /* stm32mp131.dtsi:344:8-348:6 */
+
+			trigger@0 { /* stm32mp131.dtsi:350:14-354:6 */
+				compatible = "st,stm32-lptimer-trigger"; /* stm32mp131.dtsi:351:5-351:45 */
+				reg = <0x00>; /* stm32mp131.dtsi:352:5-352:15 */
+				status = "disabled"; /* stm32mp131.dtsi:353:5-353:25 */
+			}; /* stm32mp131.dtsi:350:14-354:6 */
+
+			counter { /* stm32mp131.dtsi:356:12-359:6 */
+				compatible = "st,stm32-lptimer-counter"; /* stm32mp131.dtsi:357:5-357:45 */
+				status = "disabled"; /* stm32mp131.dtsi:358:5-358:25 */
+			}; /* stm32mp131.dtsi:356:12-359:6 */
+
+			timer { /* stm32mp131.dtsi:361:10-364:6 */
+				compatible = "st,stm32-lptimer-timer"; /* stm32mp131.dtsi:362:5-362:43 */
+				status = "disabled"; /* stm32mp131.dtsi:363:5-363:25 */
+			}; /* stm32mp131.dtsi:361:10-364:6 */
+		}; /* stm32mp131.dtsi:333:28-365:5 */
+
+		i2s2: audio-controller@4000b000 { /* stm32mp131.dtsi:367:35-376:5 */
+			compatible = "st,stm32h7-i2s"; /* stm32mp131.dtsi:368:4-368:34 */
+			reg = <0x4000b000 0x400>; /* stm32mp131.dtsi:369:4-369:29 */
+			#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:370:4-370:27 */
+			interrupts = <0x00 0x25 0x04>; /* stm32mp131.dtsi:371:4-371:26 */
+			dmas = <&dmamux1 0x27 0x400 0x01>, <&dmamux1 0x28 0x400 0x01>; /* stm32mp131.dtsi:372:4-373:36 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:374:4-374:27 */
+			status = "disabled"; /* stm32mp131.dtsi:375:4-375:24 */
+		}; /* stm32mp131.dtsi:367:35-376:5 */
+
+		spi2: spi@4000b000 { /* stm32mp131.dtsi:378:22-390:5 */
+			compatible = "st,stm32h7-spi"; /* stm32mp131.dtsi:379:4-379:34 */
+			reg = <0x4000b000 0x400>; /* stm32mp131.dtsi:380:4-380:29 */
+			interrupts = <0x00 0x25 0x04>; /* stm32mp131.dtsi:381:4-381:26 */
+			clocks = <&rcc 0x60>; /* stm32mp131.dtsi:382:4-382:23 */
+			resets = <&rcc 0x350b>; /* stm32mp131.dtsi:383:4-383:26 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:384:4-384:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:385:4-385:22 */
+			dmas = <&dmamux1 0x27 0x400 0x01>, <&dmamux1 0x28 0x400 0x01>; /* stm32mp131.dtsi:386:4-387:36 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:388:4-388:27 */
+			status = "disabled"; /* stm32mp131.dtsi:389:4-389:24 */
+		}; /* stm32mp131.dtsi:378:22-390:5 */
+
+		i2s3: audio-controller@4000c000 { /* stm32mp131.dtsi:392:35-401:5 */
+			compatible = "st,stm32h7-i2s"; /* stm32mp131.dtsi:393:4-393:34 */
+			reg = <0x4000c000 0x400>; /* stm32mp131.dtsi:394:4-394:29 */
+			#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:395:4-395:27 */
+			interrupts = <0x00 0x34 0x04>; /* stm32mp131.dtsi:396:4-396:26 */
+			dmas = <&dmamux1 0x3d 0x400 0x01>, <&dmamux1 0x3e 0x400 0x01>; /* stm32mp131.dtsi:397:4-398:36 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:399:4-399:27 */
+			status = "disabled"; /* stm32mp131.dtsi:400:4-400:24 */
+		}; /* stm32mp131.dtsi:392:35-401:5 */
+
+		spi3: spi@4000c000 { /* stm32mp131.dtsi:403:22-415:5 */
+			compatible = "st,stm32h7-spi"; /* stm32mp131.dtsi:404:4-404:34 */
+			reg = <0x4000c000 0x400>; /* stm32mp131.dtsi:405:4-405:29 */
+			interrupts = <0x00 0x34 0x04>; /* stm32mp131.dtsi:406:4-406:26 */
+			clocks = <&rcc 0x61>; /* stm32mp131.dtsi:407:4-407:23 */
+			resets = <&rcc 0x350c>; /* stm32mp131.dtsi:408:4-408:26 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:409:4-409:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:410:4-410:22 */
+			dmas = <&dmamux1 0x3d 0x400 0x01>, <&dmamux1 0x3e 0x400 0x01>; /* stm32mp131.dtsi:411:4-412:36 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:413:4-413:27 */
+			status = "disabled"; /* stm32mp131.dtsi:414:4-414:24 */
+		}; /* stm32mp131.dtsi:403:22-415:5 */
+
+		spdifrx: audio-controller@4000d000 { /* stm32mp131.dtsi:417:38-428:5 */
+			compatible = "st,stm32h7-spdifrx"; /* stm32mp131.dtsi:418:4-418:38 */
+			reg = <0x4000d000 0x400>; /* stm32mp131.dtsi:419:4-419:29 */
+			#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:420:4-420:27 */
+			clocks = <&rcc 0x5e>; /* stm32mp131.dtsi:421:4-421:23 */
+			clock-names = "kclk"; /* stm32mp131.dtsi:422:4-422:25 */
+			interrupts = <0x00 0x5f 0x04>; /* stm32mp131.dtsi:423:4-423:26 */
+			dmas = <&dmamux1 0x5d 0x400 0x01>, <&dmamux1 0x5e 0x400 0x01>; /* stm32mp131.dtsi:424:4-425:36 */
+			dma-names = "rx", "rx-ctrl"; /* stm32mp131.dtsi:426:4-426:32 */
+			status = "disabled"; /* stm32mp131.dtsi:427:4-427:24 */
+		}; /* stm32mp131.dtsi:417:38-428:5 */
+
+		usart3: serial@4000f000 { /* stm32mp131.dtsi:430:27-441:5 */
+			compatible = "st,stm32h7-uart"; /* stm32mp131.dtsi:431:4-431:35 */
+			reg = <0x4000f000 0x400>; /* stm32mp131.dtsi:432:4-432:29 */
+			interrupts-extended = <&exti 0x1c 0x04>; /* stm32mp131.dtsi:433:4-433:39 */
+			clocks = <&rcc 0x7e>; /* stm32mp131.dtsi:434:4-434:24 */
+			resets = <&rcc 0x350f>; /* stm32mp131.dtsi:435:4-435:26 */
+			wakeup-source; /* stm32mp131.dtsi:436:4-436:18 */
+			dmas = <&dmamux1 0x2d 0x400 0x05>, <&dmamux1 0x2e 0x400 0x01>; /* stm32mp131.dtsi:437:4-438:35 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:439:4-439:27 */
+			status = "disabled"; /* stm32mp131.dtsi:440:4-440:24 */
+		}; /* stm32mp131.dtsi:430:27-441:5 */
+
+		uart4: serial@40010000 { /* stm32mp131.dtsi:443:26-454:5, stm32mp135f-dk.dts:570:8-579:3 */
+			compatible = "st,stm32h7-uart"; /* stm32mp131.dtsi:444:4-444:35 */
+			reg = <0x40010000 0x400>; /* stm32mp131.dtsi:445:4-445:29 */
+			interrupts-extended = <&exti 0x1e 0x04>; /* stm32mp131.dtsi:446:4-446:39 */
+			clocks = <&rcc 0x7f>; /* stm32mp131.dtsi:447:4-447:24 */
+			resets = <&rcc 0x3510>; /* stm32mp131.dtsi:448:4-448:26 */
+			wakeup-source; /* stm32mp131.dtsi:449:4-449:18 */
+			status = "okay"; /* stm32mp135f-dk.dts:578:2-578:18 */
+			pinctrl-names = "default", "sleep", "idle"; /* stm32mp135f-dk.dts:572:2-572:45 */
+			pinctrl-0 = <&uart4_pins_a>; /* stm32mp135f-dk.dts:573:2-573:30 */
+			pinctrl-1 = <&uart4_sleep_pins_a>; /* stm32mp135f-dk.dts:574:2-574:36 */
+			pinctrl-2 = <&uart4_idle_pins_a>; /* stm32mp135f-dk.dts:575:2-575:35 */
+		}; /* stm32mp131.dtsi:443:26-454:5, stm32mp135f-dk.dts:570:8-579:3 */
+
+		uart5: serial@40011000 { /* stm32mp131.dtsi:456:26-467:5 */
+			compatible = "st,stm32h7-uart"; /* stm32mp131.dtsi:457:4-457:35 */
+			reg = <0x40011000 0x400>; /* stm32mp131.dtsi:458:4-458:29 */
+			interrupts-extended = <&exti 0x1f 0x04>; /* stm32mp131.dtsi:459:4-459:39 */
+			clocks = <&rcc 0x80>; /* stm32mp131.dtsi:460:4-460:24 */
+			resets = <&rcc 0x3511>; /* stm32mp131.dtsi:461:4-461:26 */
+			wakeup-source; /* stm32mp131.dtsi:462:4-462:18 */
+			dmas = <&dmamux1 0x41 0x400 0x05>, <&dmamux1 0x42 0x400 0x01>; /* stm32mp131.dtsi:463:4-464:35 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:465:4-465:27 */
+			status = "disabled"; /* stm32mp131.dtsi:466:4-466:24 */
+		}; /* stm32mp131.dtsi:456:26-467:5 */
+
+		i2c1: i2c@40012000 { /* stm32mp131.dtsi:469:22-486:5, stm32mp135f-dk.dts:256:7-304:3 */
+			compatible = "st,stm32mp13-i2c"; /* stm32mp131.dtsi:470:4-470:36 */
+			reg = <0x40012000 0x400>; /* stm32mp131.dtsi:471:4-471:29 */
+			interrupt-names = "event", "error"; /* stm32mp131.dtsi:472:4-472:39 */
+			interrupts-extended = <&exti 0x15 0x04>, <&intc 0x00 0x21 0x04>; /* stm32mp131.dtsi:473:4-474:27 */
+			clocks = <&rcc 0x64>; /* stm32mp131.dtsi:475:4-475:24 */
+			resets = <&rcc 0x3515>; /* stm32mp131.dtsi:476:4-476:26 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:477:4-477:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:478:4-478:22 */
+			wakeup-source; /* stm32mp131.dtsi:482:4-482:18 */
+			st,syscfg-fmp = <&syscfg 0x04 0x01>; /* stm32mp131.dtsi:483:4-483:38 */
+			i2c-analog-filter; /* stm32mp131.dtsi:484:4-484:22 */
+			status = "okay"; /* stm32mp135f-dk.dts:264:2-264:18 */
+			pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:257:2-257:37 */
+			pinctrl-0 = <&i2c1_pins_a>; /* stm32mp135f-dk.dts:259:2-259:29 */
+			pinctrl-1 = <&i2c1_sleep_pins_a>; /* stm32mp135f-dk.dts:260:2-260:35 */
+			i2c-scl-rising-time-ns = <0x60>; /* stm32mp135f-dk.dts:261:2-261:32 */
+			i2c-scl-falling-time-ns = <0x03>; /* stm32mp135f-dk.dts:262:2-262:32 */
+			clock-frequency = <0xf4240>; /* stm32mp135f-dk.dts:263:2-263:30 */
+
+			mcp23017: pinctrl@21 { /* stm32mp135f-dk.dts:269:23-281:4 */
+				compatible = "microchip,mcp23017"; /* stm32mp135f-dk.dts:270:3-270:37 */
+				reg = <0x21>; /* stm32mp135f-dk.dts:271:3-271:16 */
+				gpio-controller; /* stm32mp135f-dk.dts:272:3-272:19 */
+				#gpio-cells = <0x02>; /* stm32mp135f-dk.dts:273:3-273:21 */
+				interrupts = <0x0c 0x08>; /* stm32mp135f-dk.dts:274:3-274:23 */
+				interrupt-parent = <&gpiog>; /* stm32mp135f-dk.dts:275:3-275:31 */
+				pinctrl-names = "default"; /* stm32mp135f-dk.dts:276:3-276:29 */
+				pinctrl-0 = <&mcp23017_pins_a>; /* stm32mp135f-dk.dts:277:3-277:34 */
+				interrupt-controller; /* stm32mp135f-dk.dts:278:3-278:24 */
+				#interrupt-cells = <0x02>; /* stm32mp135f-dk.dts:279:3-279:26 */
+				microchip,irq-mirror; /* stm32mp135f-dk.dts:280:3-280:24 */
+				phandle = <0x35>; /* <no-file>:<no-line> */
+			}; /* stm32mp135f-dk.dts:269:23-281:4 */
+
+			typec@53 { /* stm32mp135f-dk.dts:283:11-303:4 */
+				compatible = "st,stm32g0-typec"; /* stm32mp135f-dk.dts:284:3-284:35 */
+				reg = <0x53>; /* stm32mp135f-dk.dts:285:3-285:16 */
+				interrupts = <0x02 0x02>; /* stm32mp135f-dk.dts:287:3-287:22 */
+				interrupt-parent = <&gpioi>; /* stm32mp135f-dk.dts:288:3-288:31 */
+				pinctrl-names = "default"; /* stm32mp135f-dk.dts:290:3-290:29 */
+				pinctrl-0 = <&stm32g0_intn_pins_a>; /* stm32mp135f-dk.dts:291:3-291:38 */
+				firmware-name = "stm32g0-ucsi.mp135f-dk.fw"; /* stm32mp135f-dk.dts:292:3-292:47 */
+
+				connector { /* stm32mp135f-dk.dts:293:13-302:5 */
+					compatible = "usb-c-connector"; /* stm32mp135f-dk.dts:294:4-294:35 */
+					label = "USB-C"; /* stm32mp135f-dk.dts:295:4-295:20 */
+
+					port { /* stm32mp135f-dk.dts:297:9-301:6 */
+
+						con_usb_c_g0_ep: endpoint { /* stm32mp135f-dk.dts:298:31-300:7 */
+							remote-endpoint = <&usbotg_hs_ep>; /* stm32mp135f-dk.dts:299:6-299:40 */
+							phandle = <0x2e>; /* <no-file>:<no-line> */
+						}; /* stm32mp135f-dk.dts:298:31-300:7 */
+					}; /* stm32mp135f-dk.dts:297:9-301:6 */
+				}; /* stm32mp135f-dk.dts:293:13-302:5 */
+			}; /* stm32mp135f-dk.dts:283:11-303:4 */
+		}; /* stm32mp131.dtsi:469:22-486:5, stm32mp135f-dk.dts:256:7-304:3 */
+
+		i2c2: i2c@40013000 { /* stm32mp131.dtsi:488:22-505:5 */
+			compatible = "st,stm32mp13-i2c"; /* stm32mp131.dtsi:489:4-489:36 */
+			reg = <0x40013000 0x400>; /* stm32mp131.dtsi:490:4-490:29 */
+			interrupt-names = "event", "error"; /* stm32mp131.dtsi:491:4-491:39 */
+			interrupts-extended = <&exti 0x16 0x04>, <&intc 0x00 0x23 0x04>; /* stm32mp131.dtsi:492:4-493:27 */
+			clocks = <&rcc 0x65>; /* stm32mp131.dtsi:494:4-494:24 */
+			resets = <&rcc 0x3516>; /* stm32mp131.dtsi:495:4-495:26 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:496:4-496:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:497:4-497:22 */
+			dmas = <&dmamux1 0x23 0x400 0x01>, <&dmamux1 0x24 0x400 0x01>; /* stm32mp131.dtsi:498:4-499:35 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:500:4-500:27 */
+			st,syscfg-fmp = <&syscfg 0x04 0x02>; /* stm32mp131.dtsi:501:4-501:38 */
+			wakeup-source; /* stm32mp131.dtsi:502:4-502:18 */
+			i2c-analog-filter; /* stm32mp131.dtsi:503:4-503:22 */
+			status = "disabled"; /* stm32mp131.dtsi:504:4-504:24 */
+		}; /* stm32mp131.dtsi:488:22-505:5 */
+
+		uart7: serial@40018000 { /* stm32mp131.dtsi:507:26-518:5 */
+			compatible = "st,stm32h7-uart"; /* stm32mp131.dtsi:508:4-508:35 */
+			reg = <0x40018000 0x400>; /* stm32mp131.dtsi:509:4-509:29 */
+			interrupts-extended = <&exti 0x20 0x04>; /* stm32mp131.dtsi:510:4-510:39 */
+			clocks = <&rcc 0x82>; /* stm32mp131.dtsi:511:4-511:24 */
+			resets = <&rcc 0x3512>; /* stm32mp131.dtsi:512:4-512:26 */
+			wakeup-source; /* stm32mp131.dtsi:513:4-513:18 */
+			dmas = <&dmamux1 0x4f 0x400 0x05>, <&dmamux1 0x50 0x400 0x01>; /* stm32mp131.dtsi:514:4-515:35 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:516:4-516:27 */
+			status = "disabled"; /* stm32mp131.dtsi:517:4-517:24 */
+		}; /* stm32mp131.dtsi:507:26-518:5 */
+
+		uart8: serial@40019000 { /* stm32mp131.dtsi:520:26-531:5, stm32mp135f-dk.dts:581:8-590:3 */
+			compatible = "st,stm32h7-uart"; /* stm32mp131.dtsi:521:4-521:35 */
+			reg = <0x40019000 0x400>; /* stm32mp131.dtsi:522:4-522:29 */
+			interrupts-extended = <&exti 0x21 0x04>; /* stm32mp131.dtsi:523:4-523:39 */
+			clocks = <&rcc 0x83>; /* stm32mp131.dtsi:524:4-524:24 */
+			resets = <&rcc 0x3513>; /* stm32mp131.dtsi:525:4-525:26 */
+			wakeup-source; /* stm32mp131.dtsi:526:4-526:18 */
+			status = "disabled"; /* stm32mp135f-dk.dts:589:2-589:22 */
+			pinctrl-names = "default", "sleep", "idle"; /* stm32mp135f-dk.dts:582:2-582:45 */
+			pinctrl-0 = <&uart8_pins_a>; /* stm32mp135f-dk.dts:584:2-584:30 */
+			pinctrl-1 = <&uart8_sleep_pins_a>; /* stm32mp135f-dk.dts:585:2-585:36 */
+			pinctrl-2 = <&uart8_idle_pins_a>; /* stm32mp135f-dk.dts:586:2-586:35 */
+		}; /* stm32mp131.dtsi:520:26-531:5, stm32mp135f-dk.dts:581:8-590:3 */
+
+		timers1: timer@44000000 { /* stm32mp131.dtsi:533:27-572:5 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:534:4-534:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:535:4-535:22 */
+			compatible = "st,stm32-timers"; /* stm32mp131.dtsi:536:4-536:35 */
+			reg = <0x44000000 0x400>; /* stm32mp131.dtsi:537:4-537:29 */
+			interrupts = <0x00 0x19 0x04>, <0x00 0x1a 0x04>, <0x00 0x1b 0x04>, <0x00 0x1c 0x04>; /* stm32mp131.dtsi:538:4-541:19 */
+			interrupt-names = "brk", "up", "trg-com", "cc"; /* stm32mp131.dtsi:542:4-542:51 */
+			clocks = <&rcc 0x72>; /* stm32mp131.dtsi:543:4-543:24 */
+			clock-names = "int"; /* stm32mp131.dtsi:544:4-544:24 */
+			dmas = <&dmamux1 0x0b 0x400 0x01>, <&dmamux1 0x0c 0x400 0x01>, <&dmamux1 0x0d 0x400 0x01>, <&dmamux1 0x0e 0x400 0x01>, <&dmamux1 0x0f 0x400 0x01>, <&dmamux1 0x10 0x400 0x01>, <&dmamux1 0x11 0x400 0x01>; /* stm32mp131.dtsi:545:4-551:35 */
+			dma-names = "ch1", "ch2", "ch3", "ch4", "up", "trig", "com"; /* stm32mp131.dtsi:552:4-553:29 */
+			status = "disabled"; /* stm32mp131.dtsi:554:4-554:24 */
+
+			pwm { /* stm32mp131.dtsi:556:8-560:6 */
+				compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:557:5-557:33 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:558:5-558:22 */
+				status = "disabled"; /* stm32mp131.dtsi:559:5-559:25 */
+			}; /* stm32mp131.dtsi:556:8-560:6 */
+
+			timer@0 { /* stm32mp131.dtsi:562:12-566:6 */
+				compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:563:5-563:45 */
+				reg = <0x00>; /* stm32mp131.dtsi:564:5-564:15 */
+				status = "disabled"; /* stm32mp131.dtsi:565:5-565:25 */
+			}; /* stm32mp131.dtsi:562:12-566:6 */
+
+			counter { /* stm32mp131.dtsi:568:12-571:6 */
+				compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:569:5-569:43 */
+				status = "disabled"; /* stm32mp131.dtsi:570:5-570:25 */
+			}; /* stm32mp131.dtsi:568:12-571:6 */
+		}; /* stm32mp131.dtsi:533:27-572:5 */
+
+		timers8: timer@44001000 { /* stm32mp131.dtsi:574:27-613:5, stm32mp135f-dk.dts:529:10-551:3 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:575:4-575:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:576:4-576:22 */
+			compatible = "st,stm32-timers"; /* stm32mp131.dtsi:577:4-577:35 */
+			reg = <0x44001000 0x400>; /* stm32mp131.dtsi:578:4-578:29 */
+			interrupts = <0x00 0x2c 0x04>, <0x00 0x2d 0x04>, <0x00 0x2e 0x04>, <0x00 0x2f 0x04>; /* stm32mp131.dtsi:579:4-582:19 */
+			interrupt-names = "brk", "up", "trg-com", "cc"; /* stm32mp131.dtsi:583:4-583:51 */
+			clocks = <&rcc 0x73>; /* stm32mp131.dtsi:584:4-584:24 */
+			clock-names = "int"; /* stm32mp131.dtsi:585:4-585:24 */
+			status = "disabled"; /* stm32mp135f-dk.dts:532:2-532:22 */
+
+			pwm { /* stm32mp131.dtsi:597:8-601:6, stm32mp135f-dk.dts:536:6-547:4 */
+				compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:598:5-598:33 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:599:5-599:22 */
+				status = "okay"; /* stm32mp135f-dk.dts:546:3-546:19 */
+				pinctrl-0 = <&pwm8_pins_a>; /* stm32mp135f-dk.dts:543:3-543:30 */
+				pinctrl-1 = <&pwm8_sleep_pins_a>; /* stm32mp135f-dk.dts:544:3-544:36 */
+				pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:545:3-545:38 */
+			}; /* stm32mp131.dtsi:597:8-601:6, stm32mp135f-dk.dts:536:6-547:4 */
+
+			timer@7 { /* stm32mp131.dtsi:603:12-607:6, stm32mp135f-dk.dts:548:10-550:4 */
+				compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:604:5-604:45 */
+				reg = <0x07>; /* stm32mp131.dtsi:605:5-605:15 */
+				status = "okay"; /* stm32mp135f-dk.dts:549:3-549:19 */
+			}; /* stm32mp131.dtsi:603:12-607:6, stm32mp135f-dk.dts:548:10-550:4 */
+
+			counter { /* stm32mp131.dtsi:609:12-612:6, stm32mp135f-dk.dts:533:10-535:4 */
+				compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:610:5-610:43 */
+				status = "okay"; /* stm32mp135f-dk.dts:534:3-534:19 */
+			}; /* stm32mp131.dtsi:609:12-612:6, stm32mp135f-dk.dts:533:10-535:4 */
+		}; /* stm32mp131.dtsi:574:27-613:5, stm32mp135f-dk.dts:529:10-551:3 */
+
+		usart6: serial@44003000 { /* stm32mp131.dtsi:615:27-626:5 */
+			compatible = "st,stm32h7-uart"; /* stm32mp131.dtsi:616:4-616:35 */
+			reg = <0x44003000 0x400>; /* stm32mp131.dtsi:617:4-617:29 */
+			interrupts-extended = <&exti 0x1d 0x04>; /* stm32mp131.dtsi:618:4-618:39 */
+			clocks = <&rcc 0x81>; /* stm32mp131.dtsi:619:4-619:24 */
+			resets = <&rcc 0x354d>; /* stm32mp131.dtsi:620:4-620:26 */
+			wakeup-source; /* stm32mp131.dtsi:621:4-621:18 */
+			dmas = <&dmamux1 0x47 0x400 0x05>, <&dmamux1 0x48 0x400 0x01>; /* stm32mp131.dtsi:622:4-623:35 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:624:4-624:27 */
+			status = "disabled"; /* stm32mp131.dtsi:625:4-625:24 */
+		}; /* stm32mp131.dtsi:615:27-626:5 */
+
+		i2s1: audio-controller@44004000 { /* stm32mp131.dtsi:628:35-637:5 */
+			compatible = "st,stm32h7-i2s"; /* stm32mp131.dtsi:629:4-629:34 */
+			reg = <0x44004000 0x400>; /* stm32mp131.dtsi:630:4-630:29 */
+			#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:631:4-631:27 */
+			interrupts = <0x00 0x24 0x04>; /* stm32mp131.dtsi:632:4-632:26 */
+			dmas = <&dmamux1 0x25 0x400 0x01>, <&dmamux1 0x26 0x400 0x01>; /* stm32mp131.dtsi:633:4-634:36 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:635:4-635:27 */
+			status = "disabled"; /* stm32mp131.dtsi:636:4-636:24 */
+		}; /* stm32mp131.dtsi:628:35-637:5 */
+
+		spi1: spi@44004000 { /* stm32mp131.dtsi:639:22-651:5 */
+			compatible = "st,stm32h7-spi"; /* stm32mp131.dtsi:640:4-640:34 */
+			reg = <0x44004000 0x400>; /* stm32mp131.dtsi:641:4-641:29 */
+			interrupts = <0x00 0x24 0x04>; /* stm32mp131.dtsi:642:4-642:26 */
+			clocks = <&rcc 0x5f>; /* stm32mp131.dtsi:643:4-643:23 */
+			resets = <&rcc 0x3548>; /* stm32mp131.dtsi:644:4-644:26 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:645:4-645:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:646:4-646:22 */
+			dmas = <&dmamux1 0x25 0x400 0x01>, <&dmamux1 0x26 0x400 0x01>; /* stm32mp131.dtsi:647:4-648:36 */
+			dma-names = "rx", "tx"; /* stm32mp131.dtsi:649:4-649:27 */
+			status = "disabled"; /* stm32mp131.dtsi:650:4-650:24 */
+		}; /* stm32mp131.dtsi:639:22-651:5 */
+
+		sai1: sai@4400a000 { /* stm32mp131.dtsi:653:22-682:5 */
+			compatible = "st,stm32h7-sai"; /* stm32mp131.dtsi:654:4-654:34 */
+			reg = <0x4400a000 0x04>, <0x4400a3f0 0x10>; /* stm32mp131.dtsi:655:4-655:46 */
+			ranges = <0x00 0x4400a000 0x400>; /* stm32mp131.dtsi:656:4-656:34 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:657:4-657:25 */
+			#size-cells = <0x01>; /* stm32mp131.dtsi:658:4-658:22 */
+			interrupts = <0x00 0x57 0x04>; /* stm32mp131.dtsi:659:4-659:26 */
+			resets = <&rcc 0x3550>; /* stm32mp131.dtsi:660:4-660:26 */
+			status = "disabled"; /* stm32mp131.dtsi:661:4-661:24 */
+
+			sai1a: audio-controller@4400a004 { /* stm32mp131.dtsi:663:37-671:6 */
+				compatible = "st,stm32-sai-sub-a"; /* stm32mp131.dtsi:664:5-664:39 */
+				reg = <0x04 0x20>; /* stm32mp131.dtsi:665:5-665:22 */
+				#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:666:5-666:28 */
+				clocks = <&rcc 0x86>; /* stm32mp131.dtsi:667:5-667:25 */
+				clock-names = "sai_ck"; /* stm32mp131.dtsi:668:5-668:28 */
+				dmas = <&dmamux1 0x57 0x400 0x01>; /* stm32mp131.dtsi:669:5-669:37 */
+				status = "disabled"; /* stm32mp131.dtsi:670:5-670:25 */
+			}; /* stm32mp131.dtsi:663:37-671:6 */
+
+			sai1b: audio-controller@4400a024 { /* stm32mp131.dtsi:673:37-681:6 */
+				compatible = "st,stm32-sai-sub-b"; /* stm32mp131.dtsi:674:5-674:39 */
+				reg = <0x24 0x20>; /* stm32mp131.dtsi:675:5-675:23 */
+				#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:676:5-676:28 */
+				clocks = <&rcc 0x86>; /* stm32mp131.dtsi:677:5-677:25 */
+				clock-names = "sai_ck"; /* stm32mp131.dtsi:678:5-678:28 */
+				dmas = <&dmamux1 0x58 0x400 0x01>; /* stm32mp131.dtsi:679:5-679:37 */
+				status = "disabled"; /* stm32mp131.dtsi:680:5-680:25 */
+			}; /* stm32mp131.dtsi:673:37-681:6 */
+		}; /* stm32mp131.dtsi:653:22-682:5 */
+
+		sai2: sai@4400b000 { /* stm32mp131.dtsi:684:22-713:5 */
+			compatible = "st,stm32h7-sai"; /* stm32mp131.dtsi:685:4-685:34 */
+			reg = <0x4400b000 0x04>, <0x4400b3f0 0x10>; /* stm32mp131.dtsi:686:4-686:46 */
+			ranges = <0x00 0x4400b000 0x400>; /* stm32mp131.dtsi:687:4-687:34 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:688:4-688:25 */
+			#size-cells = <0x01>; /* stm32mp131.dtsi:689:4-689:22 */
+			interrupts = <0x00 0x5a 0x04>; /* stm32mp131.dtsi:690:4-690:26 */
+			resets = <&rcc 0x3551>; /* stm32mp131.dtsi:691:4-691:26 */
+			status = "disabled"; /* stm32mp131.dtsi:692:4-692:24 */
+
+			sai2a: audio-controller@4400b004 { /* stm32mp131.dtsi:694:37-702:6 */
+				compatible = "st,stm32-sai-sub-a"; /* stm32mp131.dtsi:695:5-695:39 */
+				reg = <0x04 0x20>; /* stm32mp131.dtsi:696:5-696:22 */
+				#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:697:5-697:28 */
+				clocks = <&rcc 0x87>; /* stm32mp131.dtsi:698:5-698:25 */
+				clock-names = "sai_ck"; /* stm32mp131.dtsi:699:5-699:28 */
+				dmas = <&dmamux1 0x59 0x400 0x01>; /* stm32mp131.dtsi:700:5-700:37 */
+				status = "disabled"; /* stm32mp131.dtsi:701:5-701:25 */
+			}; /* stm32mp131.dtsi:694:37-702:6 */
+
+			sai2b: audio-controller@4400b024 { /* stm32mp131.dtsi:704:37-712:6 */
+				compatible = "st,stm32-sai-sub-b"; /* stm32mp131.dtsi:705:5-705:39 */
+				reg = <0x24 0x20>; /* stm32mp131.dtsi:706:5-706:23 */
+				#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:707:5-707:28 */
+				clocks = <&rcc 0x87>; /* stm32mp131.dtsi:708:5-708:25 */
+				clock-names = "sai_ck"; /* stm32mp131.dtsi:709:5-709:28 */
+				dmas = <&dmamux1 0x5a 0x400 0x01>; /* stm32mp131.dtsi:710:5-710:37 */
+				status = "disabled"; /* stm32mp131.dtsi:711:5-711:25 */
+			}; /* stm32mp131.dtsi:704:37-712:6 */
+		}; /* stm32mp131.dtsi:684:22-713:5 */
+
+		dfsdm: dfsdm@4400d000 { /* stm32mp131.dtsi:715:25-743:5 */
+			compatible = "st,stm32mp1-dfsdm"; /* stm32mp131.dtsi:716:4-716:37 */
+			reg = <0x4400d000 0x800>; /* stm32mp131.dtsi:717:4-717:29 */
+			clocks = <&rcc 0x84>; /* stm32mp131.dtsi:718:4-718:24 */
+			clock-names = "dfsdm"; /* stm32mp131.dtsi:719:4-719:26 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:720:4-720:25 */
+			#size-cells = <0x00>; /* stm32mp131.dtsi:721:4-721:22 */
+			status = "disabled"; /* stm32mp131.dtsi:722:4-722:24 */
+
+			dfsdm0: filter@0 { /* stm32mp131.dtsi:724:21-732:6 */
+				compatible = "st,stm32-dfsdm-adc"; /* stm32mp131.dtsi:725:5-725:39 */
+				reg = <0x00>; /* stm32mp131.dtsi:726:5-726:15 */
+				#io-channel-cells = <0x01>; /* stm32mp131.dtsi:727:5-727:29 */
+				interrupts = <0x00 0x8c 0x04>; /* stm32mp131.dtsi:728:5-728:28 */
+				dmas = <&dmamux1 0x65 0x400 0x01>; /* stm32mp131.dtsi:729:5-729:38 */
+				dma-names = "rx"; /* stm32mp131.dtsi:730:5-730:22 */
+				status = "disabled"; /* stm32mp131.dtsi:731:5-731:25 */
+			}; /* stm32mp131.dtsi:724:21-732:6 */
+
+			dfsdm1: filter@1 { /* stm32mp131.dtsi:734:21-742:6 */
+				compatible = "st,stm32-dfsdm-adc"; /* stm32mp131.dtsi:735:5-735:39 */
+				reg = <0x01>; /* stm32mp131.dtsi:736:5-736:15 */
+				#io-channel-cells = <0x01>; /* stm32mp131.dtsi:737:5-737:29 */
+				interrupts = <0x00 0x8d 0x04>; /* stm32mp131.dtsi:738:5-738:28 */
+				dmas = <&dmamux1 0x66 0x400 0x01>; /* stm32mp131.dtsi:739:5-739:38 */
+				dma-names = "rx"; /* stm32mp131.dtsi:740:5-740:22 */
+				status = "disabled"; /* stm32mp131.dtsi:741:5-741:25 */
+			}; /* stm32mp131.dtsi:734:21-742:6 */
+		}; /* stm32mp131.dtsi:715:25-743:5 */
+
+		dma1: dma-controller@48000000 { /* stm32mp131.dtsi:745:33-761:5 */
+			compatible = "st,stm32-dma"; /* stm32mp131.dtsi:746:4-746:32 */
+			reg = <0x48000000 0x400>; /* stm32mp131.dtsi:747:4-747:29 */
+			interrupts = <0x00 0x0b 0x04>, <0x00 0x0c 0x04>, <0x00 0x0d 0x04>, <0x00 0x0e 0x04>, <0x00 0x0f 0x04>, <0x00 0x10 0x04>, <0x00 0x11 0x04>, <0x00 0x30 0x04>; /* stm32mp131.dtsi:748:4-755:19 */
+			clocks = <&rcc 0x35>; /* stm32mp131.dtsi:756:4-756:23 */
+			resets = <&rcc 0x3680>; /* stm32mp131.dtsi:757:4-757:26 */
+			#dma-cells = <0x04>; /* stm32mp131.dtsi:758:4-758:21 */
+			st,mem2mem; /* stm32mp131.dtsi:759:4-759:15 */
+			dma-requests = <0x08>; /* stm32mp131.dtsi:760:4-760:23 */
+			phandle = <0x1b>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:745:33-761:5 */
+
+		dma2: dma-controller@48001000 { /* stm32mp131.dtsi:763:33-779:5 */
+			compatible = "st,stm32-dma"; /* stm32mp131.dtsi:764:4-764:32 */
+			reg = <0x48001000 0x400>; /* stm32mp131.dtsi:765:4-765:29 */
+			interrupts = <0x00 0x39 0x04>, <0x00 0x3a 0x04>, <0x00 0x3b 0x04>, <0x00 0x3c 0x04>, <0x00 0x3d 0x04>, <0x00 0x45 0x04>, <0x00 0x46 0x04>, <0x00 0x47 0x04>; /* stm32mp131.dtsi:766:4-773:19 */
+			clocks = <&rcc 0x36>; /* stm32mp131.dtsi:774:4-774:23 */
+			resets = <&rcc 0x3681>; /* stm32mp131.dtsi:775:4-775:26 */
+			#dma-cells = <0x04>; /* stm32mp131.dtsi:776:4-776:21 */
+			st,mem2mem; /* stm32mp131.dtsi:777:4-777:15 */
+			dma-requests = <0x08>; /* stm32mp131.dtsi:778:4-778:23 */
+			phandle = <0x1c>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:763:33-779:5 */
+
+		dmamux1: dma-router@48002000 { /* stm32mp131.dtsi:781:32-790:5 */
+			compatible = "st,stm32h7-dmamux"; /* stm32mp131.dtsi:782:4-782:37 */
+			reg = <0x48002000 0x40>; /* stm32mp131.dtsi:783:4-783:28 */
+			clocks = <&rcc 0x37>; /* stm32mp131.dtsi:784:4-784:23 */
+			resets = <&rcc 0x3682>; /* stm32mp131.dtsi:785:4-785:26 */
+			#dma-cells = <0x03>; /* stm32mp131.dtsi:786:4-786:21 */
+			dma-masters = <&dma1 &dma2>; /* stm32mp131.dtsi:787:4-787:32 */
+			dma-requests = <0x80>; /* stm32mp131.dtsi:788:4-788:25 */
+			dma-channels = <0x10>; /* stm32mp131.dtsi:789:4-789:24 */
+			phandle = <0x05>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:781:32-790:5 */
+
+		rcc: rcc@50000000 { /* stm32mp131.dtsi:792:21-803:5 */
+			compatible = "st,stm32mp13-rcc", "syscon"; /* stm32mp131.dtsi:793:4-793:46 */
+			reg = <0x50000000 0x1000>; /* stm32mp131.dtsi:794:4-794:30 */
+			#clock-cells = <0x01>; /* stm32mp131.dtsi:795:4-795:23 */
+			#reset-cells = <0x01>; /* stm32mp131.dtsi:796:4-796:23 */
+			clock-names = "hse", "hsi", "csi", "lse", "lsi"; /* stm32mp131.dtsi:797:4-797:52 */
+			clocks = <&scmi_clk 0x00>, <&scmi_clk 0x01>, <&scmi_clk 0x02>, <&scmi_clk 0x03>, <&scmi_clk 0x04>; /* stm32mp131.dtsi:798:4-802:20 */
+			phandle = <0x04>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:792:21-803:5 */
+
+		pwr_regulators: pwr@50001000 { /* stm32mp131.dtsi:805:32-827:5 */
+			compatible = "st,stm32mp1,pwr-reg"; /* stm32mp131.dtsi:806:4-806:39 */
+			reg = <0x50001000 0x10>; /* stm32mp131.dtsi:807:4-807:28 */
+			status = "disabled"; /* stm32mp131.dtsi:808:4-808:24 */
+
+			reg11: reg11 { /* stm32mp131.dtsi:810:17-814:6 */
+				regulator-name = "reg11"; /* stm32mp131.dtsi:811:5-811:30 */
+				regulator-min-microvolt = <0x10c8e0>; /* stm32mp131.dtsi:812:5-812:41 */
+				regulator-max-microvolt = <0x10c8e0>; /* stm32mp131.dtsi:813:5-813:41 */
+			}; /* stm32mp131.dtsi:810:17-814:6 */
+
+			reg18: reg18 { /* stm32mp131.dtsi:816:17-820:6 */
+				regulator-name = "reg18"; /* stm32mp131.dtsi:817:5-817:30 */
+				regulator-min-microvolt = <0x1b7740>; /* stm32mp131.dtsi:818:5-818:41 */
+				regulator-max-microvolt = <0x1b7740>; /* stm32mp131.dtsi:819:5-819:41 */
+			}; /* stm32mp131.dtsi:816:17-820:6 */
+
+			usb33: usb33 { /* stm32mp131.dtsi:822:17-826:6 */
+				regulator-name = "usb33"; /* stm32mp131.dtsi:823:5-823:30 */
+				regulator-min-microvolt = <0x325aa0>; /* stm32mp131.dtsi:824:5-824:41 */
+				regulator-max-microvolt = <0x325aa0>; /* stm32mp131.dtsi:825:5-825:41 */
+			}; /* stm32mp131.dtsi:822:17-826:6 */
+		}; /* stm32mp131.dtsi:805:32-827:5 */
+
+		exti: interrupt-controller@5000d000 { /* stm32mp131.dtsi:829:39-906:5 */
+			compatible = "st,stm32mp1-exti", "syscon"; /* stm32mp131.dtsi:830:4-830:46 */
+			interrupt-controller; /* stm32mp131.dtsi:831:4-831:25 */
+			#interrupt-cells = <0x02>; /* stm32mp131.dtsi:832:4-832:27 */
+			reg = <0x5000d000 0x400>; /* stm32mp131.dtsi:833:4-833:29 */
+			interrupts-extended = <&intc 0x00 0x06 0x04>, <&intc 0x00 0x07 0x04>, <&intc 0x00 0x08 0x04>, <&intc 0x00 0x09 0x04>, <&intc 0x00 0x0a 0x04>, <&intc 0x00 0x18 0x04>, <&intc 0x00 0x41 0x04>, <&intc 0x00 0x42 0x04>, <&intc 0x00 0x43 0x04>, <&intc 0x00 0x44 0x04>, <&intc 0x00 0x29 0x04>, <&intc 0x00 0x2b 0x04>, <&intc 0x00 0x4d 0x04>, <&intc 0x00 0x4e 0x04>, <&intc 0x00 0x6a 0x04>, <&intc 0x00 0x6d 0x04>, <&intc 0x00 0x01 0x04>, <0x00>, <0x00>, <&intc 0x00 0x03 0x04>, <0x00>, <&intc 0x00 0x20 0x04>, <&intc 0x00 0x22 0x04>, <&intc 0x00 0x49 0x04>, <&intc 0x00 0x5d 0x04>, <&intc 0x00 0x72 0x04>, <&intc 0x00 0x26 0x04>, <&intc 0x00 0x27 0x04>, <&intc 0x00 0x28 0x04>, <&intc 0x00 0x48 0x04>, <&intc 0x00 0x35 0x04>, <&intc 0x00 0x36 0x04>, <&intc 0x00 0x53 0x04>, <&intc 0x00 0x54 0x04>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <&intc 0x00 0x60 0x04>, <0x00>, <0x00>, <&intc 0x00 0x5c 0x04>, <&intc 0x00 0x74 0x04>, <0x00>, <&intc 0x00 0x75 0x04>, <0x00>, <&intc 0x00 0x76 0x04>, <&intc 0x00 0x77 0x04>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <0x00>, <&intc 0x00 0x3f 0x04>, <0x00>, <&intc 0x00 0x62 0x04>; /* stm32mp131.dtsi:834:4-905:20 */
+			phandle = <0x0a>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:829:39-906:5 */
+
+		syscfg: syscon@50020000 { /* stm32mp131.dtsi:908:27-912:5 */
+			compatible = "st,stm32mp157-syscfg", "syscon"; /* stm32mp131.dtsi:909:4-909:50 */
+			reg = <0x50020000 0x400>; /* stm32mp131.dtsi:910:4-910:29 */
+			clocks = <&rcc 0x28>; /* stm32mp131.dtsi:911:4-911:23 */
+			phandle = <0x0e>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:908:27-912:5 */
+
+		lptimer4: timer@50023000 { /* stm32mp131.dtsi:914:28-933:5 */
+			compatible = "st,stm32-lptimer"; /* stm32mp131.dtsi:915:4-915:36 */
+			reg = <0x50023000 0x400>; /* stm32mp131.dtsi:916:4-916:29 */
+			interrupts-extended = <&exti 0x34 0x04>; /* stm32mp131.dtsi:917:4-917:39 */
+			clocks = <&rcc 0x7a>; /* stm32mp131.dtsi:918:4-918:24 */
+			clock-names = "mux"; /* stm32mp131.dtsi:919:4-919:24 */
+			wakeup-source; /* stm32mp131.dtsi:920:4-920:18 */
+			status = "disabled"; /* stm32mp131.dtsi:921:4-921:24 */
+
+			pwm { /* stm32mp131.dtsi:923:8-927:6 */
+				compatible = "st,stm32-pwm-lp"; /* stm32mp131.dtsi:924:5-924:36 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:925:5-925:22 */
+				status = "disabled"; /* stm32mp131.dtsi:926:5-926:25 */
+			}; /* stm32mp131.dtsi:923:8-927:6 */
+
+			timer { /* stm32mp131.dtsi:929:10-932:6 */
+				compatible = "st,stm32-lptimer-timer"; /* stm32mp131.dtsi:930:5-930:43 */
+				status = "disabled"; /* stm32mp131.dtsi:931:5-931:25 */
+			}; /* stm32mp131.dtsi:929:10-932:6 */
+		}; /* stm32mp131.dtsi:914:28-933:5 */
+
+		lptimer5: timer@50024000 { /* stm32mp131.dtsi:935:28-954:5 */
+			compatible = "st,stm32-lptimer"; /* stm32mp131.dtsi:936:4-936:36 */
+			reg = <0x50024000 0x400>; /* stm32mp131.dtsi:937:4-937:29 */
+			interrupts-extended = <&exti 0x35 0x04>; /* stm32mp131.dtsi:938:4-938:39 */
+			clocks = <&rcc 0x7b>; /* stm32mp131.dtsi:939:4-939:24 */
+			clock-names = "mux"; /* stm32mp131.dtsi:940:4-940:24 */
+			wakeup-source; /* stm32mp131.dtsi:941:4-941:18 */
+			status = "disabled"; /* stm32mp131.dtsi:942:4-942:24 */
+
+			pwm { /* stm32mp131.dtsi:944:8-948:6 */
+				compatible = "st,stm32-pwm-lp"; /* stm32mp131.dtsi:945:5-945:36 */
+				#pwm-cells = <0x03>; /* stm32mp131.dtsi:946:5-946:22 */
+				status = "disabled"; /* stm32mp131.dtsi:947:5-947:25 */
+			}; /* stm32mp131.dtsi:944:8-948:6 */
+
+			timer { /* stm32mp131.dtsi:950:10-953:6 */
+				compatible = "st,stm32-lptimer-timer"; /* stm32mp131.dtsi:951:5-951:43 */
+				status = "disabled"; /* stm32mp131.dtsi:952:5-952:25 */
+			}; /* stm32mp131.dtsi:950:10-953:6 */
+		}; /* stm32mp131.dtsi:935:28-954:5 */
+
+		dts: thermal@50028000 { /* stm32mp131.dtsi:956:25-964:5 */
+			compatible = "st,stm32-thermal"; /* stm32mp131.dtsi:957:4-957:36 */
+			reg = <0x50028000 0x100>; /* stm32mp131.dtsi:958:4-958:29 */
+			interrupts = <0x00 0x93 0x04>; /* stm32mp131.dtsi:959:4-959:27 */
+			clocks = <&rcc 0x2a>; /* stm32mp131.dtsi:960:4-960:23 */
+			clock-names = "pclk"; /* stm32mp131.dtsi:961:4-961:25 */
+			#thermal-sensor-cells = <0x00>; /* stm32mp131.dtsi:962:4-962:32 */
+			status = "disabled"; /* stm32mp131.dtsi:963:4-963:24 */
+			phandle = <0x03>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:956:25-964:5 */
+
+		hdp: pinctrl@5002a000 { /* stm32mp131.dtsi:966:25-972:5 */
+			compatible = "st,stm32mp131-hdp"; /* stm32mp131.dtsi:967:4-967:37 */
+			reg = <0x5002a000 0x400>; /* stm32mp131.dtsi:968:4-968:29 */
+			clocks = <&rcc 0x2c>; /* stm32mp131.dtsi:969:4-969:23 */
+			access-controllers = <&dbg_bus 0x01>; /* stm32mp131.dtsi:970:4-970:38 */
+			status = "disabled"; /* stm32mp131.dtsi:971:4-971:24 */
+		}; /* stm32mp131.dtsi:966:25-972:5 */
+
+		dbg_bus: bus@50080000 { /* stm32mp131.dtsi:974:25-1087:5, stm32mp135f-dk.dts:213:10-215:3 */
+			compatible = "st,stm32mp131-dbg-bus"; /* stm32mp131.dtsi:975:4-975:41 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:976:4-976:25 */
+			#size-cells = <0x01>; /* stm32mp131.dtsi:977:4-977:22 */
+			#access-controller-cells = <0x01>; /* stm32mp131.dtsi:978:4-978:35 */
+			ranges = <0x50080000 0x50080000 0x3f80000>; /* stm32mp131.dtsi:979:4-979:47 */
+			status = "okay"; /* stm32mp135f-dk.dts:214:2-214:18 */
+			phandle = <0x1e>; /* <no-file>:<no-line> */
+
+			cs_etf: etf@50092000 { /* stm32mp131.dtsi:982:25-1005:6, stm32mp135f-dk.dts:201:9-203:3 */
+				compatible = "arm,coresight-tmc", "arm,primecell"; /* stm32mp131.dtsi:983:5-983:55 */
+				reg = <0x50092000 0x1000>; /* stm32mp131.dtsi:984:5-984:31 */
+				clocks = <&rcc 0x24>; /* stm32mp131.dtsi:985:5-985:24 */
+				clock-names = "apb_pclk"; /* stm32mp131.dtsi:986:5-986:30 */
+				access-controllers = <&dbg_bus 0x00>; /* stm32mp131.dtsi:987:5-987:39 */
+				status = "okay"; /* stm32mp135f-dk.dts:202:2-202:18 */
+
+				in-ports { /* stm32mp131.dtsi:990:14-996:7 */
+
+					port { /* stm32mp131.dtsi:991:11-995:8 */
+
+						etf_in_port: endpoint { /* stm32mp131.dtsi:992:29-994:9 */
+							remote-endpoint = <&etm0_out_port>; /* stm32mp131.dtsi:993:8-993:43 */
+							phandle = <0x23>; /* <no-file>:<no-line> */
+						}; /* stm32mp131.dtsi:992:29-994:9 */
+					}; /* stm32mp131.dtsi:991:11-995:8 */
+				}; /* stm32mp131.dtsi:990:14-996:7 */
+
+				out-ports { /* stm32mp131.dtsi:998:15-1004:7 */
+
+					port { /* stm32mp131.dtsi:999:11-1003:8 */
+
+						etf_out_port: endpoint { /* stm32mp131.dtsi:1000:30-1002:9 */
+							remote-endpoint = <&tpiu_in_port>; /* stm32mp131.dtsi:1001:8-1001:42 */
+							phandle = <0x21>; /* <no-file>:<no-line> */
+						}; /* stm32mp131.dtsi:1000:30-1002:9 */
+					}; /* stm32mp131.dtsi:999:11-1003:8 */
+				}; /* stm32mp131.dtsi:998:15-1004:7 */
+			}; /* stm32mp131.dtsi:982:25-1005:6, stm32mp135f-dk.dts:201:9-203:3 */
+
+			cs_tpiu: tpiu@50093000 { /* stm32mp131.dtsi:1007:27-1022:6, stm32mp135f-dk.dts:209:10-211:3 */
+				compatible = "arm,coresight-tpiu", "arm,primecell"; /* stm32mp131.dtsi:1008:5-1008:56 */
+				reg = <0x50093000 0x1000>; /* stm32mp131.dtsi:1009:5-1009:31 */
+				clocks = <&rcc 0x24>, <&rcc 0x25>; /* stm32mp131.dtsi:1010:5-1010:35 */
+				clock-names = "apb_pclk", "atclk"; /* stm32mp131.dtsi:1011:5-1011:39 */
+				access-controllers = <&dbg_bus 0x00>; /* stm32mp131.dtsi:1012:5-1012:39 */
+				status = "okay"; /* stm32mp135f-dk.dts:210:2-210:18 */
+
+				in-ports { /* stm32mp131.dtsi:1015:14-1021:7 */
+
+					port { /* stm32mp131.dtsi:1016:11-1020:8 */
+
+						tpiu_in_port: endpoint { /* stm32mp131.dtsi:1017:30-1019:9 */
+							remote-endpoint = <&etf_out_port>; /* stm32mp131.dtsi:1018:8-1018:42 */
+							phandle = <0x20>; /* <no-file>:<no-line> */
+						}; /* stm32mp131.dtsi:1017:30-1019:9 */
+					}; /* stm32mp131.dtsi:1016:11-1020:8 */
+				}; /* stm32mp131.dtsi:1015:14-1021:7 */
+			}; /* stm32mp131.dtsi:1007:27-1022:6, stm32mp135f-dk.dts:209:10-211:3 */
+
+			cs_cti_trace: cti@50094000 { /* stm32mp131.dtsi:1024:31-1031:6, stm32mp135f-dk.dts:193:15-195:3 */
+				compatible = "arm,coresight-cti", "arm,primecell"; /* stm32mp131.dtsi:1025:5-1025:55 */
+				reg = <0x50094000 0x1000>; /* stm32mp131.dtsi:1026:5-1026:31 */
+				clocks = <&rcc 0x24>; /* stm32mp131.dtsi:1027:5-1027:24 */
+				clock-names = "apb_pclk"; /* stm32mp131.dtsi:1028:5-1028:30 */
+				access-controllers = <&dbg_bus 0x00>; /* stm32mp131.dtsi:1029:5-1029:39 */
+				status = "okay"; /* stm32mp135f-dk.dts:194:2-194:18 */
+			}; /* stm32mp131.dtsi:1024:31-1031:6, stm32mp135f-dk.dts:193:15-195:3 */
+
+			cs_cti_cpu0: cti@500d8000 { /* stm32mp131.dtsi:1033:30-1068:6, stm32mp135f-dk.dts:197:14-199:3 */
+				compatible = "arm,coresight-cti", "arm,primecell"; /* stm32mp131.dtsi:1034:5-1034:55 */
+				reg = <0x500d8000 0x1000>; /* stm32mp131.dtsi:1035:5-1035:31 */
+				clocks = <&rcc 0x24>; /* stm32mp131.dtsi:1036:5-1036:24 */
+				clock-names = "apb_pclk"; /* stm32mp131.dtsi:1037:5-1037:30 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1038:5-1038:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1039:5-1039:23 */
+				access-controllers = <&dbg_bus 0x00>; /* stm32mp131.dtsi:1040:5-1040:39 */
+				status = "okay"; /* stm32mp135f-dk.dts:198:2-198:18 */
+
+				trig-conns@0 { /* stm32mp131.dtsi:1043:18-1053:7 */
+					reg = <0x00>; /* stm32mp131.dtsi:1044:6-1044:16 */
+					arm,trig-in-sigs = <0x00 0x04 0x05>; /* stm32mp131.dtsi:1045:6-1045:33 */
+					arm,trig-in-types = <0x09 0x00 0x00>; /* stm32mp131.dtsi:1046:6-1048:16 */
+					arm,trig-out-sigs = <0x00 0x07>; /* stm32mp131.dtsi:1049:6-1049:32 */
+					arm,trig-out-types = <0x05 0x06>; /* stm32mp131.dtsi:1050:6-1051:17 */
+					cpu = <&cpu0>; /* stm32mp131.dtsi:1052:6-1052:20 */
+				}; /* stm32mp131.dtsi:1043:18-1053:7 */
+
+				trig-conns@2 { /* stm32mp131.dtsi:1055:18-1067:7 */
+					reg = <0x02>; /* stm32mp131.dtsi:1056:6-1056:16 */
+					arm,trig-in-sigs = <0x02 0x03 0x06>; /* stm32mp131.dtsi:1057:6-1057:33 */
+					arm,trig-in-types = <0x0a 0x0a 0x0a>; /* stm32mp131.dtsi:1058:6-1060:17 */
+					arm,trig-out-sigs = <0x01 0x02 0x03 0x04>; /* stm32mp131.dtsi:1061:6-1061:36 */
+					arm,trig-out-types = <0x0b 0x0b 0x0b 0x0b>; /* stm32mp131.dtsi:1062:6-1065:18 */
+					arm,cs-dev-assoc = <&cs_etm0>; /* stm32mp131.dtsi:1066:6-1066:36 */
+				}; /* stm32mp131.dtsi:1055:18-1067:7 */
+			}; /* stm32mp131.dtsi:1033:30-1068:6, stm32mp135f-dk.dts:197:14-199:3 */
+
+			cs_etm0: etm@500dc000 { /* stm32mp131.dtsi:1070:26-1086:6, stm32mp135f-dk.dts:205:10-207:3 */
+				compatible = "arm,coresight-etm3x", "arm,primecell"; /* stm32mp131.dtsi:1071:5-1071:57 */
+				reg = <0x500dc000 0x1000>; /* stm32mp131.dtsi:1072:5-1072:31 */
+				cpu = <&cpu0>; /* stm32mp131.dtsi:1073:5-1073:19 */
+				clocks = <&rcc 0x24>, <&rcc 0x25>; /* stm32mp131.dtsi:1074:5-1074:35 */
+				clock-names = "apb_pclk", "atclk"; /* stm32mp131.dtsi:1075:5-1075:39 */
+				access-controllers = <&dbg_bus 0x00>; /* stm32mp131.dtsi:1076:5-1076:39 */
+				status = "okay"; /* stm32mp135f-dk.dts:206:2-206:18 */
+				phandle = <0x22>; /* <no-file>:<no-line> */
+
+				out-ports { /* stm32mp131.dtsi:1079:15-1085:7 */
+
+					port { /* stm32mp131.dtsi:1080:11-1084:8 */
+
+						etm0_out_port: endpoint { /* stm32mp131.dtsi:1081:31-1083:9 */
+							remote-endpoint = <&etf_in_port>; /* stm32mp131.dtsi:1082:8-1082:41 */
+							phandle = <0x1f>; /* <no-file>:<no-line> */
+						}; /* stm32mp131.dtsi:1081:31-1083:9 */
+					}; /* stm32mp131.dtsi:1080:11-1084:8 */
+				}; /* stm32mp131.dtsi:1079:15-1085:7 */
+			}; /* stm32mp131.dtsi:1070:26-1086:6, stm32mp135f-dk.dts:205:10-207:3 */
+		}; /* stm32mp131.dtsi:974:25-1087:5, stm32mp135f-dk.dts:213:10-215:3 */
+
+		mdma: dma-controller@58000000 { /* stm32mp131.dtsi:1089:33-1097:5 */
+			compatible = "st,stm32h7-mdma"; /* stm32mp131.dtsi:1090:4-1090:35 */
+			reg = <0x58000000 0x1000>; /* stm32mp131.dtsi:1091:4-1091:30 */
+			interrupts = <0x00 0x6b 0x04>; /* stm32mp131.dtsi:1092:4-1092:27 */
+			clocks = <&rcc 0x45>; /* stm32mp131.dtsi:1093:4-1093:23 */
+			#dma-cells = <0x05>; /* stm32mp131.dtsi:1094:4-1094:21 */
+			dma-channels = <0x20>; /* stm32mp131.dtsi:1095:4-1095:24 */
+			dma-requests = <0x30>; /* stm32mp131.dtsi:1096:4-1096:24 */
+			phandle = <0x45>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:1089:33-1097:5 */
+
+		crc1: crc@58009000 { /* stm32mp131.dtsi:1099:22-1104:5, stm32mp135f-dk.dts:185:7-187:3 */
+			compatible = "st,stm32f7-crc"; /* stm32mp131.dtsi:1100:4-1100:34 */
+			reg = <0x58009000 0x400>; /* stm32mp131.dtsi:1101:4-1101:29 */
+			clocks = <&rcc 0x46>; /* stm32mp131.dtsi:1102:4-1102:23 */
+			status = "okay"; /* stm32mp135f-dk.dts:186:2-186:18 */
+		}; /* stm32mp131.dtsi:1099:22-1104:5, stm32mp135f-dk.dts:185:7-187:3 */
+
+		usbh_ohci: usb@5800c000 { /* stm32mp131.dtsi:1106:27-1113:5 */
+			compatible = "generic-ohci"; /* stm32mp131.dtsi:1107:4-1107:32 */
+			reg = <0x5800c000 0x1000>; /* stm32mp131.dtsi:1108:4-1108:30 */
+			clocks = <&usbphyc>, <&rcc 0x47>; /* stm32mp131.dtsi:1109:4-1109:35 */
+			resets = <&rcc 0x3798>; /* stm32mp131.dtsi:1110:4-1110:26 */
+			interrupts = <0x00 0x4b 0x04>; /* stm32mp131.dtsi:1111:4-1111:26 */
+			status = "disabled"; /* stm32mp131.dtsi:1112:4-1112:24 */
+			phandle = <0x25>; /* <no-file>:<no-line> */
+		}; /* stm32mp131.dtsi:1106:27-1113:5 */
+
+		usbh_ehci: usb@5800d000 { /* stm32mp131.dtsi:1115:27-1123:5, stm32mp135f-dk.dts:621:12-633:3 */
+			compatible = "generic-ehci"; /* stm32mp131.dtsi:1116:4-1116:32 */
+			reg = <0x5800d000 0x1000>; /* stm32mp131.dtsi:1117:4-1117:30 */
+			clocks = <&usbphyc>, <&rcc 0x47>; /* stm32mp131.dtsi:1118:4-1118:35 */
+			resets = <&rcc 0x3798>; /* stm32mp131.dtsi:1119:4-1119:26 */
+			interrupts = <0x00 0x4c 0x04>; /* stm32mp131.dtsi:1120:4-1120:26 */
+			companion = <&usbh_ohci>; /* stm32mp131.dtsi:1121:4-1121:29 */
+			status = "okay"; /* stm32mp135f-dk.dts:623:2-623:18 */
+			phys = <&usbphyc_port0>; /* stm32mp135f-dk.dts:622:2-622:26 */
+			#address-cells = <0x01>; /* stm32mp135f-dk.dts:624:2-624:23 */
+			#size-cells = <0x00>; /* stm32mp135f-dk.dts:625:2-625:20 */
+
+			hub@1 { /* stm32mp135f-dk.dts:627:8-632:4 */
+				compatible = "usb424,2514"; /* stm32mp135f-dk.dts:628:3-628:30 */
+				reg = <0x01>; /* stm32mp135f-dk.dts:629:3-629:13 */
+				vdd-supply = <&scmi_v3v3_sw>; /* stm32mp135f-dk.dts:630:3-630:32 */
+				vdda-supply = <&scmi_v3v3_sw>; /* stm32mp135f-dk.dts:631:3-631:33 */
+			}; /* stm32mp135f-dk.dts:627:8-632:4 */
+		}; /* stm32mp131.dtsi:1115:27-1123:5, stm32mp135f-dk.dts:621:12-633:3 */
+
+		iwdg2: watchdog@5a002000 { /* stm32mp131.dtsi:1125:28-1132:5, stm32mp135f-dk.dts:389:8-392:3 */
+			compatible = "st,stm32mp1-iwdg"; /* stm32mp131.dtsi:1126:4-1126:36 */
+			reg = <0x5a002000 0x400>; /* stm32mp131.dtsi:1127:4-1127:29 */
+			interrupts = <0x00 0x7f 0x04>; /* stm32mp131.dtsi:1128:4-1128:27 */
+			clocks = <&rcc 0x2d>, <&scmi_clk 0x04>; /* stm32mp131.dtsi:1129:4-1129:38 */
+			clock-names = "pclk", "lsi"; /* stm32mp131.dtsi:1130:4-1130:32 */
+			status = "okay"; /* stm32mp135f-dk.dts:391:2-391:18 */
+			timeout-sec = <0x20>; /* stm32mp135f-dk.dts:390:2-390:21 */
+		}; /* stm32mp131.dtsi:1125:28-1132:5, stm32mp135f-dk.dts:389:8-392:3 */
+
+		rtc: rtc@5c004000 { /* stm32mp131.dtsi:1134:21-1142:5, stm32mp135f-dk.dts:407:6-416:3 */
+			compatible = "st,stm32mp1-rtc"; /* stm32mp131.dtsi:1135:4-1135:35 */
+			reg = <0x5c004000 0x400>; /* stm32mp131.dtsi:1136:4-1136:29 */
+			interrupts-extended = <&exti 0x13 0x04>; /* stm32mp131.dtsi:1137:4-1137:39 */
+			clocks = <&scmi_clk 0x1c>, <&scmi_clk 0x1b>; /* stm32mp131.dtsi:1138:4-1139:21 */
+			clock-names = "pclk", "rtc_ck"; /* stm32mp131.dtsi:1140:4-1140:35 */
+			status = "okay"; /* stm32mp135f-dk.dts:410:2-410:18 */
+			pinctrl-names = "default"; /* stm32mp135f-dk.dts:408:2-408:28 */
+			pinctrl-0 = <&rtc_rsvd_pins_a>; /* stm32mp135f-dk.dts:409:2-409:33 */
+
+			rtc_lsco_pins_a: rtc-lsco-0 { /* stm32mp135f-dk.dts:412:30-415:4 */
+				pins = "out2_rmp"; /* stm32mp135f-dk.dts:413:3-413:21 */
+				function = "lsco"; /* stm32mp135f-dk.dts:414:3-414:21 */
+				phandle = <0x51>; /* <no-file>:<no-line> */
+			}; /* stm32mp135f-dk.dts:412:30-415:4 */
+		}; /* stm32mp131.dtsi:1134:21-1142:5, stm32mp135f-dk.dts:407:6-416:3 */
+
+		bsec: efuse@5c005000 { /* stm32mp131.dtsi:1144:24-1169:5 */
+			compatible = "st,stm32mp13-bsec"; /* stm32mp131.dtsi:1145:4-1145:37 */
+			reg = <0x5c005000 0x400>; /* stm32mp131.dtsi:1146:4-1146:29 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:1147:4-1147:25 */
+			#size-cells = <0x01>; /* stm32mp131.dtsi:1148:4-1148:22 */
+
+			part_number_otp: part_number_otp@4 { /* stm32mp131.dtsi:1150:39-1153:6 */
+				reg = <0x04 0x02>; /* stm32mp131.dtsi:1151:5-1151:21 */
+				bits = <0x00 0x0c>; /* stm32mp131.dtsi:1152:5-1152:19 */
+			}; /* stm32mp131.dtsi:1150:39-1153:6 */
+
+			vrefint: vrefin-cal@52 { /* stm32mp131.dtsi:1154:27-1156:6 */
+				reg = <0x52 0x02>; /* stm32mp131.dtsi:1155:5-1155:22 */
+				phandle = <0x2b>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1154:27-1156:6 */
+
+			ts_cal1: calib@5c { /* stm32mp131.dtsi:1157:22-1159:6 */
+				reg = <0x5c 0x02>; /* stm32mp131.dtsi:1158:5-1158:22 */
+			}; /* stm32mp131.dtsi:1157:22-1159:6 */
+
+			ts_cal2: calib@5e { /* stm32mp131.dtsi:1160:22-1162:6 */
+				reg = <0x5e 0x02>; /* stm32mp131.dtsi:1161:5-1161:22 */
+			}; /* stm32mp131.dtsi:1160:22-1162:6 */
+
+			ethernet_mac1_address: mac1@e4 { /* stm32mp131.dtsi:1163:35-1165:6 */
+				reg = <0xe4 0x06>; /* stm32mp131.dtsi:1164:5-1164:22 */
+				phandle = <0x53>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1163:35-1165:6 */
+
+			ethernet_mac2_address: mac2@ea { /* stm32mp131.dtsi:1166:35-1168:6 */
+				reg = <0xea 0x06>; /* stm32mp131.dtsi:1167:5-1167:22 */
+				phandle = <0x5e>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1166:35-1168:6 */
+		}; /* stm32mp131.dtsi:1144:24-1169:5 */
+
+		etzpc: bus@5c007000 { /* stm32mp131.dtsi:1171:23-1799:5, stm32mp133.dtsi:39:8-108:3, stm32mp135.dtsi:9:8-34:3, stm32mp13xf.dtsi:7:8-17:3 */
+			compatible = "st,stm32-etzpc", "simple-bus"; /* stm32mp131.dtsi:1172:4-1172:48 */
+			reg = <0x5c007000 0x400>; /* stm32mp131.dtsi:1173:4-1173:29 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:1174:4-1174:25 */
+			#size-cells = <0x01>; /* stm32mp131.dtsi:1175:4-1175:22 */
+			#access-controller-cells = <0x01>; /* stm32mp131.dtsi:1176:4-1176:35 */
+			ranges; /* stm32mp131.dtsi:1177:4-1177:11 */
+			phandle = <0x29>; /* <no-file>:<no-line> */
+
+			adc_2: adc@48004000 { /* stm32mp131.dtsi:1179:24-1223:6 */
+				compatible = "st,stm32mp13-adc-core"; /* stm32mp131.dtsi:1180:5-1180:42 */
+				reg = <0x48004000 0x400>; /* stm32mp131.dtsi:1181:5-1181:30 */
+				interrupts = <0x00 0x13 0x04>; /* stm32mp131.dtsi:1182:5-1182:27 */
+				clocks = <&rcc 0x9f>, <&rcc 0x58>; /* stm32mp131.dtsi:1183:5-1183:36 */
+				clock-names = "bus", "adc"; /* stm32mp131.dtsi:1184:5-1184:32 */
+				interrupt-controller; /* stm32mp131.dtsi:1185:5-1185:26 */
+				#interrupt-cells = <0x01>; /* stm32mp131.dtsi:1186:5-1186:28 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1187:5-1187:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1188:5-1188:23 */
+				access-controllers = <&etzpc 0x21>; /* stm32mp131.dtsi:1189:5-1189:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1190:5-1190:25 */
+				phandle = <0x2a>; /* <no-file>:<no-line> */
+
+				adc2: adc@0 { /* stm32mp131.dtsi:1192:17-1222:7 */
+					compatible = "st,stm32mp13-adc"; /* stm32mp131.dtsi:1193:6-1193:38 */
+					#io-channel-cells = <0x01>; /* stm32mp131.dtsi:1194:6-1194:30 */
+					#address-cells = <0x01>; /* stm32mp131.dtsi:1195:6-1195:27 */
+					#size-cells = <0x00>; /* stm32mp131.dtsi:1196:6-1196:24 */
+					reg = <0x00>; /* stm32mp131.dtsi:1197:6-1197:18 */
+					interrupt-parent = <&adc_2>; /* stm32mp131.dtsi:1198:6-1198:34 */
+					interrupts = <0x00>; /* stm32mp131.dtsi:1199:6-1199:23 */
+					dmas = <&dmamux1 0x0a 0x400 0x80000001>; /* stm32mp131.dtsi:1200:6-1200:44 */
+					dma-names = "rx"; /* stm32mp131.dtsi:1201:6-1201:23 */
+					nvmem-cells = <&vrefint>; /* stm32mp131.dtsi:1202:6-1202:31 */
+					nvmem-cell-names = "vrefint"; /* stm32mp131.dtsi:1203:6-1203:35 */
+					status = "disabled"; /* stm32mp131.dtsi:1204:6-1204:26 */
+
+					channel@13 { /* stm32mp131.dtsi:1206:17-1209:8 */
+						reg = <0x0d>; /* stm32mp131.dtsi:1207:7-1207:18 */
+						label = "vrefint"; /* stm32mp131.dtsi:1208:7-1208:25 */
+					}; /* stm32mp131.dtsi:1206:17-1209:8 */
+
+					channel@14 { /* stm32mp131.dtsi:1210:17-1213:8 */
+						reg = <0x0e>; /* stm32mp131.dtsi:1211:7-1211:18 */
+						label = "vddcore"; /* stm32mp131.dtsi:1212:7-1212:25 */
+					}; /* stm32mp131.dtsi:1210:17-1213:8 */
+
+					channel@16 { /* stm32mp131.dtsi:1214:17-1217:8 */
+						reg = <0x10>; /* stm32mp131.dtsi:1215:7-1215:18 */
+						label = "vddcpu"; /* stm32mp131.dtsi:1216:7-1216:24 */
+					}; /* stm32mp131.dtsi:1214:17-1217:8 */
+
+					channel@17 { /* stm32mp131.dtsi:1218:17-1221:8 */
+						reg = <0x11>; /* stm32mp131.dtsi:1219:7-1219:18 */
+						label = "vddq_ddr"; /* stm32mp131.dtsi:1220:7-1220:26 */
+					}; /* stm32mp131.dtsi:1218:17-1221:8 */
+				}; /* stm32mp131.dtsi:1192:17-1222:7 */
+			}; /* stm32mp131.dtsi:1179:24-1223:6 */
+
+			usbotg_hs: usb@49000000 { /* stm32mp131.dtsi:1225:28-1241:6, stm32mp135f-dk.dts:635:12-646:3 */
+				compatible = "st,stm32mp15-hsotg", "snps,dwc2"; /* stm32mp131.dtsi:1226:5-1226:52 */
+				reg = <0x49000000 0x40000>; /* stm32mp131.dtsi:1227:5-1227:32 */
+				clocks = <&rcc 0x89>; /* stm32mp131.dtsi:1228:5-1228:25 */
+				clock-names = "otg"; /* stm32mp131.dtsi:1229:5-1229:25 */
+				resets = <&rcc 0x3688>; /* stm32mp131.dtsi:1230:5-1230:27 */
+				reset-names = "dwc2"; /* stm32mp131.dtsi:1231:5-1231:26 */
+				interrupts = <0x00 0x60 0x04>; /* stm32mp131.dtsi:1232:5-1232:27 */
+				g-rx-fifo-size = <0x200>; /* stm32mp131.dtsi:1233:5-1233:28 */
+				g-np-tx-fifo-size = <0x20>; /* stm32mp131.dtsi:1234:5-1234:30 */
+				g-tx-fifo-size = <0x100 0x10 0x10 0x10 0x10 0x10 0x10 0x10>; /* stm32mp131.dtsi:1235:5-1235:49 */
+				dr_mode = "otg"; /* stm32mp131.dtsi:1236:5-1236:21 */
+				otg-rev = <0x200>; /* stm32mp131.dtsi:1237:5-1237:23 */
+				usb33d-supply = <&scmi_usb33>; /* stm32mp131.dtsi:1238:5-1238:35 */
+				access-controllers = <&etzpc 0x22>; /* stm32mp131.dtsi:1239:5-1239:38 */
+				status = "okay"; /* stm32mp135f-dk.dts:640:2-640:18 */
+				phys = <&usbphyc_port1 0x00>; /* stm32mp135f-dk.dts:637:2-637:28 */
+				phy-names = "usb2-phy"; /* stm32mp135f-dk.dts:638:2-638:25 */
+				usb-role-switch; /* stm32mp135f-dk.dts:639:2-639:18 */
+
+				port { /* stm32mp135f-dk.dts:641:7-645:4 */
+
+					usbotg_hs_ep: endpoint { /* stm32mp135f-dk.dts:642:26-644:5 */
+						remote-endpoint = <&con_usb_c_g0_ep>; /* stm32mp135f-dk.dts:643:4-643:41 */
+						phandle = <0x15>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:642:26-644:5 */
+				}; /* stm32mp135f-dk.dts:641:7-645:4 */
+			}; /* stm32mp131.dtsi:1225:28-1241:6, stm32mp135f-dk.dts:635:12-646:3 */
+
+			usart1: serial@4c000000 { /* stm32mp131.dtsi:1243:28-1255:6, stm32mp135f-dk.dts:592:9-600:3 */
+				compatible = "st,stm32h7-uart"; /* stm32mp131.dtsi:1244:5-1244:36 */
+				reg = <0x4c000000 0x400>; /* stm32mp131.dtsi:1245:5-1245:30 */
+				interrupts-extended = <&exti 0x1a 0x04>; /* stm32mp131.dtsi:1246:5-1246:40 */
+				clocks = <&rcc 0x7c>; /* stm32mp131.dtsi:1247:5-1247:25 */
+				resets = <&rcc 0x3640>; /* stm32mp131.dtsi:1248:5-1248:27 */
+				wakeup-source; /* stm32mp131.dtsi:1249:5-1249:19 */
+				dmas = <&dmamux1 0x29 0x400 0x05>, <&dmamux1 0x2a 0x400 0x01>; /* stm32mp131.dtsi:1250:5-1251:36 */
+				dma-names = "rx", "tx"; /* stm32mp131.dtsi:1252:5-1252:28 */
+				access-controllers = <&etzpc 0x10>; /* stm32mp131.dtsi:1253:5-1253:38 */
+				status = "disabled"; /* stm32mp135f-dk.dts:599:2-599:22 */
+				pinctrl-names = "default", "sleep", "idle"; /* stm32mp135f-dk.dts:593:2-593:45 */
+				pinctrl-0 = <&usart1_pins_a>; /* stm32mp135f-dk.dts:595:2-595:31 */
+				pinctrl-1 = <&usart1_sleep_pins_a>; /* stm32mp135f-dk.dts:596:2-596:37 */
+				pinctrl-2 = <&usart1_idle_pins_a>; /* stm32mp135f-dk.dts:597:2-597:36 */
+				uart-has-rtscts; /* stm32mp135f-dk.dts:598:2-598:18 */
+			}; /* stm32mp131.dtsi:1243:28-1255:6, stm32mp135f-dk.dts:592:9-600:3 */
+
+			usart2: serial@4c001000 { /* stm32mp131.dtsi:1257:28-1269:6, stm32mp135f-dk.dts:603:9-619:3 */
+				compatible = "st,stm32h7-uart"; /* stm32mp131.dtsi:1258:5-1258:36 */
+				reg = <0x4c001000 0x400>; /* stm32mp131.dtsi:1259:5-1259:30 */
+				interrupts-extended = <&exti 0x1b 0x04>; /* stm32mp131.dtsi:1260:5-1260:40 */
+				clocks = <&rcc 0x7d>; /* stm32mp131.dtsi:1261:5-1261:25 */
+				resets = <&rcc 0x3641>; /* stm32mp131.dtsi:1262:5-1262:27 */
+				wakeup-source; /* stm32mp131.dtsi:1263:5-1263:19 */
+				dmas = <&dmamux1 0x2b 0x400 0x05>, <&dmamux1 0x2c 0x400 0x01>; /* stm32mp131.dtsi:1264:5-1265:36 */
+				dma-names = "rx", "tx"; /* stm32mp131.dtsi:1266:5-1266:28 */
+				access-controllers = <&etzpc 0x11>; /* stm32mp131.dtsi:1267:5-1267:38 */
+				status = "okay"; /* stm32mp135f-dk.dts:610:2-610:18 */
+				pinctrl-names = "default", "sleep", "idle"; /* stm32mp135f-dk.dts:604:2-604:45 */
+				pinctrl-0 = <&usart2_pins_a>; /* stm32mp135f-dk.dts:606:2-606:31 */
+				pinctrl-1 = <&usart2_sleep_pins_a>; /* stm32mp135f-dk.dts:607:2-607:37 */
+				pinctrl-2 = <&usart2_idle_pins_a>; /* stm32mp135f-dk.dts:608:2-608:36 */
+				uart-has-rtscts; /* stm32mp135f-dk.dts:609:2-609:18 */
+
+				bluetooth { /* stm32mp135f-dk.dts:612:12-618:4 */
+					shutdown-gpios = <&mcp23017 0x0d 0x00>; /* stm32mp135f-dk.dts:613:3-613:37 */
+					compatible = "brcm,bcm43438-bt"; /* stm32mp135f-dk.dts:614:3-614:35 */
+					max-speed = <0x2dc6c0>; /* stm32mp135f-dk.dts:615:3-615:25 */
+					vbat-supply = <&v3v3_ao>; /* stm32mp135f-dk.dts:616:3-616:28 */
+					vddio-supply = <&v3v3_ao>; /* stm32mp135f-dk.dts:617:3-617:29 */
+				}; /* stm32mp135f-dk.dts:612:12-618:4 */
+			}; /* stm32mp131.dtsi:1257:28-1269:6, stm32mp135f-dk.dts:603:9-619:3 */
+
+			i2s4: audio-controller@4c002000 { /* stm32mp131.dtsi:1271:36-1281:6 */
+				compatible = "st,stm32h7-i2s"; /* stm32mp131.dtsi:1272:5-1272:35 */
+				reg = <0x4c002000 0x400>; /* stm32mp131.dtsi:1273:5-1273:30 */
+				#sound-dai-cells = <0x00>; /* stm32mp131.dtsi:1274:5-1274:28 */
+				interrupts = <0x00 0x55 0x04>; /* stm32mp131.dtsi:1275:5-1275:27 */
+				dmas = <&dmamux1 0x53 0x400 0x01>, <&dmamux1 0x54 0x400 0x01>; /* stm32mp131.dtsi:1276:5-1277:37 */
+				dma-names = "rx", "tx"; /* stm32mp131.dtsi:1278:5-1278:28 */
+				access-controllers = <&etzpc 0x0d>; /* stm32mp131.dtsi:1279:5-1279:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1280:5-1280:25 */
+			}; /* stm32mp131.dtsi:1271:36-1281:6 */
+
+			spi4: spi@4c002000 { /* stm32mp131.dtsi:1283:23-1296:6 */
+				compatible = "st,stm32h7-spi"; /* stm32mp131.dtsi:1284:5-1284:35 */
+				reg = <0x4c002000 0x400>; /* stm32mp131.dtsi:1285:5-1285:30 */
+				interrupts = <0x00 0x55 0x04>; /* stm32mp131.dtsi:1286:5-1286:27 */
+				clocks = <&rcc 0x62>; /* stm32mp131.dtsi:1287:5-1287:24 */
+				resets = <&rcc 0x3642>; /* stm32mp131.dtsi:1288:5-1288:27 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1289:5-1289:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1290:5-1290:23 */
+				dmas = <&dmamux1 0x53 0x400 0x01>, <&dmamux1 0x54 0x400 0x01>; /* stm32mp131.dtsi:1291:5-1292:37 */
+				dma-names = "rx", "tx"; /* stm32mp131.dtsi:1293:5-1293:28 */
+				access-controllers = <&etzpc 0x12>; /* stm32mp131.dtsi:1294:5-1294:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1295:5-1295:25 */
+			}; /* stm32mp131.dtsi:1283:23-1296:6 */
+
+			spi5: spi@4c003000 { /* stm32mp131.dtsi:1298:23-1311:6, stm32mp135f-dk.dts:478:7-483:3 */
+				compatible = "st,stm32h7-spi"; /* stm32mp131.dtsi:1299:5-1299:35 */
+				reg = <0x4c003000 0x400>; /* stm32mp131.dtsi:1300:5-1300:30 */
+				interrupts = <0x00 0x56 0x04>; /* stm32mp131.dtsi:1301:5-1301:27 */
+				clocks = <&rcc 0x63>; /* stm32mp131.dtsi:1302:5-1302:24 */
+				resets = <&rcc 0x3643>; /* stm32mp131.dtsi:1303:5-1303:27 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1304:5-1304:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1305:5-1305:23 */
+				dmas = <&dmamux1 0x55 0x400 0x01>, <&dmamux1 0x56 0x400 0x01>; /* stm32mp131.dtsi:1306:5-1307:37 */
+				dma-names = "rx", "tx"; /* stm32mp131.dtsi:1308:5-1308:28 */
+				access-controllers = <&etzpc 0x13>; /* stm32mp131.dtsi:1309:5-1309:38 */
+				status = "disabled"; /* stm32mp135f-dk.dts:482:2-482:22 */
+				pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:479:2-479:37 */
+				pinctrl-0 = <&spi5_pins_a>; /* stm32mp135f-dk.dts:480:2-480:29 */
+				pinctrl-1 = <&spi5_sleep_pins_a>; /* stm32mp135f-dk.dts:481:2-481:35 */
+			}; /* stm32mp131.dtsi:1298:23-1311:6, stm32mp135f-dk.dts:478:7-483:3 */
+
+			i2c3: i2c@4c004000 { /* stm32mp131.dtsi:1313:23-1331:6 */
+				compatible = "st,stm32mp13-i2c"; /* stm32mp131.dtsi:1314:5-1314:37 */
+				reg = <0x4c004000 0x400>; /* stm32mp131.dtsi:1315:5-1315:30 */
+				interrupt-names = "event", "error"; /* stm32mp131.dtsi:1316:5-1316:40 */
+				interrupts-extended = <&exti 0x17 0x04>, <&intc 0x00 0x4a 0x04>; /* stm32mp131.dtsi:1317:5-1318:28 */
+				clocks = <&rcc 0x66>; /* stm32mp131.dtsi:1319:5-1319:25 */
+				resets = <&rcc 0x3644>; /* stm32mp131.dtsi:1320:5-1320:27 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1321:5-1321:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1322:5-1322:23 */
+				dmas = <&dmamux1 0x49 0x400 0x01>, <&dmamux1 0x4a 0x400 0x01>; /* stm32mp131.dtsi:1323:5-1324:36 */
+				dma-names = "rx", "tx"; /* stm32mp131.dtsi:1325:5-1325:28 */
+				st,syscfg-fmp = <&syscfg 0x04 0x04>; /* stm32mp131.dtsi:1326:5-1326:39 */
+				wakeup-source; /* stm32mp131.dtsi:1327:5-1327:19 */
+				i2c-analog-filter; /* stm32mp131.dtsi:1328:5-1328:23 */
+				access-controllers = <&etzpc 0x14>; /* stm32mp131.dtsi:1329:5-1329:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1330:5-1330:25 */
+			}; /* stm32mp131.dtsi:1313:23-1331:6 */
+
+			i2c4: i2c@4c005000 { /* stm32mp131.dtsi:1333:23-1351:6 */
+				compatible = "st,stm32mp13-i2c"; /* stm32mp131.dtsi:1334:5-1334:37 */
+				reg = <0x4c005000 0x400>; /* stm32mp131.dtsi:1335:5-1335:30 */
+				interrupt-names = "event", "error"; /* stm32mp131.dtsi:1336:5-1336:40 */
+				interrupts-extended = <&exti 0x18 0x04>, <&intc 0x00 0x5e 0x04>; /* stm32mp131.dtsi:1337:5-1338:28 */
+				clocks = <&rcc 0x67>; /* stm32mp131.dtsi:1339:5-1339:25 */
+				resets = <&rcc 0x3645>; /* stm32mp131.dtsi:1340:5-1340:27 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1341:5-1341:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1342:5-1342:23 */
+				dmas = <&dmamux1 0x4b 0x400 0x01>, <&dmamux1 0x4c 0x400 0x01>; /* stm32mp131.dtsi:1343:5-1344:36 */
+				dma-names = "rx", "tx"; /* stm32mp131.dtsi:1345:5-1345:28 */
+				st,syscfg-fmp = <&syscfg 0x04 0x08>; /* stm32mp131.dtsi:1346:5-1346:39 */
+				wakeup-source; /* stm32mp131.dtsi:1347:5-1347:19 */
+				i2c-analog-filter; /* stm32mp131.dtsi:1348:5-1348:23 */
+				access-controllers = <&etzpc 0x15>; /* stm32mp131.dtsi:1349:5-1349:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1350:5-1350:25 */
+			}; /* stm32mp131.dtsi:1333:23-1351:6 */
+
+			i2c5: i2c@4c006000 { /* stm32mp131.dtsi:1353:23-1371:6, stm32mp135f-dk.dts:306:7-387:3 */
+				compatible = "st,stm32mp13-i2c"; /* stm32mp131.dtsi:1354:5-1354:37 */
+				reg = <0x4c006000 0x400>; /* stm32mp131.dtsi:1355:5-1355:30 */
+				interrupt-names = "event", "error"; /* stm32mp131.dtsi:1356:5-1356:40 */
+				interrupts-extended = <&exti 0x19 0x04>, <&intc 0x00 0x73 0x04>; /* stm32mp131.dtsi:1357:5-1358:29 */
+				clocks = <&rcc 0x68>; /* stm32mp131.dtsi:1359:5-1359:25 */
+				resets = <&rcc 0x3646>; /* stm32mp131.dtsi:1360:5-1360:27 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1361:5-1361:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1362:5-1362:23 */
+				st,syscfg-fmp = <&syscfg 0x04 0x10>; /* stm32mp131.dtsi:1366:5-1366:40 */
+				wakeup-source; /* stm32mp131.dtsi:1367:5-1367:19 */
+				i2c-analog-filter; /* stm32mp131.dtsi:1368:5-1368:23 */
+				access-controllers = <&etzpc 0x16>; /* stm32mp131.dtsi:1369:5-1369:38 */
+				status = "okay"; /* stm32mp135f-dk.dts:313:2-313:18 */
+				pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:307:2-307:37 */
+				pinctrl-0 = <&i2c5_pins_a>; /* stm32mp135f-dk.dts:308:2-308:29 */
+				pinctrl-1 = <&i2c5_sleep_pins_a>; /* stm32mp135f-dk.dts:309:2-309:35 */
+				i2c-scl-rising-time-ns = <0xaa>; /* stm32mp135f-dk.dts:310:2-310:33 */
+				i2c-scl-falling-time-ns = <0x05>; /* stm32mp135f-dk.dts:311:2-311:32 */
+				clock-frequency = <0x61a80>; /* stm32mp135f-dk.dts:312:2-312:29 */
+
+				stmipi: csi2rx@14 { /* stm32mp135f-dk.dts:318:20-352:4 */
+					compatible = "st,st-mipid02"; /* stm32mp135f-dk.dts:319:3-319:32 */
+					reg = <0x14>; /* stm32mp135f-dk.dts:320:3-320:16 */
+					clocks = <&clk_mco1>; /* stm32mp135f-dk.dts:321:3-321:24 */
+					clock-names = "xclk"; /* stm32mp135f-dk.dts:322:3-322:24 */
+					VDDE-supply = <&scmi_v1v8_periph>; /* stm32mp135f-dk.dts:323:3-323:37 */
+					VDDIN-supply = <&scmi_v1v8_periph>; /* stm32mp135f-dk.dts:324:3-324:38 */
+					reset-gpios = <&mcp23017 0x02 0x01>; /* stm32mp135f-dk.dts:325:3-325:39 */
+					status = "okay"; /* stm32mp135f-dk.dts:326:3-326:19 */
+
+					ports { /* stm32mp135f-dk.dts:328:9-351:5 */
+						#address-cells = <0x01>; /* stm32mp135f-dk.dts:329:4-329:25 */
+						#size-cells = <0x00>; /* stm32mp135f-dk.dts:330:4-330:22 */
+
+						port@0 { /* stm32mp135f-dk.dts:331:11-339:6 */
+							reg = <0x00>; /* stm32mp135f-dk.dts:332:5-332:15 */
+
+							mipid02_0: endpoint { /* stm32mp135f-dk.dts:334:25-338:7 */
+								data-lanes = <0x01 0x02>; /* stm32mp135f-dk.dts:335:6-335:25 */
+								lane-polarities = <0x00 0x00 0x00>; /* stm32mp135f-dk.dts:336:6-336:32 */
+								remote-endpoint = <&gc2145_ep>; /* stm32mp135f-dk.dts:337:6-337:37 */
+								phandle = <0x40>; /* <no-file>:<no-line> */
+							}; /* stm32mp135f-dk.dts:334:25-338:7 */
+						}; /* stm32mp135f-dk.dts:331:11-339:6 */
+
+						port@2 { /* stm32mp135f-dk.dts:340:11-350:6 */
+							reg = <0x02>; /* stm32mp135f-dk.dts:341:5-341:15 */
+
+							mipid02_2: endpoint { /* stm32mp135f-dk.dts:343:25-349:7 */
+								bus-width = <0x08>; /* stm32mp135f-dk.dts:344:6-344:22 */
+								hsync-active = <0x00>; /* stm32mp135f-dk.dts:345:6-345:25 */
+								vsync-active = <0x00>; /* stm32mp135f-dk.dts:346:6-346:25 */
+								pclk-sample = <0x00>; /* stm32mp135f-dk.dts:347:6-347:24 */
+								remote-endpoint = <&dcmipp_0>; /* stm32mp135f-dk.dts:348:6-348:36 */
+								phandle = <0x61>; /* <no-file>:<no-line> */
+							}; /* stm32mp135f-dk.dts:343:25-349:7 */
+						}; /* stm32mp135f-dk.dts:340:11-350:6 */
+					}; /* stm32mp135f-dk.dts:328:9-351:5 */
+				}; /* stm32mp135f-dk.dts:318:20-352:4 */
+
+				gc2145: camera@3c { /* stm32mp135f-dk.dts:354:20-372:4 */
+					compatible = "galaxycore,gc2145"; /* stm32mp135f-dk.dts:355:3-355:36 */
+					reg = <0x3c>; /* stm32mp135f-dk.dts:356:3-356:16 */
+					clocks = <&clk_ext_camera>; /* stm32mp135f-dk.dts:357:3-357:30 */
+					iovdd-supply = <&scmi_v3v3_sw>; /* stm32mp135f-dk.dts:358:3-358:34 */
+					avdd-supply = <&scmi_v3v3_sw>; /* stm32mp135f-dk.dts:359:3-359:33 */
+					dvdd-supply = <&scmi_v3v3_sw>; /* stm32mp135f-dk.dts:360:3-360:33 */
+					powerdown-gpios = <&mcp23017 0x03 0x01>; /* stm32mp135f-dk.dts:361:3-361:43 */
+					reset-gpios = <&mcp23017 0x04 0x01>; /* stm32mp135f-dk.dts:362:3-362:39 */
+					status = "okay"; /* stm32mp135f-dk.dts:363:3-363:19 */
+
+					port { /* stm32mp135f-dk.dts:365:8-371:5 */
+
+						gc2145_ep: endpoint { /* stm32mp135f-dk.dts:366:24-370:6 */
+							remote-endpoint = <&mipid02_0>; /* stm32mp135f-dk.dts:367:5-367:36 */
+							data-lanes = <0x01 0x02>; /* stm32mp135f-dk.dts:368:5-368:24 */
+							link-frequencies = /bits/ 64 <0x7270e00 0xb71b000 0xe4e1c00>; /* stm32mp135f-dk.dts:369:5-369:66 */
+							phandle = <0x3d>; /* <no-file>:<no-line> */
+						}; /* stm32mp135f-dk.dts:366:24-370:6 */
+					}; /* stm32mp135f-dk.dts:365:8-371:5 */
+				}; /* stm32mp135f-dk.dts:354:20-372:4 */
+
+				goodix: goodix-ts@5d { /* stm32mp135f-dk.dts:374:23-386:4 */
+					compatible = "goodix,gt911"; /* stm32mp135f-dk.dts:375:3-375:31 */
+					reg = <0x5d>; /* stm32mp135f-dk.dts:376:3-376:16 */
+					pinctrl-names = "default"; /* stm32mp135f-dk.dts:377:3-377:29 */
+					pinctrl-0 = <&goodix_pins_a>; /* stm32mp135f-dk.dts:378:3-378:32 */
+					interrupt-parent = <&gpiof>; /* stm32mp135f-dk.dts:379:3-379:31 */
+					interrupts = <0x05 0x02>; /* stm32mp135f-dk.dts:380:3-380:22 */
+					AVDD28-supply = <&scmi_v3v3_sw>; /* stm32mp135f-dk.dts:381:3-381:35 */
+					VDDIO-supply = <&scmi_v3v3_sw>; /* stm32mp135f-dk.dts:382:3-382:34 */
+					touchscreen-size-x = <0x1e0>; /* stm32mp135f-dk.dts:383:3-383:30 */
+					touchscreen-size-y = <0x110>; /* stm32mp135f-dk.dts:384:3-384:30 */
+					status = "okay"; /* stm32mp135f-dk.dts:385:3-385:19 */
+				}; /* stm32mp135f-dk.dts:374:23-386:4 */
+			}; /* stm32mp131.dtsi:1353:23-1371:6, stm32mp135f-dk.dts:306:7-387:3 */
+
+			timers12: timer@4c007000 { /* stm32mp131.dtsi:1373:29-1401:6 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1374:5-1374:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1375:5-1375:23 */
+				compatible = "st,stm32-timers"; /* stm32mp131.dtsi:1376:5-1376:36 */
+				reg = <0x4c007000 0x400>; /* stm32mp131.dtsi:1377:5-1377:30 */
+				interrupts = <0x00 0x68 0x04>; /* stm32mp131.dtsi:1378:5-1378:28 */
+				interrupt-names = "global"; /* stm32mp131.dtsi:1379:5-1379:32 */
+				clocks = <&rcc 0x6f>; /* stm32mp131.dtsi:1380:5-1380:25 */
+				clock-names = "int"; /* stm32mp131.dtsi:1381:5-1381:25 */
+				access-controllers = <&etzpc 0x17>; /* stm32mp131.dtsi:1382:5-1382:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1383:5-1383:25 */
+
+				counter { /* stm32mp131.dtsi:1385:13-1388:7 */
+					compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:1386:6-1386:44 */
+					status = "disabled"; /* stm32mp131.dtsi:1387:6-1387:26 */
+				}; /* stm32mp131.dtsi:1385:13-1388:7 */
+
+				pwm { /* stm32mp131.dtsi:1390:9-1394:7 */
+					compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:1391:6-1391:34 */
+					#pwm-cells = <0x03>; /* stm32mp131.dtsi:1392:6-1392:23 */
+					status = "disabled"; /* stm32mp131.dtsi:1393:6-1393:26 */
+				}; /* stm32mp131.dtsi:1390:9-1394:7 */
+
+				timer@11 { /* stm32mp131.dtsi:1396:14-1400:7 */
+					compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:1397:6-1397:46 */
+					reg = <0x0b>; /* stm32mp131.dtsi:1398:6-1398:17 */
+					status = "disabled"; /* stm32mp131.dtsi:1399:6-1399:26 */
+				}; /* stm32mp131.dtsi:1396:14-1400:7 */
+			}; /* stm32mp131.dtsi:1373:29-1401:6 */
+
+			timers13: timer@4c008000 { /* stm32mp131.dtsi:1403:29-1431:6 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1404:5-1404:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1405:5-1405:23 */
+				compatible = "st,stm32-timers"; /* stm32mp131.dtsi:1406:5-1406:36 */
+				reg = <0x4c008000 0x400>; /* stm32mp131.dtsi:1407:5-1407:30 */
+				interrupts = <0x00 0x6f 0x04>; /* stm32mp131.dtsi:1408:5-1408:28 */
+				interrupt-names = "global"; /* stm32mp131.dtsi:1409:5-1409:32 */
+				clocks = <&rcc 0x70>; /* stm32mp131.dtsi:1410:5-1410:25 */
+				clock-names = "int"; /* stm32mp131.dtsi:1411:5-1411:25 */
+				access-controllers = <&etzpc 0x18>; /* stm32mp131.dtsi:1412:5-1412:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1413:5-1413:25 */
+
+				counter { /* stm32mp131.dtsi:1415:13-1418:7 */
+					compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:1416:6-1416:44 */
+					status = "disabled"; /* stm32mp131.dtsi:1417:6-1417:26 */
+				}; /* stm32mp131.dtsi:1415:13-1418:7 */
+
+				pwm { /* stm32mp131.dtsi:1420:9-1424:7 */
+					compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:1421:6-1421:34 */
+					#pwm-cells = <0x03>; /* stm32mp131.dtsi:1422:6-1422:23 */
+					status = "disabled"; /* stm32mp131.dtsi:1423:6-1423:26 */
+				}; /* stm32mp131.dtsi:1420:9-1424:7 */
+
+				timer@12 { /* stm32mp131.dtsi:1426:14-1430:7 */
+					compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:1427:6-1427:46 */
+					reg = <0x0c>; /* stm32mp131.dtsi:1428:6-1428:17 */
+					status = "disabled"; /* stm32mp131.dtsi:1429:6-1429:26 */
+				}; /* stm32mp131.dtsi:1426:14-1430:7 */
+			}; /* stm32mp131.dtsi:1403:29-1431:6 */
+
+			timers14: timer@4c009000 { /* stm32mp131.dtsi:1433:29-1461:6, stm32mp135f-dk.dts:553:11-568:3 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1434:5-1434:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1435:5-1435:23 */
+				compatible = "st,stm32-timers"; /* stm32mp131.dtsi:1436:5-1436:36 */
+				reg = <0x4c009000 0x400>; /* stm32mp131.dtsi:1437:5-1437:30 */
+				interrupts = <0x00 0x70 0x04>; /* stm32mp131.dtsi:1438:5-1438:28 */
+				interrupt-names = "global"; /* stm32mp131.dtsi:1439:5-1439:32 */
+				clocks = <&rcc 0x71>; /* stm32mp131.dtsi:1440:5-1440:25 */
+				clock-names = "int"; /* stm32mp131.dtsi:1441:5-1441:25 */
+				access-controllers = <&etzpc 0x19>; /* stm32mp131.dtsi:1442:5-1442:38 */
+				status = "disabled"; /* stm32mp135f-dk.dts:554:2-554:22 */
+
+				counter { /* stm32mp131.dtsi:1445:13-1448:7, stm32mp135f-dk.dts:555:10-557:4 */
+					compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:1446:6-1446:44 */
+					status = "okay"; /* stm32mp135f-dk.dts:556:3-556:19 */
+				}; /* stm32mp131.dtsi:1445:13-1448:7, stm32mp135f-dk.dts:555:10-557:4 */
+
+				pwm { /* stm32mp131.dtsi:1450:9-1454:7, stm32mp135f-dk.dts:558:6-564:4 */
+					compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:1451:6-1451:34 */
+					#pwm-cells = <0x03>; /* stm32mp131.dtsi:1452:6-1452:23 */
+					status = "okay"; /* stm32mp135f-dk.dts:563:3-563:19 */
+					pinctrl-0 = <&pwm14_pins_a>; /* stm32mp135f-dk.dts:560:3-560:31 */
+					pinctrl-1 = <&pwm14_sleep_pins_a>; /* stm32mp135f-dk.dts:561:3-561:37 */
+					pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:562:3-562:38 */
+				}; /* stm32mp131.dtsi:1450:9-1454:7, stm32mp135f-dk.dts:558:6-564:4 */
+
+				timer@13 { /* stm32mp131.dtsi:1456:14-1460:7, stm32mp135f-dk.dts:565:11-567:4 */
+					compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:1457:6-1457:46 */
+					reg = <0x0d>; /* stm32mp131.dtsi:1458:6-1458:17 */
+					status = "okay"; /* stm32mp135f-dk.dts:566:3-566:19 */
+				}; /* stm32mp131.dtsi:1456:14-1460:7, stm32mp135f-dk.dts:565:11-567:4 */
+			}; /* stm32mp131.dtsi:1433:29-1461:6, stm32mp135f-dk.dts:553:11-568:3 */
+
+			timers15: timer@4c00a000 { /* stm32mp131.dtsi:1463:29-1496:6 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1464:5-1464:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1465:5-1465:23 */
+				compatible = "st,stm32-timers"; /* stm32mp131.dtsi:1466:5-1466:36 */
+				reg = <0x4c00a000 0x400>; /* stm32mp131.dtsi:1467:5-1467:30 */
+				interrupts = <0x00 0x65 0x04>; /* stm32mp131.dtsi:1468:5-1468:28 */
+				interrupt-names = "global"; /* stm32mp131.dtsi:1469:5-1469:32 */
+				clocks = <&rcc 0x74>; /* stm32mp131.dtsi:1470:5-1470:25 */
+				clock-names = "int"; /* stm32mp131.dtsi:1471:5-1471:25 */
+				dmas = <&dmamux1 0x69 0x400 0x01>, <&dmamux1 0x6a 0x400 0x01>, <&dmamux1 0x6b 0x400 0x01>, <&dmamux1 0x6c 0x400 0x01>; /* stm32mp131.dtsi:1472:5-1475:37 */
+				dma-names = "ch1", "up", "trig", "com"; /* stm32mp131.dtsi:1476:5-1476:44 */
+				access-controllers = <&etzpc 0x1a>; /* stm32mp131.dtsi:1477:5-1477:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1478:5-1478:25 */
+
+				counter { /* stm32mp131.dtsi:1480:13-1483:7 */
+					compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:1481:6-1481:44 */
+					status = "disabled"; /* stm32mp131.dtsi:1482:6-1482:26 */
+				}; /* stm32mp131.dtsi:1480:13-1483:7 */
+
+				pwm { /* stm32mp131.dtsi:1485:9-1489:7 */
+					compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:1486:6-1486:34 */
+					#pwm-cells = <0x03>; /* stm32mp131.dtsi:1487:6-1487:23 */
+					status = "disabled"; /* stm32mp131.dtsi:1488:6-1488:26 */
+				}; /* stm32mp131.dtsi:1485:9-1489:7 */
+
+				timer@14 { /* stm32mp131.dtsi:1491:14-1495:7 */
+					compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:1492:6-1492:46 */
+					reg = <0x0e>; /* stm32mp131.dtsi:1493:6-1493:17 */
+					status = "disabled"; /* stm32mp131.dtsi:1494:6-1494:26 */
+				}; /* stm32mp131.dtsi:1491:14-1495:7 */
+			}; /* stm32mp131.dtsi:1463:29-1496:6 */
+
+			timers16: timer@4c00b000 { /* stm32mp131.dtsi:1498:29-1529:6 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1499:5-1499:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1500:5-1500:23 */
+				compatible = "st,stm32-timers"; /* stm32mp131.dtsi:1501:5-1501:36 */
+				reg = <0x4c00b000 0x400>; /* stm32mp131.dtsi:1502:5-1502:30 */
+				interrupts = <0x00 0x66 0x04>; /* stm32mp131.dtsi:1503:5-1503:28 */
+				interrupt-names = "global"; /* stm32mp131.dtsi:1504:5-1504:32 */
+				clocks = <&rcc 0x75>; /* stm32mp131.dtsi:1505:5-1505:25 */
+				clock-names = "int"; /* stm32mp131.dtsi:1506:5-1506:25 */
+				dmas = <&dmamux1 0x6d 0x400 0x01>, <&dmamux1 0x6e 0x400 0x01>; /* stm32mp131.dtsi:1507:5-1508:37 */
+				dma-names = "ch1", "up"; /* stm32mp131.dtsi:1509:5-1509:29 */
+				access-controllers = <&etzpc 0x1b>; /* stm32mp131.dtsi:1510:5-1510:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1511:5-1511:25 */
+
+				counter { /* stm32mp131.dtsi:1513:13-1516:7 */
+					compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:1514:6-1514:44 */
+					status = "disabled"; /* stm32mp131.dtsi:1515:6-1515:26 */
+				}; /* stm32mp131.dtsi:1513:13-1516:7 */
+
+				pwm { /* stm32mp131.dtsi:1518:9-1522:7 */
+					compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:1519:6-1519:34 */
+					#pwm-cells = <0x03>; /* stm32mp131.dtsi:1520:6-1520:23 */
+					status = "disabled"; /* stm32mp131.dtsi:1521:6-1521:26 */
+				}; /* stm32mp131.dtsi:1518:9-1522:7 */
+
+				timer@15 { /* stm32mp131.dtsi:1524:14-1528:7 */
+					compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:1525:6-1525:46 */
+					reg = <0x0f>; /* stm32mp131.dtsi:1526:6-1526:17 */
+					status = "disabled"; /* stm32mp131.dtsi:1527:6-1527:26 */
+				}; /* stm32mp131.dtsi:1524:14-1528:7 */
+			}; /* stm32mp131.dtsi:1498:29-1529:6 */
+
+			timers17: timer@4c00c000 { /* stm32mp131.dtsi:1531:29-1562:6 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1532:5-1532:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1533:5-1533:23 */
+				compatible = "st,stm32-timers"; /* stm32mp131.dtsi:1534:5-1534:36 */
+				reg = <0x4c00c000 0x400>; /* stm32mp131.dtsi:1535:5-1535:30 */
+				interrupts = <0x00 0x67 0x04>; /* stm32mp131.dtsi:1536:5-1536:28 */
+				interrupt-names = "global"; /* stm32mp131.dtsi:1537:5-1537:32 */
+				clocks = <&rcc 0x76>; /* stm32mp131.dtsi:1538:5-1538:25 */
+				clock-names = "int"; /* stm32mp131.dtsi:1539:5-1539:25 */
+				dmas = <&dmamux1 0x6f 0x400 0x01>, <&dmamux1 0x70 0x400 0x01>; /* stm32mp131.dtsi:1540:5-1541:37 */
+				dma-names = "ch1", "up"; /* stm32mp131.dtsi:1542:5-1542:29 */
+				access-controllers = <&etzpc 0x1c>; /* stm32mp131.dtsi:1543:5-1543:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1544:5-1544:25 */
+
+				counter { /* stm32mp131.dtsi:1546:13-1549:7 */
+					compatible = "st,stm32-timer-counter"; /* stm32mp131.dtsi:1547:6-1547:44 */
+					status = "disabled"; /* stm32mp131.dtsi:1548:6-1548:26 */
+				}; /* stm32mp131.dtsi:1546:13-1549:7 */
+
+				pwm { /* stm32mp131.dtsi:1551:9-1555:7 */
+					compatible = "st,stm32-pwm"; /* stm32mp131.dtsi:1552:6-1552:34 */
+					#pwm-cells = <0x03>; /* stm32mp131.dtsi:1553:6-1553:23 */
+					status = "disabled"; /* stm32mp131.dtsi:1554:6-1554:26 */
+				}; /* stm32mp131.dtsi:1551:9-1555:7 */
+
+				timer@16 { /* stm32mp131.dtsi:1557:14-1561:7 */
+					compatible = "st,stm32h7-timer-trigger"; /* stm32mp131.dtsi:1558:6-1558:46 */
+					reg = <0x10>; /* stm32mp131.dtsi:1559:6-1559:17 */
+					status = "disabled"; /* stm32mp131.dtsi:1560:6-1560:26 */
+				}; /* stm32mp131.dtsi:1557:14-1561:7 */
+			}; /* stm32mp131.dtsi:1531:29-1562:6 */
+
+			lptimer2: timer@50021000 { /* stm32mp131.dtsi:1564:29-1597:6 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1565:5-1565:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1566:5-1566:23 */
+				compatible = "st,stm32-lptimer"; /* stm32mp131.dtsi:1567:5-1567:37 */
+				reg = <0x50021000 0x400>; /* stm32mp131.dtsi:1568:5-1568:30 */
+				interrupts-extended = <&exti 0x30 0x04>; /* stm32mp131.dtsi:1569:5-1569:40 */
+				clocks = <&rcc 0x78>; /* stm32mp131.dtsi:1570:5-1570:25 */
+				clock-names = "mux"; /* stm32mp131.dtsi:1571:5-1571:25 */
+				wakeup-source; /* stm32mp131.dtsi:1572:5-1572:19 */
+				access-controllers = <&etzpc 0x01>; /* stm32mp131.dtsi:1573:5-1573:37 */
+				status = "disabled"; /* stm32mp131.dtsi:1574:5-1574:25 */
+
+				pwm { /* stm32mp131.dtsi:1576:9-1580:7 */
+					compatible = "st,stm32-pwm-lp"; /* stm32mp131.dtsi:1577:6-1577:37 */
+					#pwm-cells = <0x03>; /* stm32mp131.dtsi:1578:6-1578:23 */
+					status = "disabled"; /* stm32mp131.dtsi:1579:6-1579:26 */
+				}; /* stm32mp131.dtsi:1576:9-1580:7 */
+
+				trigger@1 { /* stm32mp131.dtsi:1582:15-1586:7 */
+					compatible = "st,stm32-lptimer-trigger"; /* stm32mp131.dtsi:1583:6-1583:46 */
+					reg = <0x01>; /* stm32mp131.dtsi:1584:6-1584:16 */
+					status = "disabled"; /* stm32mp131.dtsi:1585:6-1585:26 */
+				}; /* stm32mp131.dtsi:1582:15-1586:7 */
+
+				counter { /* stm32mp131.dtsi:1588:13-1591:7 */
+					compatible = "st,stm32-lptimer-counter"; /* stm32mp131.dtsi:1589:6-1589:46 */
+					status = "disabled"; /* stm32mp131.dtsi:1590:6-1590:26 */
+				}; /* stm32mp131.dtsi:1588:13-1591:7 */
+
+				timer { /* stm32mp131.dtsi:1593:11-1596:7 */
+					compatible = "st,stm32-lptimer-timer"; /* stm32mp131.dtsi:1594:6-1594:44 */
+					status = "disabled"; /* stm32mp131.dtsi:1595:6-1595:26 */
+				}; /* stm32mp131.dtsi:1593:11-1596:7 */
+			}; /* stm32mp131.dtsi:1564:29-1597:6 */
+
+			lptimer3: timer@50022000 { /* stm32mp131.dtsi:1599:29-1627:6 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1600:5-1600:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1601:5-1601:23 */
+				compatible = "st,stm32-lptimer"; /* stm32mp131.dtsi:1602:5-1602:37 */
+				reg = <0x50022000 0x400>; /* stm32mp131.dtsi:1603:5-1603:30 */
+				interrupts-extended = <&exti 0x32 0x04>; /* stm32mp131.dtsi:1604:5-1604:40 */
+				clocks = <&rcc 0x79>; /* stm32mp131.dtsi:1605:5-1605:25 */
+				clock-names = "mux"; /* stm32mp131.dtsi:1606:5-1606:25 */
+				wakeup-source; /* stm32mp131.dtsi:1607:5-1607:19 */
+				access-controllers = <&etzpc 0x02>; /* stm32mp131.dtsi:1608:5-1608:37 */
+				status = "disabled"; /* stm32mp131.dtsi:1609:5-1609:25 */
+
+				pwm { /* stm32mp131.dtsi:1611:9-1615:7 */
+					compatible = "st,stm32-pwm-lp"; /* stm32mp131.dtsi:1612:6-1612:37 */
+					#pwm-cells = <0x03>; /* stm32mp131.dtsi:1613:6-1613:23 */
+					status = "disabled"; /* stm32mp131.dtsi:1614:6-1614:26 */
+				}; /* stm32mp131.dtsi:1611:9-1615:7 */
+
+				trigger@2 { /* stm32mp131.dtsi:1617:15-1621:7 */
+					compatible = "st,stm32-lptimer-trigger"; /* stm32mp131.dtsi:1618:6-1618:46 */
+					reg = <0x02>; /* stm32mp131.dtsi:1619:6-1619:16 */
+					status = "disabled"; /* stm32mp131.dtsi:1620:6-1620:26 */
+				}; /* stm32mp131.dtsi:1617:15-1621:7 */
+
+				timer { /* stm32mp131.dtsi:1623:11-1626:7 */
+					compatible = "st,stm32-lptimer-timer"; /* stm32mp131.dtsi:1624:6-1624:44 */
+					status = "disabled"; /* stm32mp131.dtsi:1625:6-1625:26 */
+				}; /* stm32mp131.dtsi:1623:11-1626:7 */
+			}; /* stm32mp131.dtsi:1599:29-1627:6 */
+
+			hash: hash@54003000 { /* stm32mp131.dtsi:1629:24-1639:6 */
+				compatible = "st,stm32mp13-hash"; /* stm32mp131.dtsi:1630:5-1630:38 */
+				reg = <0x54003000 0x400>; /* stm32mp131.dtsi:1631:5-1631:30 */
+				interrupts = <0x00 0x51 0x04>; /* stm32mp131.dtsi:1632:5-1632:27 */
+				clocks = <&rcc 0x43>; /* stm32mp131.dtsi:1633:5-1633:24 */
+				resets = <&rcc 0x3745>; /* stm32mp131.dtsi:1634:5-1634:27 */
+				dmas = <&mdma 0x1e 0x02 0x1000a02 0x00 0x00>; /* stm32mp131.dtsi:1635:5-1635:45 */
+				dma-names = "in"; /* stm32mp131.dtsi:1636:5-1636:22 */
+				access-controllers = <&etzpc 0x29>; /* stm32mp131.dtsi:1637:5-1637:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1638:5-1638:25 */
+			}; /* stm32mp131.dtsi:1629:24-1639:6 */
+
+			rng: rng@54004000 { /* stm32mp131.dtsi:1641:22-1648:6 */
+				compatible = "st,stm32mp13-rng"; /* stm32mp131.dtsi:1642:5-1642:37 */
+				reg = <0x54004000 0x400>; /* stm32mp131.dtsi:1643:5-1643:30 */
+				clocks = <&rcc 0x5b>; /* stm32mp131.dtsi:1644:5-1644:24 */
+				resets = <&rcc 0x3746>; /* stm32mp131.dtsi:1645:5-1645:27 */
+				access-controllers = <&etzpc 0x28>; /* stm32mp131.dtsi:1646:5-1646:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1647:5-1647:25 */
+			}; /* stm32mp131.dtsi:1641:22-1648:6 */
+
+			fmc: memory-controller@58002000 { /* stm32mp131.dtsi:1650:36-1682:6 */
+				compatible = "st,stm32mp1-fmc2-ebi"; /* stm32mp131.dtsi:1651:5-1651:41 */
+				reg = <0x58002000 0x1000>; /* stm32mp131.dtsi:1652:5-1652:31 */
+				ranges = <0x00 0x00 0x60000000 0x4000000>, <0x01 0x00 0x64000000 0x4000000>, <0x02 0x00 0x68000000 0x4000000>, <0x03 0x00 0x6c000000 0x4000000>, <0x04 0x00 0x80000000 0x10000000>; /* stm32mp131.dtsi:1653:5-1657:35 */
+				#address-cells = <0x02>; /* stm32mp131.dtsi:1658:5-1658:26 */
+				#size-cells = <0x01>; /* stm32mp131.dtsi:1659:5-1659:23 */
+				clocks = <&rcc 0x59>; /* stm32mp131.dtsi:1660:5-1660:24 */
+				resets = <&rcc 0x378c>; /* stm32mp131.dtsi:1661:5-1661:27 */
+				access-controllers = <&etzpc 0x36>; /* stm32mp131.dtsi:1662:5-1662:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1663:5-1663:25 */
+
+				nand-controller@4,0 { /* stm32mp131.dtsi:1665:25-1681:7 */
+					compatible = "st,stm32mp1-fmc2-nfc"; /* stm32mp131.dtsi:1666:6-1666:42 */
+					reg = <0x04 0x00 0x1000>, <0x04 0x8010000 0x1000>, <0x04 0x8020000 0x1000>, <0x04 0x1000000 0x1000>, <0x04 0x9010000 0x1000>, <0x04 0x9020000 0x1000>; /* stm32mp131.dtsi:1667:6-1672:34 */
+					#address-cells = <0x01>; /* stm32mp131.dtsi:1673:6-1673:27 */
+					#size-cells = <0x00>; /* stm32mp131.dtsi:1674:6-1674:24 */
+					interrupts = <0x00 0x31 0x04>; /* stm32mp131.dtsi:1675:6-1675:28 */
+					dmas = <&mdma 0x18 0x02 0x12000a02 0x00 0x00>, <&mdma 0x18 0x02 0x12000a08 0x00 0x00>, <&mdma 0x19 0x02 0x12000a0a 0x00 0x00>; /* stm32mp131.dtsi:1676:6-1678:47 */
+					dma-names = "tx", "rx", "ecc"; /* stm32mp131.dtsi:1679:6-1679:36 */
+					status = "disabled"; /* stm32mp131.dtsi:1680:6-1680:26 */
+				}; /* stm32mp131.dtsi:1665:25-1681:7 */
+			}; /* stm32mp131.dtsi:1650:36-1682:6 */
+
+			qspi: spi@58003000 { /* stm32mp131.dtsi:1684:23-1698:6 */
+				compatible = "st,stm32f469-qspi"; /* stm32mp131.dtsi:1685:5-1685:38 */
+				reg = <0x58003000 0x1000>, <0x70000000 0x10000000>; /* stm32mp131.dtsi:1686:5-1686:56 */
+				reg-names = "qspi", "qspi_mm"; /* stm32mp131.dtsi:1687:5-1687:35 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1688:5-1688:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1689:5-1689:23 */
+				interrupts = <0x00 0x5b 0x04>; /* stm32mp131.dtsi:1690:5-1690:27 */
+				dmas = <&mdma 0x1a 0x02 0x10100002 0x00 0x00>, <&mdma 0x1a 0x02 0x10100008 0x00 0x00>; /* stm32mp131.dtsi:1691:5-1692:46 */
+				dma-names = "tx", "rx"; /* stm32mp131.dtsi:1693:5-1693:28 */
+				clocks = <&rcc 0x5a>; /* stm32mp131.dtsi:1694:5-1694:24 */
+				resets = <&rcc 0x378e>; /* stm32mp131.dtsi:1695:5-1695:27 */
+				access-controllers = <&etzpc 0x37>; /* stm32mp131.dtsi:1696:5-1696:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1697:5-1697:25 */
+			}; /* stm32mp131.dtsi:1684:23-1698:6 */
+
+			sdmmc1: mmc@58005000 { /* stm32mp131.dtsi:1700:25-1713:6, stm32mp135f-dk.dts:441:9-452:3 */
+				compatible = "st,stm32-sdmmc2", "arm,pl18x", "arm,primecell"; /* stm32mp131.dtsi:1701:5-1701:66 */
+				arm,primecell-periphid = <0x20253180>; /* stm32mp131.dtsi:1702:5-1702:43 */
+				reg = <0x58005000 0x1000>, <0x58006000 0x1000>; /* stm32mp131.dtsi:1703:5-1703:52 */
+				interrupts = <0x00 0x32 0x04>; /* stm32mp131.dtsi:1704:5-1704:27 */
+				clocks = <&rcc 0x55>; /* stm32mp131.dtsi:1705:5-1705:24 */
+				clock-names = "apb_pclk"; /* stm32mp131.dtsi:1706:5-1706:30 */
+				resets = <&rcc 0x3790>; /* stm32mp131.dtsi:1707:5-1707:27 */
+				cap-sd-highspeed; /* stm32mp131.dtsi:1708:5-1708:22 */
+				cap-mmc-highspeed; /* stm32mp131.dtsi:1709:5-1709:23 */
+				max-frequency = <0x7bfa480>; /* stm32mp131.dtsi:1710:5-1710:33 */
+				access-controllers = <&etzpc 0x32>; /* stm32mp131.dtsi:1711:5-1711:38 */
+				status = "okay"; /* stm32mp135f-dk.dts:451:2-451:18 */
+				pinctrl-names = "default", "opendrain", "sleep"; /* stm32mp135f-dk.dts:442:2-442:50 */
+				pinctrl-0 = <&sdmmc1_b4_pins_a &sdmmc1_clk_pins_a>; /* stm32mp135f-dk.dts:443:2-443:53 */
+				pinctrl-1 = <&sdmmc1_b4_od_pins_a &sdmmc1_clk_pins_a>; /* stm32mp135f-dk.dts:444:2-444:56 */
+				pinctrl-2 = <&sdmmc1_b4_sleep_pins_a>; /* stm32mp135f-dk.dts:445:2-445:40 */
+				cd-gpios = <&gpioh 0x04 0x11>; /* stm32mp135f-dk.dts:446:2-446:33 */
+				disable-wp; /* stm32mp135f-dk.dts:447:2-447:13 */
+				st,neg-edge; /* stm32mp135f-dk.dts:448:2-448:14 */
+				bus-width = <0x04>; /* stm32mp135f-dk.dts:449:2-449:18 */
+				vmmc-supply = <&scmi_vdd_sd>; /* stm32mp135f-dk.dts:450:2-450:31 */
+			}; /* stm32mp131.dtsi:1700:25-1713:6, stm32mp135f-dk.dts:441:9-452:3 */
+
+			sdmmc2: mmc@58007000 { /* stm32mp131.dtsi:1715:25-1728:6, stm32mp135f-dk.dts:455:9-476:3 */
+				compatible = "st,stm32-sdmmc2", "arm,pl18x", "arm,primecell"; /* stm32mp131.dtsi:1716:5-1716:66 */
+				arm,primecell-periphid = <0x20253180>; /* stm32mp131.dtsi:1717:5-1717:43 */
+				reg = <0x58007000 0x1000>, <0x58008000 0x1000>; /* stm32mp131.dtsi:1718:5-1718:52 */
+				interrupts = <0x00 0x6c 0x04>; /* stm32mp131.dtsi:1719:5-1719:28 */
+				clocks = <&rcc 0x56>; /* stm32mp131.dtsi:1720:5-1720:24 */
+				clock-names = "apb_pclk"; /* stm32mp131.dtsi:1721:5-1721:30 */
+				resets = <&rcc 0x3791>; /* stm32mp131.dtsi:1722:5-1722:27 */
+				cap-sd-highspeed; /* stm32mp131.dtsi:1723:5-1723:22 */
+				cap-mmc-highspeed; /* stm32mp131.dtsi:1724:5-1724:23 */
+				max-frequency = <0x7bfa480>; /* stm32mp131.dtsi:1725:5-1725:33 */
+				access-controllers = <&etzpc 0x33>; /* stm32mp131.dtsi:1726:5-1726:38 */
+				status = "okay"; /* stm32mp135f-dk.dts:468:2-468:18 */
+				pinctrl-names = "default", "opendrain", "sleep"; /* stm32mp135f-dk.dts:456:2-456:50 */
+				pinctrl-0 = <&sdmmc2_b4_pins_a &sdmmc2_clk_pins_a>; /* stm32mp135f-dk.dts:457:2-457:53 */
+				pinctrl-1 = <&sdmmc2_b4_od_pins_a &sdmmc2_clk_pins_a>; /* stm32mp135f-dk.dts:458:2-458:56 */
+				pinctrl-2 = <&sdmmc2_b4_sleep_pins_a>; /* stm32mp135f-dk.dts:459:2-459:40 */
+				non-removable; /* stm32mp135f-dk.dts:460:2-460:16 */
+				cap-sdio-irq; /* stm32mp135f-dk.dts:461:2-461:15 */
+				st,neg-edge; /* stm32mp135f-dk.dts:462:2-462:14 */
+				bus-width = <0x04>; /* stm32mp135f-dk.dts:463:2-463:18 */
+				vmmc-supply = <&v3v3_ao>; /* stm32mp135f-dk.dts:464:2-464:27 */
+				mmc-pwrseq = <&wifi_pwrseq>; /* stm32mp135f-dk.dts:465:2-465:30 */
+				#address-cells = <0x01>; /* stm32mp135f-dk.dts:466:2-466:23 */
+				#size-cells = <0x00>; /* stm32mp135f-dk.dts:467:2-467:20 */
+
+				brcmf: wifi@1 { /* stm32mp135f-dk.dts:470:16-475:4 */
+					reg = <0x01>; /* stm32mp135f-dk.dts:471:3-471:13 */
+					compatible = "brcm,bcm4329-fmac"; /* stm32mp135f-dk.dts:472:3-472:36 */
+					pinctrl-names = "default"; /* stm32mp135f-dk.dts:473:3-473:29 */
+					pinctrl-0 = <&rtc_lsco_pins_a>; /* stm32mp135f-dk.dts:474:3-474:34 */
+				}; /* stm32mp135f-dk.dts:470:16-475:4 */
+			}; /* stm32mp131.dtsi:1715:25-1728:6, stm32mp135f-dk.dts:455:9-476:3 */
+
+			ethernet1: ethernet@5800a000 { /* stm32mp131.dtsi:1730:33-1764:6, stm32mp135f-dk.dts:234:12-254:3 */
+				compatible = "st,stm32mp13-dwmac", "snps,dwmac-4.20a"; /* stm32mp131.dtsi:1731:5-1731:59 */
+				reg = <0x5800a000 0x2000>; /* stm32mp131.dtsi:1732:5-1732:31 */
+				reg-names = "stmmaceth"; /* stm32mp131.dtsi:1733:5-1733:29 */
+				interrupts-extended = <&intc 0x00 0x3e 0x04>, <&exti 0x44 0x01>; /* stm32mp131.dtsi:1734:5-1735:26 */
+				interrupt-names = "macirq", "eth_wake_irq"; /* stm32mp131.dtsi:1736:5-1736:48 */
+				clock-names = "stmmaceth", "mac-clk-tx", "mac-clk-rx", "ethstp", "ptp_ref", "eth-ck"; /* stm32mp131.dtsi:1737:5-1742:21 */
+				clocks = <&rcc 0x51>, <&rcc 0x4d>, <&rcc 0x4f>, <&rcc 0x53>, <&rcc 0x8c>, <&rcc 0x8b>; /* stm32mp131.dtsi:1743:5-1748:18 */
+				st,syscon = <&syscfg 0x04 0xff0000>; /* stm32mp131.dtsi:1749:5-1749:40 */
+				snps,mixed-burst; /* stm32mp131.dtsi:1750:5-1750:22 */
+				snps,pbl = <0x02>; /* stm32mp131.dtsi:1751:5-1751:20 */
+				snps,axi-config = <&stmmac_axi_config_1>; /* stm32mp131.dtsi:1752:5-1752:46 */
+				snps,tso; /* stm32mp131.dtsi:1753:5-1753:14 */
+				access-controllers = <&etzpc 0x30>; /* stm32mp131.dtsi:1754:5-1754:38 */
+				nvmem-cells = <&ethernet_mac1_address>; /* stm32mp131.dtsi:1755:5-1755:44 */
+				nvmem-cell-names = "mac-address"; /* stm32mp131.dtsi:1756:5-1756:38 */
+				status = "okay"; /* stm32mp135f-dk.dts:235:2-235:18 */
+				pinctrl-0 = <&eth1_rmii_pins_a>; /* stm32mp135f-dk.dts:236:2-236:34 */
+				pinctrl-1 = <&eth1_rmii_sleep_pins_a>; /* stm32mp135f-dk.dts:237:2-237:40 */
+				pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:238:2-238:37 */
+				phy-mode = "rmii"; /* stm32mp135f-dk.dts:239:2-239:20 */
+				phy-handle = <&phy0_eth1>; /* stm32mp135f-dk.dts:240:2-240:28 */
+
+				stmmac_axi_config_1: stmmac-axi-config { /* stm32mp131.dtsi:1759:44-1763:7 */
+					snps,blen = <0x00 0x00 0x00 0x00 0x10 0x08 0x04>; /* stm32mp131.dtsi:1760:6-1760:35 */
+					snps,rd_osr_lmt = <0x07>; /* stm32mp131.dtsi:1761:6-1761:30 */
+					snps,wr_osr_lmt = <0x07>; /* stm32mp131.dtsi:1762:6-1762:30 */
+					phandle = <0x52>; /* <no-file>:<no-line> */
+				}; /* stm32mp131.dtsi:1759:44-1763:7 */
+
+				mdio { /* stm32mp135f-dk.dts:242:7-253:4 */
+					#address-cells = <0x01>; /* stm32mp135f-dk.dts:243:3-243:24 */
+					#size-cells = <0x00>; /* stm32mp135f-dk.dts:244:3-244:21 */
+					compatible = "snps,dwmac-mdio"; /* stm32mp135f-dk.dts:245:3-245:34 */
+
+					phy0_eth1: ethernet-phy@0 { /* stm32mp135f-dk.dts:247:29-252:5 */
+						compatible = "ethernet-phy-id0007.c131"; /* stm32mp135f-dk.dts:248:4-248:44 */
+						reg = <0x00>; /* stm32mp135f-dk.dts:249:4-249:14 */
+						reset-gpios = <&mcp23017 0x09 0x01>; /* stm32mp135f-dk.dts:250:4-250:34 */
+						wakeup-source; /* stm32mp135f-dk.dts:251:4-251:18 */
+						phandle = <0x56>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:247:29-252:5 */
+				}; /* stm32mp135f-dk.dts:242:7-253:4 */
+			}; /* stm32mp131.dtsi:1730:33-1764:6, stm32mp135f-dk.dts:234:12-254:3 */
+
+			usbphyc: usbphyc@5a006000 { /* stm32mp131.dtsi:1766:30-1788:6, stm32mp135f-dk.dts:648:10-650:3 */
+				#address-cells = <0x01>; /* stm32mp131.dtsi:1767:5-1767:26 */
+				#size-cells = <0x00>; /* stm32mp131.dtsi:1768:5-1768:23 */
+				#clock-cells = <0x00>; /* stm32mp131.dtsi:1769:5-1769:24 */
+				compatible = "st,stm32mp1-usbphyc"; /* stm32mp131.dtsi:1770:5-1770:40 */
+				reg = <0x5a006000 0x1000>; /* stm32mp131.dtsi:1771:5-1771:31 */
+				clocks = <&rcc 0x5c>; /* stm32mp131.dtsi:1772:5-1772:24 */
+				resets = <&rcc 0x35d0>; /* stm32mp131.dtsi:1773:5-1773:27 */
+				vdda1v1-supply = <&scmi_reg11>; /* stm32mp131.dtsi:1774:5-1774:36 */
+				vdda1v8-supply = <&scmi_reg18>; /* stm32mp131.dtsi:1775:5-1775:36 */
+				access-controllers = <&etzpc 0x05>; /* stm32mp131.dtsi:1776:5-1776:37 */
+				status = "okay"; /* stm32mp135f-dk.dts:649:2-649:18 */
+				phandle = <0x24>; /* <no-file>:<no-line> */
+
+				usbphyc_port0: usb-phy@0 { /* stm32mp131.dtsi:1779:30-1782:7, stm32mp135f-dk.dts:652:16-664:3 */
+					#phy-cells = <0x00>; /* stm32mp131.dtsi:1780:6-1780:23 */
+					reg = <0x00>; /* stm32mp131.dtsi:1781:6-1781:16 */
+					phy-supply = <&scmi_vdd_usb>; /* stm32mp135f-dk.dts:653:2-653:31 */
+					st,current-boost-microamp = <0x3e8>; /* stm32mp135f-dk.dts:654:2-654:37 */
+					st,decrease-hs-slew-rate; /* stm32mp135f-dk.dts:655:2-655:27 */
+					st,tune-hs-dc-level = <0x02>; /* stm32mp135f-dk.dts:656:2-656:28 */
+					st,enable-hs-rftime-reduction; /* stm32mp135f-dk.dts:657:2-657:32 */
+					st,trim-hs-current = <0x0b>; /* stm32mp135f-dk.dts:658:2-658:28 */
+					st,trim-hs-impedance = <0x02>; /* stm32mp135f-dk.dts:659:2-659:29 */
+					st,tune-squelch-level = <0x01>; /* stm32mp135f-dk.dts:660:2-660:30 */
+					st,enable-hs-rx-gain-eq; /* stm32mp135f-dk.dts:661:2-661:26 */
+					st,no-hs-ftime-ctrl; /* stm32mp135f-dk.dts:662:2-662:22 */
+					st,no-lsfs-sc; /* stm32mp135f-dk.dts:663:2-663:16 */
+					phandle = <0x26>; /* <no-file>:<no-line> */
+				}; /* stm32mp131.dtsi:1779:30-1782:7, stm32mp135f-dk.dts:652:16-664:3 */
+
+				usbphyc_port1: usb-phy@1 { /* stm32mp131.dtsi:1784:30-1787:7, stm32mp135f-dk.dts:666:16-678:3 */
+					#phy-cells = <0x01>; /* stm32mp131.dtsi:1785:6-1785:23 */
+					reg = <0x01>; /* stm32mp131.dtsi:1786:6-1786:16 */
+					phy-supply = <&scmi_vdd_usb>; /* stm32mp135f-dk.dts:667:2-667:31 */
+					st,current-boost-microamp = <0x3e8>; /* stm32mp135f-dk.dts:668:2-668:37 */
+					st,decrease-hs-slew-rate; /* stm32mp135f-dk.dts:669:2-669:27 */
+					st,tune-hs-dc-level = <0x02>; /* stm32mp135f-dk.dts:670:2-670:28 */
+					st,enable-hs-rftime-reduction; /* stm32mp135f-dk.dts:671:2-671:32 */
+					st,trim-hs-current = <0x0b>; /* stm32mp135f-dk.dts:672:2-672:28 */
+					st,trim-hs-impedance = <0x02>; /* stm32mp135f-dk.dts:673:2-673:29 */
+					st,tune-squelch-level = <0x01>; /* stm32mp135f-dk.dts:674:2-674:30 */
+					st,enable-hs-rx-gain-eq; /* stm32mp135f-dk.dts:675:2-675:26 */
+					st,no-hs-ftime-ctrl; /* stm32mp135f-dk.dts:676:2-676:22 */
+					st,no-lsfs-sc; /* stm32mp135f-dk.dts:677:2-677:16 */
+					phandle = <0x2d>; /* <no-file>:<no-line> */
+				}; /* stm32mp131.dtsi:1784:30-1787:7, stm32mp135f-dk.dts:666:16-678:3 */
+			}; /* stm32mp131.dtsi:1766:30-1788:6, stm32mp135f-dk.dts:648:10-650:3 */
+
+			iwdg1: watchdog@5c003000 { /* stm32mp131.dtsi:1790:29-1798:6 */
+				compatible = "st,stm32mp1-iwdg"; /* stm32mp131.dtsi:1791:5-1791:37 */
+				reg = <0x5c003000 0x400>; /* stm32mp131.dtsi:1792:5-1792:30 */
+				interrupts = <0x00 0x7e 0x04>; /* stm32mp131.dtsi:1793:5-1793:28 */
+				clocks = <&rcc 0x33>, <&scmi_clk 0x04>; /* stm32mp131.dtsi:1794:5-1794:39 */
+				clock-names = "pclk", "lsi"; /* stm32mp131.dtsi:1795:5-1795:33 */
+				access-controllers = <&etzpc 0x0c>; /* stm32mp131.dtsi:1796:5-1796:38 */
+				status = "disabled"; /* stm32mp131.dtsi:1797:5-1797:25 */
+			}; /* stm32mp131.dtsi:1790:29-1798:6 */
+
+			adc_1: adc@48003000 { /* stm32mp133.dtsi:40:22-72:4, stm32mp135f-dk.dts:155:8-178:3 */
+				compatible = "st,stm32mp13-adc-core"; /* stm32mp133.dtsi:41:3-41:40 */
+				reg = <0x48003000 0x400>; /* stm32mp133.dtsi:42:3-42:28 */
+				interrupts = <0x00 0x12 0x04>; /* stm32mp133.dtsi:43:3-43:25 */
+				clocks = <&rcc 0x9e>, <&rcc 0x57>; /* stm32mp133.dtsi:44:3-44:34 */
+				clock-names = "bus", "adc"; /* stm32mp133.dtsi:45:3-45:30 */
+				interrupt-controller; /* stm32mp133.dtsi:46:3-46:24 */
+				#interrupt-cells = <0x01>; /* stm32mp133.dtsi:47:3-47:26 */
+				#address-cells = <0x01>; /* stm32mp133.dtsi:48:3-48:24 */
+				#size-cells = <0x00>; /* stm32mp133.dtsi:49:3-49:21 */
+				access-controllers = <&etzpc 0x20>; /* stm32mp133.dtsi:50:3-50:36 */
+				status = "okay"; /* stm32mp135f-dk.dts:160:2-160:18 */
+				pinctrl-names = "default"; /* stm32mp135f-dk.dts:156:2-156:28 */
+				pinctrl-0 = <&adc1_usb_cc_pins_a>; /* stm32mp135f-dk.dts:157:2-157:36 */
+				vdda-supply = <&scmi_vdd_adc>; /* stm32mp135f-dk.dts:158:2-158:32 */
+				vref-supply = <&scmi_vdd_adc>; /* stm32mp135f-dk.dts:159:2-159:32 */
+				phandle = <0x5c>; /* <no-file>:<no-line> */
+
+				adc1: adc@0 { /* stm32mp133.dtsi:53:15-71:5, stm32mp135f-dk.dts:161:14-177:4 */
+					compatible = "st,stm32mp13-adc"; /* stm32mp133.dtsi:54:4-54:36 */
+					#io-channel-cells = <0x01>; /* stm32mp133.dtsi:55:4-55:28 */
+					#address-cells = <0x01>; /* stm32mp133.dtsi:56:4-56:25 */
+					#size-cells = <0x00>; /* stm32mp133.dtsi:57:4-57:22 */
+					reg = <0x00>; /* stm32mp133.dtsi:58:4-58:16 */
+					interrupt-parent = <&adc_1>; /* stm32mp133.dtsi:59:4-59:32 */
+					interrupts = <0x00>; /* stm32mp133.dtsi:60:4-60:21 */
+					dmas = <&dmamux1 0x09 0x400 0x80000001>; /* stm32mp133.dtsi:61:4-61:41 */
+					dma-names = "rx"; /* stm32mp133.dtsi:62:4-62:21 */
+					nvmem-cells = <&vrefint>; /* stm32mp133.dtsi:63:4-63:29 */
+					nvmem-cell-names = "vrefint"; /* stm32mp133.dtsi:64:4-64:33 */
+					status = "okay"; /* stm32mp135f-dk.dts:162:3-162:19 */
+
+					channel@18 { /* stm32mp133.dtsi:67:15-70:6 */
+						reg = <0x12>; /* stm32mp133.dtsi:68:5-68:16 */
+						label = "vrefint"; /* stm32mp133.dtsi:69:5-69:23 */
+					}; /* stm32mp133.dtsi:67:15-70:6 */
+
+					channel@6 { /* stm32mp135f-dk.dts:169:13-172:5 */
+						reg = <0x06>; /* stm32mp135f-dk.dts:170:4-170:14 */
+						st,min-sample-time-ns = <0x1388>; /* stm32mp135f-dk.dts:171:4-171:35 */
+					}; /* stm32mp135f-dk.dts:169:13-172:5 */
+
+					channel@12 { /* stm32mp135f-dk.dts:173:14-176:5 */
+						reg = <0x0c>; /* stm32mp135f-dk.dts:174:4-174:15 */
+						st,min-sample-time-ns = <0x1388>; /* stm32mp135f-dk.dts:175:4-175:35 */
+					}; /* stm32mp135f-dk.dts:173:14-176:5 */
+				}; /* stm32mp133.dtsi:53:15-71:5, stm32mp135f-dk.dts:161:14-177:4 */
+			}; /* stm32mp133.dtsi:40:22-72:4, stm32mp135f-dk.dts:155:8-178:3 */
+
+			ethernet2: ethernet@5800e000 { /* stm32mp133.dtsi:74:31-107:4 */
+				compatible = "st,stm32mp13-dwmac", "snps,dwmac-4.20a"; /* stm32mp133.dtsi:75:3-75:57 */
+				reg = <0x5800e000 0x2000>; /* stm32mp133.dtsi:76:3-76:29 */
+				reg-names = "stmmaceth"; /* stm32mp133.dtsi:77:3-77:27 */
+				interrupts-extended = <&intc 0x00 0x61 0x04>; /* stm32mp133.dtsi:78:3-78:40 */
+				interrupt-names = "macirq"; /* stm32mp133.dtsi:79:3-79:30 */
+				clock-names = "stmmaceth", "mac-clk-tx", "mac-clk-rx", "ethstp", "ptp_ref", "eth-ck"; /* stm32mp133.dtsi:80:3-85:19 */
+				clocks = <&rcc 0x52>, <&rcc 0x4e>, <&rcc 0x50>, <&rcc 0x54>, <&rcc 0x8e>, <&rcc 0x8d>; /* stm32mp133.dtsi:86:3-91:16 */
+				st,syscon = <&syscfg 0x04 0xff000000>; /* stm32mp133.dtsi:92:3-92:40 */
+				snps,mixed-burst; /* stm32mp133.dtsi:93:3-93:20 */
+				snps,pbl = <0x02>; /* stm32mp133.dtsi:94:3-94:18 */
+				snps,axi-config = <&stmmac_axi_config_2>; /* stm32mp133.dtsi:95:3-95:44 */
+				snps,tso; /* stm32mp133.dtsi:96:3-96:12 */
+				access-controllers = <&etzpc 0x31>; /* stm32mp133.dtsi:97:3-97:36 */
+				nvmem-cells = <&ethernet_mac2_address>; /* stm32mp133.dtsi:98:3-98:42 */
+				nvmem-cell-names = "mac-address"; /* stm32mp133.dtsi:99:3-99:36 */
+				status = "disabled"; /* stm32mp133.dtsi:100:3-100:23 */
+
+				stmmac_axi_config_2: stmmac-axi-config { /* stm32mp133.dtsi:102:42-106:5 */
+					snps,blen = <0x00 0x00 0x00 0x00 0x10 0x08 0x04>; /* stm32mp133.dtsi:103:4-103:33 */
+					snps,rd_osr_lmt = <0x07>; /* stm32mp133.dtsi:104:4-104:28 */
+					snps,wr_osr_lmt = <0x07>; /* stm32mp133.dtsi:105:4-105:28 */
+					phandle = <0x5d>; /* <no-file>:<no-line> */
+				}; /* stm32mp133.dtsi:102:42-106:5 */
+			}; /* stm32mp133.dtsi:74:31-107:4 */
+
+			dcmipp: dcmipp@5a000000 { /* stm32mp135.dtsi:10:26-21:4, stm32mp135f-dk.dts:217:9-232:3 */
+				compatible = "st,stm32mp13-dcmipp"; /* stm32mp135.dtsi:11:3-11:38 */
+				reg = <0x5a000000 0x400>; /* stm32mp135.dtsi:12:3-12:28 */
+				interrupts = <0x00 0x4f 0x04>; /* stm32mp135.dtsi:13:3-13:25 */
+				resets = <&rcc 0x35c1>; /* stm32mp135.dtsi:14:3-14:25 */
+				clocks = <&rcc 0x8f>; /* stm32mp135.dtsi:15:3-15:23 */
+				access-controllers = <&etzpc 0x04>; /* stm32mp135.dtsi:16:3-16:35 */
+				status = "okay"; /* stm32mp135f-dk.dts:221:2-221:18 */
+				pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:218:2-218:37 */
+				pinctrl-0 = <&dcmipp_pins_a>; /* stm32mp135f-dk.dts:219:2-219:31 */
+				pinctrl-1 = <&dcmipp_sleep_pins_a>; /* stm32mp135f-dk.dts:220:2-220:37 */
+
+				port { /* stm32mp135.dtsi:19:8-20:5, stm32mp135f-dk.dts:223:7-231:4 */
+
+					dcmipp_0: endpoint { /* stm32mp135f-dk.dts:224:22-230:5 */
+						remote-endpoint = <&mipid02_2>; /* stm32mp135f-dk.dts:225:4-225:35 */
+						bus-width = <0x08>; /* stm32mp135f-dk.dts:226:4-226:20 */
+						hsync-active = <0x00>; /* stm32mp135f-dk.dts:227:4-227:23 */
+						vsync-active = <0x00>; /* stm32mp135f-dk.dts:228:4-228:23 */
+						pclk-sample = <0x00>; /* stm32mp135f-dk.dts:229:4-229:22 */
+						phandle = <0x3e>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:224:22-230:5 */
+				}; /* stm32mp135.dtsi:19:8-20:5, stm32mp135f-dk.dts:223:7-231:4 */
+			}; /* stm32mp135.dtsi:10:26-21:4, stm32mp135f-dk.dts:217:9-232:3 */
+
+			ltdc: display-controller@5a001000 { /* stm32mp135.dtsi:23:36-33:4, stm32mp135f-dk.dts:394:7-405:3 */
+				compatible = "st,stm32-ltdc"; /* stm32mp135.dtsi:24:3-24:32 */
+				reg = <0x5a001000 0x400>; /* stm32mp135.dtsi:25:3-25:28 */
+				interrupts = <0x00 0x58 0x04>, <0x00 0x59 0x04>; /* stm32mp135.dtsi:26:3-27:18 */
+				clocks = <&rcc 0x8a>; /* stm32mp135.dtsi:28:3-28:23 */
+				clock-names = "lcd"; /* stm32mp135.dtsi:29:3-29:23 */
+				resets = <&scmi_reset 0x00>; /* stm32mp135.dtsi:30:3-30:28 */
+				access-controllers = <&etzpc 0x03>; /* stm32mp135.dtsi:31:3-31:35 */
+				status = "okay"; /* stm32mp135f-dk.dts:398:2-398:18 */
+				pinctrl-names = "default", "sleep"; /* stm32mp135f-dk.dts:395:2-395:37 */
+				pinctrl-0 = <&ltdc_pins_a>; /* stm32mp135f-dk.dts:396:2-396:29 */
+				pinctrl-1 = <&ltdc_sleep_pins_a>; /* stm32mp135f-dk.dts:397:2-397:35 */
+
+				port { /* stm32mp135f-dk.dts:400:7-404:4 */
+
+					ltdc_out_rgb: endpoint { /* stm32mp135f-dk.dts:401:26-403:5 */
+						remote-endpoint = <&panel_in_rgb>; /* stm32mp135f-dk.dts:402:4-402:38 */
+						phandle = <0x6b>; /* <no-file>:<no-line> */
+					}; /* stm32mp135f-dk.dts:401:26-403:5 */
+				}; /* stm32mp135f-dk.dts:400:7-404:4 */
+			}; /* stm32mp135.dtsi:23:36-33:4, stm32mp135f-dk.dts:394:7-405:3 */
+
+			cryp: crypto@54002000 { /* stm32mp13xf.dtsi:8:24-16:4, stm32mp135f-dk.dts:189:7-191:3 */
+				compatible = "st,stm32mp1-cryp"; /* stm32mp13xf.dtsi:9:3-9:35 */
+				reg = <0x54002000 0x400>; /* stm32mp13xf.dtsi:10:3-10:28 */
+				interrupts = <0x00 0x50 0x04>; /* stm32mp13xf.dtsi:11:3-11:25 */
+				clocks = <&rcc 0x42>; /* stm32mp13xf.dtsi:12:3-12:22 */
+				resets = <&rcc 0x3744>; /* stm32mp13xf.dtsi:13:3-13:25 */
+				access-controllers = <&etzpc 0x2a>; /* stm32mp13xf.dtsi:14:3-14:36 */
+				status = "okay"; /* stm32mp135f-dk.dts:190:2-190:18 */
+			}; /* stm32mp13xf.dtsi:8:24-16:4, stm32mp135f-dk.dts:189:7-191:3 */
+		}; /* stm32mp131.dtsi:1171:23-1799:5, stm32mp133.dtsi:39:8-108:3, stm32mp135.dtsi:9:8-34:3, stm32mp13xf.dtsi:7:8-17:3 */
+
+		pinctrl: pinctrl@50002000 { /* stm32mp131.dtsi:1805:29-1920:5, stm32mp13-pinctrl.dtsi:8:10-1163:3 */
+			#address-cells = <0x01>; /* stm32mp131.dtsi:1806:4-1806:25 */
+			#size-cells = <0x01>; /* stm32mp131.dtsi:1807:4-1807:22 */
+			compatible = "st,stm32mp135-pinctrl"; /* stm32mp131.dtsi:1808:4-1808:41 */
+			ranges = <0x00 0x50002000 0x8400>; /* stm32mp131.dtsi:1809:4-1809:35 */
+			interrupt-parent = <&exti>; /* stm32mp131.dtsi:1810:4-1810:31 */
+			st,syscfg = <&exti 0x60 0xff>; /* stm32mp131.dtsi:1811:4-1811:34 */
+			phandle = <0x66>; /* <no-file>:<no-line> */
+
+			gpioa: gpio@50002000 { /* stm32mp131.dtsi:1813:25-1823:6 */
+				gpio-controller; /* stm32mp131.dtsi:1814:5-1814:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1815:5-1815:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1816:5-1816:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1817:5-1817:28 */
+				reg = <0x00 0x400>; /* stm32mp131.dtsi:1818:5-1818:23 */
+				clocks = <&rcc 0x39>; /* stm32mp131.dtsi:1819:5-1819:24 */
+				st,bank-name = "GPIOA"; /* stm32mp131.dtsi:1820:5-1820:28 */
+				ngpios = <0x10>; /* stm32mp131.dtsi:1821:5-1821:19 */
+				gpio-ranges = <&pinctrl 0x00 0x00 0x10>; /* stm32mp131.dtsi:1822:5-1822:37 */
+				phandle = <0x67>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1813:25-1823:6 */
+
+			gpiob: gpio@50003000 { /* stm32mp131.dtsi:1825:25-1835:6 */
+				gpio-controller; /* stm32mp131.dtsi:1826:5-1826:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1827:5-1827:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1828:5-1828:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1829:5-1829:28 */
+				reg = <0x1000 0x400>; /* stm32mp131.dtsi:1830:5-1830:26 */
+				clocks = <&rcc 0x3a>; /* stm32mp131.dtsi:1831:5-1831:24 */
+				st,bank-name = "GPIOB"; /* stm32mp131.dtsi:1832:5-1832:28 */
+				ngpios = <0x10>; /* stm32mp131.dtsi:1833:5-1833:19 */
+				gpio-ranges = <&pinctrl 0x00 0x10 0x10>; /* stm32mp131.dtsi:1834:5-1834:38 */
+			}; /* stm32mp131.dtsi:1825:25-1835:6 */
+
+			gpioc: gpio@50004000 { /* stm32mp131.dtsi:1837:25-1847:6 */
+				gpio-controller; /* stm32mp131.dtsi:1838:5-1838:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1839:5-1839:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1840:5-1840:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1841:5-1841:28 */
+				reg = <0x2000 0x400>; /* stm32mp131.dtsi:1842:5-1842:26 */
+				clocks = <&rcc 0x3b>; /* stm32mp131.dtsi:1843:5-1843:24 */
+				st,bank-name = "GPIOC"; /* stm32mp131.dtsi:1844:5-1844:28 */
+				ngpios = <0x10>; /* stm32mp131.dtsi:1845:5-1845:19 */
+				gpio-ranges = <&pinctrl 0x00 0x20 0x10>; /* stm32mp131.dtsi:1846:5-1846:38 */
+			}; /* stm32mp131.dtsi:1837:25-1847:6 */
+
+			gpiod: gpio@50005000 { /* stm32mp131.dtsi:1849:25-1859:6 */
+				gpio-controller; /* stm32mp131.dtsi:1850:5-1850:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1851:5-1851:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1852:5-1852:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1853:5-1853:28 */
+				reg = <0x3000 0x400>; /* stm32mp131.dtsi:1854:5-1854:26 */
+				clocks = <&rcc 0x3c>; /* stm32mp131.dtsi:1855:5-1855:24 */
+				st,bank-name = "GPIOD"; /* stm32mp131.dtsi:1856:5-1856:28 */
+				ngpios = <0x10>; /* stm32mp131.dtsi:1857:5-1857:19 */
+				gpio-ranges = <&pinctrl 0x00 0x30 0x10>; /* stm32mp131.dtsi:1858:5-1858:38 */
+			}; /* stm32mp131.dtsi:1849:25-1859:6 */
+
+			gpioe: gpio@50006000 { /* stm32mp131.dtsi:1861:25-1871:6 */
+				gpio-controller; /* stm32mp131.dtsi:1862:5-1862:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1863:5-1863:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1864:5-1864:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1865:5-1865:28 */
+				reg = <0x4000 0x400>; /* stm32mp131.dtsi:1866:5-1866:26 */
+				clocks = <&rcc 0x3d>; /* stm32mp131.dtsi:1867:5-1867:24 */
+				st,bank-name = "GPIOE"; /* stm32mp131.dtsi:1868:5-1868:28 */
+				ngpios = <0x10>; /* stm32mp131.dtsi:1869:5-1869:19 */
+				gpio-ranges = <&pinctrl 0x00 0x40 0x10>; /* stm32mp131.dtsi:1870:5-1870:38 */
+				phandle = <0x69>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1861:25-1871:6 */
+
+			gpiof: gpio@50007000 { /* stm32mp131.dtsi:1873:25-1883:6 */
+				gpio-controller; /* stm32mp131.dtsi:1874:5-1874:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1875:5-1875:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1876:5-1876:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1877:5-1877:28 */
+				reg = <0x5000 0x400>; /* stm32mp131.dtsi:1878:5-1878:26 */
+				clocks = <&rcc 0x3e>; /* stm32mp131.dtsi:1879:5-1879:24 */
+				st,bank-name = "GPIOF"; /* stm32mp131.dtsi:1880:5-1880:28 */
+				ngpios = <0x10>; /* stm32mp131.dtsi:1881:5-1881:19 */
+				gpio-ranges = <&pinctrl 0x00 0x50 0x10>; /* stm32mp131.dtsi:1882:5-1882:38 */
+				phandle = <0x42>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1873:25-1883:6 */
+
+			gpiog: gpio@50008000 { /* stm32mp131.dtsi:1885:25-1895:6 */
+				gpio-controller; /* stm32mp131.dtsi:1886:5-1886:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1887:5-1887:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1888:5-1888:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1889:5-1889:28 */
+				reg = <0x6000 0x400>; /* stm32mp131.dtsi:1890:5-1890:26 */
+				clocks = <&rcc 0x3f>; /* stm32mp131.dtsi:1891:5-1891:24 */
+				st,bank-name = "GPIOG"; /* stm32mp131.dtsi:1892:5-1892:28 */
+				ngpios = <0x10>; /* stm32mp131.dtsi:1893:5-1893:19 */
+				gpio-ranges = <&pinctrl 0x00 0x60 0x10>; /* stm32mp131.dtsi:1894:5-1894:38 */
+				phandle = <0x11>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1885:25-1895:6 */
+
+			gpioh: gpio@50009000 { /* stm32mp131.dtsi:1897:25-1907:6 */
+				gpio-controller; /* stm32mp131.dtsi:1898:5-1898:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1899:5-1899:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1900:5-1900:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1901:5-1901:28 */
+				reg = <0x7000 0x400>; /* stm32mp131.dtsi:1902:5-1902:26 */
+				clocks = <&rcc 0x40>; /* stm32mp131.dtsi:1903:5-1903:24 */
+				st,bank-name = "GPIOH"; /* stm32mp131.dtsi:1904:5-1904:28 */
+				ngpios = <0x0f>; /* stm32mp131.dtsi:1905:5-1905:19 */
+				gpio-ranges = <&pinctrl 0x00 0x70 0x0f>; /* stm32mp131.dtsi:1906:5-1906:39 */
+				phandle = <0x4a>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1897:25-1907:6 */
+
+			gpioi: gpio@5000a000 { /* stm32mp131.dtsi:1909:25-1919:6 */
+				gpio-controller; /* stm32mp131.dtsi:1910:5-1910:21 */
+				#gpio-cells = <0x02>; /* stm32mp131.dtsi:1911:5-1911:23 */
+				interrupt-controller; /* stm32mp131.dtsi:1912:5-1912:26 */
+				#interrupt-cells = <0x02>; /* stm32mp131.dtsi:1913:5-1913:28 */
+				reg = <0x8000 0x400>; /* stm32mp131.dtsi:1914:5-1914:26 */
+				clocks = <&rcc 0x41>; /* stm32mp131.dtsi:1915:5-1915:24 */
+				st,bank-name = "GPIOI"; /* stm32mp131.dtsi:1916:5-1916:28 */
+				ngpios = <0x08>; /* stm32mp131.dtsi:1917:5-1917:18 */
+				gpio-ranges = <&pinctrl 0x00 0x80 0x08>; /* stm32mp131.dtsi:1918:5-1918:38 */
+				phandle = <0x13>; /* <no-file>:<no-line> */
+			}; /* stm32mp131.dtsi:1909:25-1919:6 */
+
+			adc1_usb_cc_pins_a: adc1-usb-cc-pins-0 { /* stm32mp13-pinctrl.dtsi:17:41-22:4 */
+				phandle = <0x5a>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:18:8-21:5 */
+					pinmux = <0x5c11>, <0x311>; /* stm32mp13-pinctrl.dtsi:19:4-20:57 */
+				}; /* stm32mp13-pinctrl.dtsi:18:8-21:5 */
+			}; /* stm32mp13-pinctrl.dtsi:17:41-22:4 */
+
+			dcmipp_pins_a: dcmi-0 { /* stm32mp13-pinctrl.dtsi:33:24-48:4 */
+				phandle = <0x5f>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:34:9-47:5 */
+					pinmux = <0x780e>, <0x690e>, <0x170f>, <0x90e>, <0x300e>, <0x6a0e>, <0x440e>, <0x3b0f>, <0x330e>, <0x180e>, <0x4e0e>; /* stm32mp13-pinctrl.dtsi:35:4-45:57 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:46:4-46:17 */
+				}; /* stm32mp13-pinctrl.dtsi:34:9-47:5 */
+			}; /* stm32mp13-pinctrl.dtsi:33:24-48:4 */
+
+			dcmipp_sleep_pins_a: dcmi-sleep-0 { /* stm32mp13-pinctrl.dtsi:51:36-65:4 */
+				phandle = <0x60>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:52:9-64:5 */
+					pinmux = <0x7811>, <0x6911>, <0x1711>, <0x911>, <0x3011>, <0x6a11>, <0x4411>, <0x3b11>, <0x3311>, <0x1811>, <0x4e11>; /* stm32mp13-pinctrl.dtsi:53:4-63:58 */
+				}; /* stm32mp13-pinctrl.dtsi:52:9-64:5 */
+			}; /* stm32mp13-pinctrl.dtsi:51:36-65:4 */
+
+			eth1_rmii_pins_a: eth1-rmii-0 { /* stm32mp13-pinctrl.dtsi:121:32-140:4 */
+				phandle = <0x54>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:122:9-132:5 */
+					pinmux = <0x6d0c>, <0x6e0c>, <0x1b0c>, <0x10c>, <0x20c>, <0x620c>; /* stm32mp13-pinctrl.dtsi:123:4-128:56 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:129:4-129:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:130:4-130:20 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:131:4-131:20 */
+				}; /* stm32mp13-pinctrl.dtsi:122:9-132:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:134:9-139:5 */
+					pinmux = <0x240c>, <0x250c>, <0x210b>; /* stm32mp13-pinctrl.dtsi:135:4-137:56 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:138:4-138:17 */
+				}; /* stm32mp13-pinctrl.dtsi:134:9-139:5 */
+			}; /* stm32mp13-pinctrl.dtsi:121:32-140:4 */
+
+			eth1_rmii_sleep_pins_a: eth1-rmii-sleep-0 { /* stm32mp13-pinctrl.dtsi:143:44-155:4 */
+				phandle = <0x55>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:144:9-154:5 */
+					pinmux = <0x6d11>, <0x6e11>, <0x1b11>, <0x111>, <0x211>, <0x6211>, <0x2411>, <0x2511>, <0x2111>; /* stm32mp13-pinctrl.dtsi:145:4-153:57 */
+				}; /* stm32mp13-pinctrl.dtsi:144:9-154:5 */
+			}; /* stm32mp13-pinctrl.dtsi:143:44-155:4 */
+
+			goodix_pins_a: goodix-0 { /* stm32mp13-pinctrl.dtsi:248:26-268:4 */
+				phandle = <0x41>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:255:9-259:5 */
+					pinmux = <0x7200>; /* stm32mp13-pinctrl.dtsi:256:4-256:63 */
+					output-high; /* stm32mp13-pinctrl.dtsi:257:4-257:16 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:258:4-258:17 */
+				}; /* stm32mp13-pinctrl.dtsi:255:9-259:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:264:9-267:5 */
+					pinmux = <0x5500>; /* stm32mp13-pinctrl.dtsi:265:4-265:63 */
+					bias-pull-down; /* stm32mp13-pinctrl.dtsi:266:4-266:19 */
+				}; /* stm32mp13-pinctrl.dtsi:264:9-267:5 */
+			}; /* stm32mp13-pinctrl.dtsi:248:26-268:4 */
+
+			i2c1_pins_a: i2c1-0 { /* stm32mp13-pinctrl.dtsi:271:22-279:4 */
+				phandle = <0x0f>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:272:8-278:5 */
+					pinmux = <0x3c06>, <0x4806>; /* stm32mp13-pinctrl.dtsi:273:4-274:56 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:275:4-275:17 */
+					drive-open-drain; /* stm32mp13-pinctrl.dtsi:276:4-276:21 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:277:4-277:20 */
+				}; /* stm32mp13-pinctrl.dtsi:272:8-278:5 */
+			}; /* stm32mp13-pinctrl.dtsi:271:22-279:4 */
+
+			i2c1_sleep_pins_a: i2c1-sleep-0 { /* stm32mp13-pinctrl.dtsi:282:34-287:4 */
+				phandle = <0x10>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:283:8-286:5 */
+					pinmux = <0x3c11>, <0x4811>; /* stm32mp13-pinctrl.dtsi:284:4-285:57 */
+				}; /* stm32mp13-pinctrl.dtsi:283:8-286:5 */
+			}; /* stm32mp13-pinctrl.dtsi:282:34-287:4 */
+
+			i2c5_pins_a: i2c5-0 { /* stm32mp13-pinctrl.dtsi:290:22-298:4 */
+				phandle = <0x39>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:291:8-297:5 */
+					pinmux = <0x3105>, <0x7605>; /* stm32mp13-pinctrl.dtsi:292:4-293:56 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:294:4-294:17 */
+					drive-open-drain; /* stm32mp13-pinctrl.dtsi:295:4-295:21 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:296:4-296:20 */
+				}; /* stm32mp13-pinctrl.dtsi:291:8-297:5 */
+			}; /* stm32mp13-pinctrl.dtsi:290:22-298:4 */
+
+			i2c5_sleep_pins_a: i2c5-sleep-0 { /* stm32mp13-pinctrl.dtsi:301:34-306:4 */
+				phandle = <0x3a>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:302:8-305:5 */
+					pinmux = <0x3111>, <0x7611>; /* stm32mp13-pinctrl.dtsi:303:4-304:57 */
+				}; /* stm32mp13-pinctrl.dtsi:302:8-305:5 */
+			}; /* stm32mp13-pinctrl.dtsi:301:34-306:4 */
+
+			ltdc_pins_a: ltdc-0 { /* stm32mp13-pinctrl.dtsi:328:22-356:4 */
+				phandle = <0x63>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:329:8-355:5 */
+					pinmux = <0x390e>, <0x260f>, <0x640c>, <0x790c>, <0x670f>, <0x1c0e>, <0x3e0f>, <0x470f>, <0x4d0f>, <0x490f>, <0x7d0f>, <0x530f>, <0x350f>, <0x600f>, <0x270f>, <0xf0c>, <0x3a0f>, <0x520f>, <0x7e0c>, <0x400f>, <0x1608>, <0x510e>; /* stm32mp13-pinctrl.dtsi:330:4-351:56 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:352:4-352:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:353:4-353:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:354:4-354:20 */
+				}; /* stm32mp13-pinctrl.dtsi:329:8-355:5 */
+			}; /* stm32mp13-pinctrl.dtsi:328:22-356:4 */
+
+			ltdc_sleep_pins_a: ltdc-sleep-0 { /* stm32mp13-pinctrl.dtsi:359:34-384:4 */
+				phandle = <0x64>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:360:8-383:5 */
+					pinmux = <0x3911>, <0x2611>, <0x6411>, <0x7911>, <0x6711>, <0x1c11>, <0x3e11>, <0x4711>, <0x4d11>, <0x4911>, <0x7d11>, <0x5311>, <0x3511>, <0x6011>, <0x2711>, <0xf11>, <0x3a11>, <0x5211>, <0x7e11>, <0x4011>, <0x1611>, <0x5111>; /* stm32mp13-pinctrl.dtsi:361:4-382:57 */
+				}; /* stm32mp13-pinctrl.dtsi:360:8-383:5 */
+			}; /* stm32mp13-pinctrl.dtsi:359:34-384:4 */
+
+			mcp23017_pins_a: mcp23017-0 { /* stm32mp13-pinctrl.dtsi:431:30-436:4 */
+				phandle = <0x12>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:432:8-435:5 */
+					pinmux = <0x6c00>; /* stm32mp13-pinctrl.dtsi:433:4-433:64 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:434:4-434:17 */
+				}; /* stm32mp13-pinctrl.dtsi:432:8-435:5 */
+			}; /* stm32mp13-pinctrl.dtsi:431:30-436:4 */
+
+			pwm3_pins_a: pwm3-0 { /* stm32mp13-pinctrl.dtsi:439:22-446:4 */
+				phandle = <0x06>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:440:8-445:5 */
+					pinmux = <0x1103>; /* stm32mp13-pinctrl.dtsi:441:4-441:63 */
+					bias-pull-down; /* stm32mp13-pinctrl.dtsi:442:4-442:19 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:443:4-443:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:444:4-444:20 */
+				}; /* stm32mp13-pinctrl.dtsi:440:8-445:5 */
+			}; /* stm32mp13-pinctrl.dtsi:439:22-446:4 */
+
+			pwm3_sleep_pins_a: pwm3-sleep-0 { /* stm32mp13-pinctrl.dtsi:449:34-453:4 */
+				phandle = <0x07>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:450:8-452:5 */
+					pinmux = <0x1111>; /* stm32mp13-pinctrl.dtsi:451:4-451:64 */
+				}; /* stm32mp13-pinctrl.dtsi:450:8-452:5 */
+			}; /* stm32mp13-pinctrl.dtsi:449:34-453:4 */
+
+			pwm4_pins_a: pwm4-0 { /* stm32mp13-pinctrl.dtsi:456:22-463:4 */
+				phandle = <0x08>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:457:8-462:5 */
+					pinmux = <0x3d03>; /* stm32mp13-pinctrl.dtsi:458:4-458:64 */
+					bias-pull-down; /* stm32mp13-pinctrl.dtsi:459:4-459:19 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:460:4-460:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:461:4-461:20 */
+				}; /* stm32mp13-pinctrl.dtsi:457:8-462:5 */
+			}; /* stm32mp13-pinctrl.dtsi:456:22-463:4 */
+
+			pwm4_sleep_pins_a: pwm4-sleep-0 { /* stm32mp13-pinctrl.dtsi:466:34-470:4 */
+				phandle = <0x09>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:467:8-469:5 */
+					pinmux = <0x3d11>; /* stm32mp13-pinctrl.dtsi:468:4-468:65 */
+				}; /* stm32mp13-pinctrl.dtsi:467:8-469:5 */
+			}; /* stm32mp13-pinctrl.dtsi:466:34-470:4 */
+
+			pwm8_pins_a: pwm8-0 { /* stm32mp13-pinctrl.dtsi:490:22-497:4 */
+				phandle = <0x19>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:491:8-496:5 */
+					pinmux = <0x4504>; /* stm32mp13-pinctrl.dtsi:492:4-492:63 */
+					bias-pull-down; /* stm32mp13-pinctrl.dtsi:493:4-493:19 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:494:4-494:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:495:4-495:20 */
+				}; /* stm32mp13-pinctrl.dtsi:491:8-496:5 */
+			}; /* stm32mp13-pinctrl.dtsi:490:22-497:4 */
+
+			pwm8_sleep_pins_a: pwm8-sleep-0 { /* stm32mp13-pinctrl.dtsi:500:34-504:4 */
+				phandle = <0x1a>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:501:8-503:5 */
+					pinmux = <0x4511>; /* stm32mp13-pinctrl.dtsi:502:4-502:64 */
+				}; /* stm32mp13-pinctrl.dtsi:501:8-503:5 */
+			}; /* stm32mp13-pinctrl.dtsi:500:34-504:4 */
+
+			pwm14_pins_a: pwm14-0 { /* stm32mp13-pinctrl.dtsi:524:24-531:4 */
+				phandle = <0x43>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:525:8-530:5 */
+					pinmux = <0x590a>; /* stm32mp13-pinctrl.dtsi:526:4-526:63 */
+					bias-pull-down; /* stm32mp13-pinctrl.dtsi:527:4-527:19 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:528:4-528:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:529:4-529:20 */
+				}; /* stm32mp13-pinctrl.dtsi:525:8-530:5 */
+			}; /* stm32mp13-pinctrl.dtsi:524:24-531:4 */
+
+			pwm14_sleep_pins_a: pwm14-sleep-0 { /* stm32mp13-pinctrl.dtsi:534:36-538:4 */
+				phandle = <0x44>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:535:8-537:5 */
+					pinmux = <0x5911>; /* stm32mp13-pinctrl.dtsi:536:4-536:64 */
+				}; /* stm32mp13-pinctrl.dtsi:535:8-537:5 */
+			}; /* stm32mp13-pinctrl.dtsi:534:36-538:4 */
+
+			rtc_rsvd_pins_a: rtc-rsvd-0 { /* stm32mp13-pinctrl.dtsi:598:30-602:4 */
+				phandle = <0x28>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:599:8-601:5 */
+					pinmux = <0x8111>; /* stm32mp13-pinctrl.dtsi:600:4-600:64 */
+				}; /* stm32mp13-pinctrl.dtsi:599:8-601:5 */
+			}; /* stm32mp13-pinctrl.dtsi:598:30-602:4 */
+
+			sdmmc1_b4_pins_a: sdmmc1-b4-0 { /* stm32mp13-pinctrl.dtsi:641:32-652:4 */
+				phandle = <0x46>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:642:8-651:5 */
+					pinmux = <0x280d>, <0x290d>, <0x2a0d>, <0x2b0d>, <0x320d>; /* stm32mp13-pinctrl.dtsi:643:4-647:56 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:648:4-648:20 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:649:4-649:20 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:650:4-650:17 */
+				}; /* stm32mp13-pinctrl.dtsi:642:8-651:5 */
+			}; /* stm32mp13-pinctrl.dtsi:641:32-652:4 */
+
+			sdmmc1_b4_od_pins_a: sdmmc1-b4-od-0 { /* stm32mp13-pinctrl.dtsi:655:38-671:4 */
+				phandle = <0x48>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:656:9-664:5 */
+					pinmux = <0x280d>, <0x290d>, <0x2a0d>, <0x2b0d>; /* stm32mp13-pinctrl.dtsi:657:4-660:57 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:661:4-661:20 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:662:4-662:20 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:663:4-663:17 */
+				}; /* stm32mp13-pinctrl.dtsi:656:9-664:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:665:9-670:5 */
+					pinmux = <0x320d>; /* stm32mp13-pinctrl.dtsi:666:4-666:63 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:667:4-667:20 */
+					drive-open-drain; /* stm32mp13-pinctrl.dtsi:668:4-668:21 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:669:4-669:17 */
+				}; /* stm32mp13-pinctrl.dtsi:665:9-670:5 */
+			}; /* stm32mp13-pinctrl.dtsi:655:38-671:4 */
+
+			sdmmc1_b4_sleep_pins_a: sdmmc1-b4-sleep-0 { /* stm32mp13-pinctrl.dtsi:674:44-683:4 */
+				phandle = <0x49>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:675:8-682:5 */
+					pinmux = <0x2811>, <0x2911>, <0x2a11>, <0x2b11>, <0x2c11>, <0x3211>; /* stm32mp13-pinctrl.dtsi:676:4-681:57 */
+				}; /* stm32mp13-pinctrl.dtsi:675:8-682:5 */
+			}; /* stm32mp13-pinctrl.dtsi:674:44-683:4 */
+
+			sdmmc1_clk_pins_a: sdmmc1-clk-0 { /* stm32mp13-pinctrl.dtsi:686:34-693:4 */
+				phandle = <0x47>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:687:8-692:5 */
+					pinmux = <0x2c0d>; /* stm32mp13-pinctrl.dtsi:688:4-688:64 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:689:4-689:20 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:690:4-690:20 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:691:4-691:17 */
+				}; /* stm32mp13-pinctrl.dtsi:687:8-692:5 */
+			}; /* stm32mp13-pinctrl.dtsi:686:34-693:4 */
+
+			sdmmc2_b4_pins_a: sdmmc2-b4-0 { /* stm32mp13-pinctrl.dtsi:696:32-707:4 */
+				phandle = <0x4c>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:697:8-706:5 */
+					pinmux = <0x1e0b>, <0x1f0b>, <0x130b>, <0x140b>, <0x660b>; /* stm32mp13-pinctrl.dtsi:698:4-702:56 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:703:4-703:20 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:704:4-704:20 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:705:4-705:17 */
+				}; /* stm32mp13-pinctrl.dtsi:697:8-706:5 */
+			}; /* stm32mp13-pinctrl.dtsi:696:32-707:4 */
+
+			sdmmc2_b4_od_pins_a: sdmmc2-b4-od-0 { /* stm32mp13-pinctrl.dtsi:710:38-726:4 */
+				phandle = <0x4e>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:711:9-719:5 */
+					pinmux = <0x1e0b>, <0x1f0b>, <0x130b>, <0x140b>; /* stm32mp13-pinctrl.dtsi:712:4-715:56 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:716:4-716:20 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:717:4-717:20 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:718:4-718:17 */
+				}; /* stm32mp13-pinctrl.dtsi:711:9-719:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:720:9-725:5 */
+					pinmux = <0x660b>; /* stm32mp13-pinctrl.dtsi:721:4-721:63 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:722:4-722:20 */
+					drive-open-drain; /* stm32mp13-pinctrl.dtsi:723:4-723:21 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:724:4-724:17 */
+				}; /* stm32mp13-pinctrl.dtsi:720:9-725:5 */
+			}; /* stm32mp13-pinctrl.dtsi:710:38-726:4 */
+
+			sdmmc2_b4_sleep_pins_a: sdmmc2-b4-sleep-0 { /* stm32mp13-pinctrl.dtsi:729:44-738:4 */
+				phandle = <0x4f>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:730:8-737:5 */
+					pinmux = <0x1e11>, <0x1f11>, <0x1311>, <0x1411>, <0x4311>, <0x6611>; /* stm32mp13-pinctrl.dtsi:731:4-736:57 */
+				}; /* stm32mp13-pinctrl.dtsi:730:8-737:5 */
+			}; /* stm32mp13-pinctrl.dtsi:729:44-738:4 */
+
+			sdmmc2_clk_pins_a: sdmmc2-clk-0 { /* stm32mp13-pinctrl.dtsi:741:34-748:4 */
+				phandle = <0x4d>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:742:8-747:5 */
+					pinmux = <0x430b>; /* stm32mp13-pinctrl.dtsi:743:4-743:63 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:744:4-744:20 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:745:4-745:20 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:746:4-746:17 */
+				}; /* stm32mp13-pinctrl.dtsi:742:8-747:5 */
+			}; /* stm32mp13-pinctrl.dtsi:741:34-748:4 */
+
+			spi5_pins_a: spi5-0 { /* stm32mp13-pinctrl.dtsi:824:22-837:4 */
+				phandle = <0x37>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:825:9-831:5 */
+					pinmux = <0x7707>, <0x7306>; /* stm32mp13-pinctrl.dtsi:826:4-827:56 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:828:4-828:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:829:4-829:20 */
+					slew-rate = <0x01>; /* stm32mp13-pinctrl.dtsi:830:4-830:20 */
+				}; /* stm32mp13-pinctrl.dtsi:825:9-831:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:833:9-836:5 */
+					pinmux = <0x806>; /* stm32mp13-pinctrl.dtsi:834:4-834:63 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:835:4-835:17 */
+				}; /* stm32mp13-pinctrl.dtsi:833:9-836:5 */
+			}; /* stm32mp13-pinctrl.dtsi:824:22-837:4 */
+
+			spi5_sleep_pins_a: spi5-sleep-0 { /* stm32mp13-pinctrl.dtsi:840:34-846:4 */
+				phandle = <0x38>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:841:8-845:5 */
+					pinmux = <0x7711>, <0x811>, <0x7311>; /* stm32mp13-pinctrl.dtsi:842:4-844:57 */
+				}; /* stm32mp13-pinctrl.dtsi:841:8-845:5 */
+			}; /* stm32mp13-pinctrl.dtsi:840:34-846:4 */
+
+			stm32g0_intn_pins_a: stm32g0-intn-0 { /* stm32mp13-pinctrl.dtsi:849:38-854:4 */
+				phandle = <0x14>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:850:8-853:5 */
+					pinmux = <0x8200>; /* stm32mp13-pinctrl.dtsi:851:4-851:63 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:852:4-852:17 */
+				}; /* stm32mp13-pinctrl.dtsi:850:8-853:5 */
+			}; /* stm32mp13-pinctrl.dtsi:849:38-854:4 */
+
+			uart4_pins_a: uart4-0 { /* stm32mp13-pinctrl.dtsi:857:24-868:4 */
+				phandle = <0x0b>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:858:9-863:5 */
+					pinmux = <0x3609>; /* stm32mp13-pinctrl.dtsi:859:4-859:63 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:860:4-860:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:861:4-861:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:862:4-862:20 */
+				}; /* stm32mp13-pinctrl.dtsi:858:9-863:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:864:9-867:5 */
+					pinmux = <0x3809>; /* stm32mp13-pinctrl.dtsi:865:4-865:63 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:866:4-866:17 */
+				}; /* stm32mp13-pinctrl.dtsi:864:9-867:5 */
+			}; /* stm32mp13-pinctrl.dtsi:857:24-868:4 */
+
+			uart4_idle_pins_a: uart4-idle-0 { /* stm32mp13-pinctrl.dtsi:871:34-879:4 */
+				phandle = <0x0d>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:872:9-874:5 */
+					pinmux = <0x3611>; /* stm32mp13-pinctrl.dtsi:873:4-873:64 */
+				}; /* stm32mp13-pinctrl.dtsi:872:9-874:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:875:9-878:5 */
+					pinmux = <0x3809>; /* stm32mp13-pinctrl.dtsi:876:4-876:63 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:877:4-877:17 */
+				}; /* stm32mp13-pinctrl.dtsi:875:9-878:5 */
+			}; /* stm32mp13-pinctrl.dtsi:871:34-879:4 */
+
+			uart4_sleep_pins_a: uart4-sleep-0 { /* stm32mp13-pinctrl.dtsi:882:36-887:4 */
+				phandle = <0x0c>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:883:8-886:5 */
+					pinmux = <0x3611>, <0x3811>; /* stm32mp13-pinctrl.dtsi:884:4-885:57 */
+				}; /* stm32mp13-pinctrl.dtsi:883:8-886:5 */
+			}; /* stm32mp13-pinctrl.dtsi:882:36-887:4 */
+
+			uart8_pins_a: uart8-0 { /* stm32mp13-pinctrl.dtsi:967:24-978:4 */
+				phandle = <0x16>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:968:9-973:5 */
+					pinmux = <0x4109>; /* stm32mp13-pinctrl.dtsi:969:4-969:63 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:970:4-970:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:971:4-971:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:972:4-972:20 */
+				}; /* stm32mp13-pinctrl.dtsi:968:9-973:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:974:9-977:5 */
+					pinmux = <0x5909>; /* stm32mp13-pinctrl.dtsi:975:4-975:63 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:976:4-976:17 */
+				}; /* stm32mp13-pinctrl.dtsi:974:9-977:5 */
+			}; /* stm32mp13-pinctrl.dtsi:967:24-978:4 */
+
+			uart8_idle_pins_a: uart8-idle-0 { /* stm32mp13-pinctrl.dtsi:981:34-989:4 */
+				phandle = <0x18>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:982:9-984:5 */
+					pinmux = <0x4111>; /* stm32mp13-pinctrl.dtsi:983:4-983:64 */
+				}; /* stm32mp13-pinctrl.dtsi:982:9-984:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:985:9-988:5 */
+					pinmux = <0x5909>; /* stm32mp13-pinctrl.dtsi:986:4-986:63 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:987:4-987:17 */
+				}; /* stm32mp13-pinctrl.dtsi:985:9-988:5 */
+			}; /* stm32mp13-pinctrl.dtsi:981:34-989:4 */
+
+			uart8_sleep_pins_a: uart8-sleep-0 { /* stm32mp13-pinctrl.dtsi:992:36-997:4 */
+				phandle = <0x17>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:993:8-996:5 */
+					pinmux = <0x4111>, <0x5911>; /* stm32mp13-pinctrl.dtsi:994:4-995:57 */
+				}; /* stm32mp13-pinctrl.dtsi:993:8-996:5 */
+			}; /* stm32mp13-pinctrl.dtsi:992:36-997:4 */
+
+			usart1_pins_a: usart1-0 { /* stm32mp13-pinctrl.dtsi:1000:26-1013:4 */
+				phandle = <0x2f>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:1001:9-1007:5 */
+					pinmux = <0x2008>, <0x2208>; /* stm32mp13-pinctrl.dtsi:1002:4-1003:56 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:1004:4-1004:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:1005:4-1005:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:1006:4-1006:20 */
+				}; /* stm32mp13-pinctrl.dtsi:1001:9-1007:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:1008:9-1012:5 */
+					pinmux = <0x1005>, <0x708>; /* stm32mp13-pinctrl.dtsi:1009:4-1010:56 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:1011:4-1011:17 */
+				}; /* stm32mp13-pinctrl.dtsi:1008:9-1012:5 */
+			}; /* stm32mp13-pinctrl.dtsi:1000:26-1013:4 */
+
+			usart1_idle_pins_a: usart1-idle-0 { /* stm32mp13-pinctrl.dtsi:1016:36-1031:4 */
+				phandle = <0x31>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:1017:9-1020:5 */
+					pinmux = <0x2011>, <0x711>; /* stm32mp13-pinctrl.dtsi:1018:4-1019:57 */
+				}; /* stm32mp13-pinctrl.dtsi:1017:9-1020:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:1021:9-1026:5 */
+					pinmux = <0x2208>; /* stm32mp13-pinctrl.dtsi:1022:4-1022:63 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:1023:4-1023:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:1024:4-1024:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:1025:4-1025:20 */
+				}; /* stm32mp13-pinctrl.dtsi:1021:9-1026:5 */
+
+				pins3 { /* stm32mp13-pinctrl.dtsi:1027:9-1030:5 */
+					pinmux = <0x1005>; /* stm32mp13-pinctrl.dtsi:1028:4-1028:63 */
+					bias-pull-up; /* stm32mp13-pinctrl.dtsi:1029:4-1029:17 */
+				}; /* stm32mp13-pinctrl.dtsi:1027:9-1030:5 */
+			}; /* stm32mp13-pinctrl.dtsi:1016:36-1031:4 */
+
+			usart1_sleep_pins_a: usart1-sleep-0 { /* stm32mp13-pinctrl.dtsi:1034:38-1041:4 */
+				phandle = <0x30>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:1035:8-1040:5 */
+					pinmux = <0x2011>, <0x2211>, <0x711>, <0x1011>; /* stm32mp13-pinctrl.dtsi:1036:4-1039:57 */
+				}; /* stm32mp13-pinctrl.dtsi:1035:8-1040:5 */
+			}; /* stm32mp13-pinctrl.dtsi:1034:38-1041:4 */
+
+			usart2_pins_a: usart2-0 { /* stm32mp13-pinctrl.dtsi:1077:26-1090:4 */
+				phandle = <0x32>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:1078:9-1084:5 */
+					pinmux = <0x7c02>, <0x3404>; /* stm32mp13-pinctrl.dtsi:1079:4-1080:56 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:1081:4-1081:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:1082:4-1082:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:1083:4-1083:20 */
+				}; /* stm32mp13-pinctrl.dtsi:1078:9-1084:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:1085:9-1089:5 */
+					pinmux = <0x3f02>, <0x4b03>; /* stm32mp13-pinctrl.dtsi:1086:4-1087:57 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:1088:4-1088:17 */
+				}; /* stm32mp13-pinctrl.dtsi:1085:9-1089:5 */
+			}; /* stm32mp13-pinctrl.dtsi:1077:26-1090:4 */
+
+			usart2_idle_pins_a: usart2-idle-0 { /* stm32mp13-pinctrl.dtsi:1093:36-1108:4 */
+				phandle = <0x34>; /* <no-file>:<no-line> */
+
+				pins1 { /* stm32mp13-pinctrl.dtsi:1094:9-1097:5 */
+					pinmux = <0x7c11>, <0x4b11>; /* stm32mp13-pinctrl.dtsi:1095:4-1096:58 */
+				}; /* stm32mp13-pinctrl.dtsi:1094:9-1097:5 */
+
+				pins2 { /* stm32mp13-pinctrl.dtsi:1098:9-1103:5 */
+					pinmux = <0x3404>; /* stm32mp13-pinctrl.dtsi:1099:4-1099:63 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:1100:4-1100:17 */
+					drive-push-pull; /* stm32mp13-pinctrl.dtsi:1101:4-1101:20 */
+					slew-rate = <0x00>; /* stm32mp13-pinctrl.dtsi:1102:4-1102:20 */
+				}; /* stm32mp13-pinctrl.dtsi:1098:9-1103:5 */
+
+				pins3 { /* stm32mp13-pinctrl.dtsi:1104:9-1107:5 */
+					pinmux = <0x3f02>; /* stm32mp13-pinctrl.dtsi:1105:4-1105:64 */
+					bias-disable; /* stm32mp13-pinctrl.dtsi:1106:4-1106:17 */
+				}; /* stm32mp13-pinctrl.dtsi:1104:9-1107:5 */
+			}; /* stm32mp13-pinctrl.dtsi:1093:36-1108:4 */
+
+			usart2_sleep_pins_a: usart2-sleep-0 { /* stm32mp13-pinctrl.dtsi:1111:38-1118:4 */
+				phandle = <0x33>; /* <no-file>:<no-line> */
+
+				pins { /* stm32mp13-pinctrl.dtsi:1112:8-1117:5 */
+					pinmux = <0x7c11>, <0x3411>, <0x3f11>, <0x4b11>; /* stm32mp13-pinctrl.dtsi:1113:4-1116:58 */
+				}; /* stm32mp13-pinctrl.dtsi:1112:8-1117:5 */
+			}; /* stm32mp13-pinctrl.dtsi:1111:38-1118:4 */
+		}; /* stm32mp131.dtsi:1805:29-1920:5, stm32mp13-pinctrl.dtsi:8:10-1163:3 */
+
+		m_can1: can@4400e000 { /* stm32mp133.dtsi:11:24-22:5 */
+			compatible = "bosch,m_can"; /* stm32mp133.dtsi:12:4-12:31 */
+			reg = <0x4400e000 0x400>, <0x44011000 0x1400>; /* stm32mp133.dtsi:13:4-13:50 */
+			reg-names = "m_can", "message_ram"; /* stm32mp133.dtsi:14:4-14:39 */
+			interrupts = <0x00 0x14 0x04>, <0x00 0x16 0x04>; /* stm32mp133.dtsi:15:4-16:19 */
+			interrupt-names = "int0", "int1"; /* stm32mp133.dtsi:17:4-17:37 */
+			clocks = <&scmi_clk 0x00>, <&rcc 0x85>; /* stm32mp133.dtsi:18:4-18:39 */
+			clock-names = "hclk", "cclk"; /* stm32mp133.dtsi:19:4-19:33 */
+			bosch,mram-cfg = <0x00 0x00 0x00 0x20 0x00 0x00 0x02 0x02>; /* stm32mp133.dtsi:20:4-20:42 */
+			status = "disabled"; /* stm32mp133.dtsi:21:4-21:24 */
+		}; /* stm32mp133.dtsi:11:24-22:5 */
+
+		m_can2: can@4400f000 { /* stm32mp133.dtsi:24:24-35:5 */
+			compatible = "bosch,m_can"; /* stm32mp133.dtsi:25:4-25:31 */
+			reg = <0x4400f000 0x400>, <0x44011000 0x2800>; /* stm32mp133.dtsi:26:4-26:50 */
+			reg-names = "m_can", "message_ram"; /* stm32mp133.dtsi:27:4-27:39 */
+			interrupts = <0x00 0x15 0x04>, <0x00 0x17 0x04>; /* stm32mp133.dtsi:28:4-29:19 */
+			interrupt-names = "int0", "int1"; /* stm32mp133.dtsi:30:4-30:37 */
+			clocks = <&scmi_clk 0x00>, <&rcc 0x85>; /* stm32mp133.dtsi:31:4-31:39 */
+			clock-names = "hclk", "cclk"; /* stm32mp133.dtsi:32:4-32:33 */
+			bosch,mram-cfg = <0x1400 0x00 0x00 0x20 0x00 0x00 0x02 0x02>; /* stm32mp133.dtsi:33:4-33:45 */
+			status = "disabled"; /* stm32mp133.dtsi:34:4-34:24 */
+		}; /* stm32mp133.dtsi:24:24-35:5 */
+	}; /* stm32mp131.dtsi:135:6-1921:4, stm32mp133.dtsi:10:6-36:4 */
+
+	aliases { /* stm32mp135f-dk.dts:21:10-27:4 */
+		ethernet0 = "/soc/bus@5c007000/ethernet@5800a000"; /* stm32mp135f-dk.dts:22:3-22:26 */
+		serial0 = "/soc/serial@40010000"; /* stm32mp135f-dk.dts:23:3-23:20 */
+		serial1 = "/soc/bus@5c007000/serial@4c000000"; /* stm32mp135f-dk.dts:24:3-24:21 */
+		serial2 = "/soc/serial@40019000"; /* stm32mp135f-dk.dts:25:3-25:20 */
+		serial3 = "/soc/bus@5c007000/serial@4c001000"; /* stm32mp135f-dk.dts:26:3-26:21 */
+	}; /* stm32mp135f-dk.dts:21:10-27:4 */
+
+	chosen { /* stm32mp135f-dk.dts:29:9-31:4 */
+		stdout-path = "serial0:115200n8"; /* stm32mp135f-dk.dts:30:3-30:36 */
+	}; /* stm32mp135f-dk.dts:29:9-31:4 */
+
+	clocks { /* stm32mp135f-dk.dts:33:9-45:4 */
+
+		clk_ext_camera: clk-ext-camera { /* stm32mp135f-dk.dts:34:34-38:5 */
+			#clock-cells = <0x00>; /* stm32mp135f-dk.dts:35:4-35:23 */
+			compatible = "fixed-clock"; /* stm32mp135f-dk.dts:36:4-36:31 */
+			clock-frequency = <0x16e3600>; /* stm32mp135f-dk.dts:37:4-37:33 */
+			phandle = <0x3f>; /* <no-file>:<no-line> */
+		}; /* stm32mp135f-dk.dts:34:34-38:5 */
+
+		clk_mco1: clk-mco1 { /* stm32mp135f-dk.dts:40:22-44:5 */
+			#clock-cells = <0x00>; /* stm32mp135f-dk.dts:41:4-41:23 */
+			compatible = "fixed-clock"; /* stm32mp135f-dk.dts:42:4-42:31 */
+			clock-frequency = <0x16e3600>; /* stm32mp135f-dk.dts:43:4-43:33 */
+			phandle = <0x3b>; /* <no-file>:<no-line> */
+		}; /* stm32mp135f-dk.dts:40:22-44:5 */
+	}; /* stm32mp135f-dk.dts:33:9-45:4 */
+
+	memory@c0000000 { /* stm32mp135f-dk.dts:47:18-50:4 */
+		device_type = "memory"; /* stm32mp135f-dk.dts:48:3-48:26 */
+		reg = <0xc0000000 0x20000000>; /* stm32mp135f-dk.dts:49:3-49:33 */
+	}; /* stm32mp135f-dk.dts:47:18-50:4 */
+
+	reserved-memory { /* stm32mp135f-dk.dts:52:18-61:4 */
+		#address-cells = <0x01>; /* stm32mp135f-dk.dts:53:3-53:24 */
+		#size-cells = <0x01>; /* stm32mp135f-dk.dts:54:3-54:21 */
+		ranges; /* stm32mp135f-dk.dts:55:3-55:10 */
+
+		optee@dd000000 { /* stm32mp135f-dk.dts:57:18-60:5 */
+			reg = <0xdd000000 0x3000000>; /* stm32mp135f-dk.dts:58:4-58:33 */
+			no-map; /* stm32mp135f-dk.dts:59:4-59:11 */
+		}; /* stm32mp135f-dk.dts:57:18-60:5 */
+	}; /* stm32mp135f-dk.dts:52:18-61:4 */
+
+	gpio-keys { /* stm32mp135f-dk.dts:63:12-72:4 */
+		compatible = "gpio-keys"; /* stm32mp135f-dk.dts:64:3-64:28 */
+
+		button-user { /* stm32mp135f-dk.dts:66:15-71:5 */
+			label = "User-PA13"; /* stm32mp135f-dk.dts:68:4-68:24 */
+			linux,code = <0x101>; /* stm32mp135f-dk.dts:69:4-69:25 */
+			gpios = <&gpioa 0x0d 0x11>; /* stm32mp135f-dk.dts:70:4-70:33 */
+		}; /* stm32mp135f-dk.dts:66:15-71:5 */
+	}; /* stm32mp135f-dk.dts:63:12-72:4 */
+
+	leds { /* stm32mp135f-dk.dts:74:7-92:4 */
+		compatible = "gpio-leds"; /* stm32mp135f-dk.dts:75:3-75:28 */
+
+		led_blue: led-blue { /* stm32mp135f-dk.dts:77:22-84:5 */
+			function = "heartbeat"; /* stm32mp135f-dk.dts:79:4-79:27 */
+			color = <0x03>; /* stm32mp135f-dk.dts:80:4-80:16 */
+			gpios = <&gpioa 0x0e 0x01>; /* stm32mp135f-dk.dts:81:4-81:26 */
+			linux,default-trigger = "heartbeat"; /* stm32mp135f-dk.dts:82:4-82:40 */
+			default-state = "off"; /* stm32mp135f-dk.dts:83:4-83:26 */
+			phandle = <0x68>; /* <no-file>:<no-line> */
+		}; /* stm32mp135f-dk.dts:77:22-84:5 */
+
+		led-red { /* stm32mp135f-dk.dts:86:11-91:5 */
+			function = "status"; /* stm32mp135f-dk.dts:88:4-88:24 */
+			color = <0x01>; /* stm32mp135f-dk.dts:89:4-89:16 */
+			gpios = <&gpioa 0x0d 0x01>; /* stm32mp135f-dk.dts:90:4-90:26 */
+		}; /* stm32mp135f-dk.dts:86:11-91:5 */
+	}; /* stm32mp135f-dk.dts:74:7-92:4 */
+
+	options { /* stm32mp135f-dk.dts:94:10-99:4 */
+
+		u-boot { /* stm32mp135f-dk.dts:95:10-98:5 */
+			compatible = "u-boot,config"; /* stm32mp135f-dk.dts:96:4-96:33 */
+			boot-led = <&led_blue>; /* stm32mp135f-dk.dts:97:4-97:27 */
+		}; /* stm32mp135f-dk.dts:95:10-98:5 */
+	}; /* stm32mp135f-dk.dts:94:10-99:4 */
+
+	panel_backlight: panel-backlight { /* stm32mp135f-dk.dts:101:35-106:4 */
+		compatible = "gpio-backlight"; /* stm32mp135f-dk.dts:102:3-102:33 */
+		gpios = <&gpioe 0x0c 0x00>; /* stm32mp135f-dk.dts:103:3-103:25 */
+		default-on; /* stm32mp135f-dk.dts:104:3-104:14 */
+		status = "okay"; /* stm32mp135f-dk.dts:105:3-105:19 */
+		phandle = <0x6a>; /* <no-file>:<no-line> */
+	}; /* stm32mp135f-dk.dts:101:35-106:4 */
+
+	panel_rgb: panel-rgb { /* stm32mp135f-dk.dts:108:23-139:4 */
+		compatible = "rocktech,rk043fn48h"; /* stm32mp135f-dk.dts:109:3-109:38 */
+		enable-gpios = <&gpioi 0x07 0x00>; /* stm32mp135f-dk.dts:110:3-110:31 */
+		backlight = <&panel_backlight>; /* stm32mp135f-dk.dts:111:3-111:34 */
+		power-supply = <&scmi_v3v3_sw>; /* stm32mp135f-dk.dts:112:3-112:34 */
+		status = "okay"; /* stm32mp135f-dk.dts:113:3-113:19 */
+		width-mm = <0x69>; /* stm32mp135f-dk.dts:115:3-115:20 */
+		height-mm = <0x43>; /* stm32mp135f-dk.dts:116:3-116:20 */
+
+		panel-timing { /* stm32mp135f-dk.dts:118:16-132:5 */
+			clock-frequency = <0x989680>; /* stm32mp135f-dk.dts:119:4-119:33 */
+			hactive = <0x1e0>; /* stm32mp135f-dk.dts:120:4-120:20 */
+			hback-porch = <0x2b>; /* stm32mp135f-dk.dts:121:4-121:23 */
+			hfront-porch = <0x0a>; /* stm32mp135f-dk.dts:122:4-122:24 */
+			hsync-len = <0x01>; /* stm32mp135f-dk.dts:123:4-123:20 */
+			hsync-active = <0x00>; /* stm32mp135f-dk.dts:124:4-124:23 */
+			vactive = <0x110>; /* stm32mp135f-dk.dts:125:4-125:20 */
+			vback-porch = <0x1a>; /* stm32mp135f-dk.dts:126:4-126:23 */
+			vfront-porch = <0x04>; /* stm32mp135f-dk.dts:127:4-127:23 */
+			vsync-len = <0x0a>; /* stm32mp135f-dk.dts:128:4-128:21 */
+			vsync-active = <0x00>; /* stm32mp135f-dk.dts:129:4-129:23 */
+			de-active = <0x01>; /* stm32mp135f-dk.dts:130:4-130:20 */
+			pixelclk-active = <0x01>; /* stm32mp135f-dk.dts:131:4-131:26 */
+		}; /* stm32mp135f-dk.dts:118:16-132:5 */
+
+		port { /* stm32mp135f-dk.dts:134:8-138:5 */
+
+			panel_in_rgb: endpoint { /* stm32mp135f-dk.dts:135:27-137:6 */
+				remote-endpoint = <&ltdc_out_rgb>; /* stm32mp135f-dk.dts:136:5-136:39 */
+				phandle = <0x65>; /* <no-file>:<no-line> */
+			}; /* stm32mp135f-dk.dts:135:27-137:6 */
+		}; /* stm32mp135f-dk.dts:134:8-138:5 */
+	}; /* stm32mp135f-dk.dts:108:23-139:4 */
+
+	v3v3_ao: v3v3-ao { /* stm32mp135f-dk.dts:141:19-147:4 */
+		compatible = "regulator-fixed"; /* stm32mp135f-dk.dts:142:3-142:34 */
+		regulator-name = "v3v3_ao"; /* stm32mp135f-dk.dts:143:3-143:30 */
+		regulator-min-microvolt = <0x325aa0>; /* stm32mp135f-dk.dts:144:3-144:39 */
+		regulator-max-microvolt = <0x325aa0>; /* stm32mp135f-dk.dts:145:3-145:39 */
+		regulator-always-on; /* stm32mp135f-dk.dts:146:3-146:23 */
+		phandle = <0x36>; /* <no-file>:<no-line> */
+	}; /* stm32mp135f-dk.dts:141:19-147:4 */
+
+	wifi_pwrseq: wifi-pwrseq { /* stm32mp135f-dk.dts:149:27-152:4 */
+		compatible = "mmc-pwrseq-simple"; /* stm32mp135f-dk.dts:150:3-150:36 */
+		reset-gpios = <&mcp23017 0x0b 0x01>; /* stm32mp135f-dk.dts:151:3-151:34 */
+		phandle = <0x50>; /* <no-file>:<no-line> */
+	}; /* stm32mp135f-dk.dts:149:27-152:4 */
+}; /* stm32mp131.dtsi:11:3-1922:3, stm32mp133.dtsi:9:3-37:3, stm32mp135f-dk.dts:17:3-153:3 */

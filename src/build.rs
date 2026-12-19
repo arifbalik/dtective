@@ -248,27 +248,42 @@ pub fn in_app(build: &Build, file: &Path) -> bool {
         .any(|d| file.starts_with(d))
 }
 
-/// Run `dtc` on `text` with the flags Zephyr's `dts.cmake` uses and return its stderr (warnings
-/// and errors); its output goes to stdout, which is dropped. Fails only if dtc cannot run.
-pub fn dtc_check(text: &str) -> Result<String> {
-    let mut child = Command::new("dtc")
-        .args(["-I", "dts", "-O", "dts", "-b", "0"])
-        .args(["-E", "unit_address_vs_reg", "-Wno-unique_unit_address"])
-        .args(["-Wunique_unit_address_if_enabled", "-"])
-        .stdin(Stdio::piped())
+/// The warning flags Zephyr's `dts.cmake` runs dtc with.
+pub const DTC_FLAGS: [&str; 4] = [
+    "-E",
+    "unit_address_vs_reg",
+    "-Wno-unique_unit_address",
+    "-Wunique_unit_address_if_enabled",
+];
+
+/// Run `dtc` on `text`, or on the file `blob` when the tree is one, with the warning `flags` and
+/// return its stderr (warnings and errors); its output goes to stdout, which is dropped. A blob
+/// is read as one because the text it prints has its phandles as numbers, which dtc's checks take
+/// for cells that should be references. Fails only if dtc cannot run.
+pub fn dtc_check(text: &str, blob: Option<&Path>, dtc: &Path, flags: &[String]) -> Result<String> {
+    let format = if blob.is_some() { "dtb" } else { "dts" };
+    let mut child = Command::new(dtc)
+        .args(["-I", format, "-O", "dts", "-b", "0"])
+        .args(flags)
+        .arg(blob.unwrap_or(Path::new("-")))
+        .stdin(if blob.is_some() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| match e.kind() {
-            ErrorKind::NotFound => anyhow::anyhow!("dtc not found in PATH"),
+            ErrorKind::NotFound => anyhow::anyhow!("{} not found in PATH", dtc.display()),
             _ => anyhow::Error::new(e).context("running dtc"),
         })?;
-    let mut stdin = child.stdin.take().context("dtc stdin")?;
     let input = text.to_string();
     // dtc may stop reading early on a syntax error, so a failed write is not an error.
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let writer = (child.stdin.take())
+        .map(|mut stdin| std::thread::spawn(move || stdin.write_all(input.as_bytes())));
     let out = child.wait_with_output().context("running dtc")?;
-    let _ = writer.join();
+    let _ = writer.map(|w| w.join());
     Ok(String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
@@ -327,7 +342,7 @@ fn depfile_sources(text: &str) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::{Duration, SystemTime};
 
@@ -367,7 +382,7 @@ mod tests {
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/build");
 
     /// A fresh scratch directory under the system temp dir.
-    fn scratch(name: &str) -> PathBuf {
+    pub(crate) fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(
             "{}-build-{}-{name}",
             crate::NAME,
@@ -533,13 +548,25 @@ mod tests {
             eprintln!("dtc missing, skipped");
             return;
         }
-        assert_eq!(dtc_check("/dts-v1/;\n/ { a = <1>; };\n").unwrap(), "");
+        let zephyr = DTC_FLAGS.map(String::from);
+        let check = |text: &str| dtc_check(text, None, Path::new("dtc"), &zephyr).unwrap();
+        assert_eq!(check("/dts-v1/;\n/ { a = <1>; };\n"), "");
         let broken = fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/broken.dts"
         ))
         .unwrap();
-        assert!(dtc_check(&broken).unwrap().contains("rror"));
+        assert!(check(&broken).contains("rror"));
+        // A blob is read as one, with the flags given.
+        let blob =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux/blob/conflict.dtb");
+        let quiet = ["-Wno-simple_bus_reg".to_string()];
+        let found = dtc_check("", Some(&blob), Path::new("dtc"), &quiet).unwrap();
+        assert!(
+            found.starts_with("<stdout>: Warning (unique_unit_address)"),
+            "{found}"
+        );
+        assert_eq!(found.lines().count(), 1, "{found}");
     }
 
     #[test]

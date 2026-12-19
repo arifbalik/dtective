@@ -105,13 +105,27 @@ pub fn check(doc: &Doc, bindings: &binding::Index, overlay: &Path) -> Vec<Proble
     out
 }
 
-/// Runs dtc on `text` (the merged `zephyr.dts` that `doc` was parsed from) with Zephyr's flags.
-pub fn dtc(doc: &Doc, text: &str) -> anyhow::Result<Vec<Problem>> {
-    Ok(dtc_problems(doc, &build::dtc_check(text)?))
+/// Runs `dtc` on `text` (the merged tree that `doc` was parsed from), or on the file `blob` it
+/// was read from, with the warning `flags`; `zephyr` when the tree is a Zephyr build's.
+pub fn dtc(
+    doc: &Doc,
+    text: &str,
+    blob: Option<&Path>,
+    dtc: &Path,
+    flags: &[String],
+    zephyr: bool,
+) -> anyhow::Result<Vec<Problem>> {
+    let stderr = build::dtc_check(text, blob, dtc, flags)?;
+    let mut found = dtc_problems(doc, &stderr, zephyr);
+    // The nodes `dtc -@` adds after its checks, which read as faulty when checked again.
+    let added = ["__symbols__", "__fixups__", "__local_fixups__"];
+    found.retain(|p| !added.contains(&p.node.split('/').nth(1).unwrap_or_default()));
+    Ok(found)
 }
 
-/// dtc's stderr as problems, its `zephyr.dts` lines mapped back to the source through `doc`.
-pub fn dtc_problems(doc: &Doc, stderr: &str) -> Vec<Problem> {
+/// dtc's stderr as problems, its lines of the merged text mapped back to the source through `doc`.
+/// A line with no source is in `zephyr.dts` for a Zephyr tree; another tree has no source to name.
+pub fn dtc_problems(doc: &Doc, stderr: &str, zephyr: bool) -> Vec<Problem> {
     static LOC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:[A-Za-z ]+: )?\S+:(\d+)\.\d+(?:-\d+(?:\.\d+)?)?:? (.*)$").unwrap()
     });
@@ -135,7 +149,9 @@ pub fn dtc_problems(doc: &Doc, stderr: &str) -> Vec<Problem> {
             ),
             None => (None, None),
         };
+        // A message with no source position, as on a blob, names dtc's output instead.
         let rest = rest.map_or(line, |m| m.as_str());
+        let rest = rest.strip_prefix("<stdout>: ").unwrap_or(rest);
         let (severity, name, node, property, message) = match CHECK.captures(rest) {
             Some(c) => {
                 let body = c.get(3).map_or("", |m| m.as_str());
@@ -161,9 +177,10 @@ pub fn dtc_problems(doc: &Doc, stderr: &str) -> Vec<Problem> {
         let at = doc.origin_at(row).cloned();
         let place = match &at {
             Some(o) => format!("{}:{}", crate::slashed(&o.file), o.line),
-            None => format!("zephyr.dts:{}", row + 1),
+            None if zephyr => format!("zephyr.dts:{}", row + 1),
+            None => "the source of the tree".into(),
         };
-        let (why, fix) = dtc_text(&name, &node, &place);
+        let (why, fix) = dtc_text(&name, &node, &place, zephyr);
         out.push(Problem {
             severity,
             kind: Check::Dtc,
@@ -181,8 +198,9 @@ pub fn dtc_problems(doc: &Doc, stderr: &str) -> Vec<Problem> {
     out
 }
 
-/// Why and fix for a dtc check by name; the common ones in words, the rest generic.
-fn dtc_text(name: &str, node: &str, place: &str) -> (String, String) {
+/// Why and fix for a dtc check by name; the common ones in words, the rest generic, as are the
+/// ones that speak of Zephyr on another tree.
+fn dtc_text(name: &str, node: &str, place: &str, zephyr: bool) -> (String, String) {
     let (why, fix) = match name {
         "unit_address_vs_reg" => (
             "A node name with @address needs reg or ranges, and a node with reg needs the @address; \
@@ -236,6 +254,10 @@ fn dtc_text(name: &str, node: &str, place: &str) -> (String, String) {
              its errors.",
             "change {node} as the message says, in {place}",
         ),
+    };
+    let why = match why.contains("Zephyr") && !zephyr {
+        true => "dtc's {name} check reports this.",
+        false => why,
     };
     let fill = |s: &str| {
         s.replace("{node}", node)
@@ -1490,7 +1512,7 @@ mod tests {
                       Error: <stdin>:6.2-3 syntax error\n\
                       /dev/null: Warning (spi_bus_reg): Failed prerequisite 'spi_bus_bridge'\n\
                       FATAL ERROR: Unable to parse input tree\n";
-        let problems = dtc_problems(&doc, stderr);
+        let problems = dtc_problems(&doc, stderr, true);
         let found: Vec<(Severity, &str, Option<&str>, usize, String)> = problems
             .iter()
             .map(|p| {
@@ -1529,6 +1551,20 @@ mod tests {
         assert!(problems[0].fix.ends_with("in board.dts:7"));
         assert!(problems[1].why.contains("device_type_is_memory"));
         assert_eq!(problems[2].message, "syntax: syntax error");
+        // dtc on a blob names its output for want of a source line, and a tree that is not
+        // Zephyr's has no zephyr.dts to name.
+        let blob = "<stdout>: Warning (unique_unit_address): /memory@c0000000: duplicate\n";
+        let blob = &dtc_problems(&parse(&text.replace("/*", "//")), blob, false)[0];
+        assert_eq!(
+            (blob.severity, blob.node.as_str(), blob.row, &blob.at),
+            (Warning, "/memory@c0000000", 8, &None)
+        );
+        assert_eq!(blob.why, "dtc's unique_unit_address check reports this.");
+        assert!(
+            blob.fix.ends_with("in the source of the tree"),
+            "{}",
+            blob.fix
+        );
 
         if std::process::Command::new("dtc")
             .arg("--version")
@@ -1538,11 +1574,16 @@ mod tests {
             eprintln!("dtc missing, live run skipped");
             return;
         }
+        let zephyr = build::DTC_FLAGS.map(String::from);
+        let dtc = |doc: &Doc, text| dtc(doc, text, None, Path::new("dtc"), &zephyr, true);
         let live = dtc(&doc, text).unwrap();
         assert_eq!(live.len(), 1, "{live:#?}");
         assert_eq!(live[0].at.as_ref().unwrap().file, Path::new("board.dts"));
         let ok = "/dts-v1/;\n/ {\n\t#address-cells = <1>;\n\t#size-cells = <1>;\n};\n";
         assert!(dtc(&parse(ok), ok).unwrap().is_empty());
+        // A label named like a phandle property, in the node `dtc -@` adds after its checks.
+        let symbols = "/dts-v1/;\n/ {\n\tc { };\n\t__symbols__ { clocks = \"/c\"; };\n};\n";
+        assert!(dtc(&parse(symbols), symbols).unwrap().is_empty());
     }
 
     /// A compatible with one binding per bus: the cell names of a wrong entry and the conflict check

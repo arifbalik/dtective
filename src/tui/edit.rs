@@ -12,9 +12,10 @@ impl App {
     /// `f`: the fix of the worst problem on the text cursor's line that has one, written to the
     /// application's overlay, created when there is none, and the tree read again.
     pub(super) fn apply_fix(&mut self) {
-        let (Some(p), Some(b)) = (self.cursor_problem(true), &self.p.build) else {
-            self.status = match self.p.build {
+        let (Some(p), Some(b)) = (self.cursor_problem(true), self.p.build()) else {
+            self.status = match self.p.build() {
                 Some(_) => "no fix to write on this line".into(),
+                None if !self.p.zephyr() => "fixes are Zephyr only".into(),
                 None => "fixes go to the application's overlay: open a build".into(),
             };
             return;

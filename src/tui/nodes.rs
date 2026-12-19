@@ -134,7 +134,10 @@ impl App {
     pub(super) fn picks(&self, n: &Node) -> bool {
         let f = self.nodes.filters;
         (n.okay() || !f.okay)
-            && (!f.devices || self.p.index().is_some_and(|i| i.device(&n.path).is_some()))
+            && (!f.devices
+                || self.p.index().is_some_and(|i| i.device(&n.path).is_some())
+                || (self.p.live.as_ref())
+                    .is_some_and(|l| l.snap.state(&n.path) != dtective::live::State::NoDevice))
             && (!f.problems || self.problem_mark(&n.path).is_some())
     }
 
@@ -201,7 +204,11 @@ impl App {
             None => sp.push(Span::styled(n.name.clone(), tint)),
         }
         sp.extend(self.fresh_dot(&n.path));
-        sp.extend(self.problem_mark(&n.path));
+        // A live tree's state takes the place of the problem mark.
+        sp.extend(match self.p.live {
+            Some(_) => self.live_mark(n),
+            None => self.problem_mark(&n.path),
+        });
         // Why find found the node, in place of what the row says about it otherwise.
         if let Some(w) = why {
             sp.push(format!("  {w}").into());
@@ -266,7 +273,8 @@ impl App {
         let f = self.nodes.filters;
         if f.devices {
             match &self.p.index {
-                _ if self.p.build.is_none() => {
+                _ if self.p.live.is_some() => {}
+                _ if self.p.build().is_none() => {
                     return Some("no build: devices come from a build directory".into());
                 }
                 None => return Some("scanning the build…".into()),
@@ -762,7 +770,12 @@ impl App {
                 true => "✗ ".fg(colors.error),
                 false => "  ".into(),
             };
-            let who = c.label.as_ref().unwrap_or(&c.node);
+            // A kernel tree's node without a label by its name, as the Pins rows show it.
+            let who = match (&c.label, self.p.zephyr()) {
+                (Some(l), _) => l,
+                (None, true) => &c.node,
+                (None, false) => &c.who,
+            };
             let mut what: Vec<&str> = c.function.as_deref().into_iter().collect();
             what.push(&c.property);
             what.extend(c.state.as_deref().filter(|s| *s != "default"));
@@ -781,6 +794,35 @@ impl App {
                 at.unwrap_or_default().fg(colors.muted),
             ]));
         }
+        let unread = r.kernel.as_ref().is_some_and(|k| k.held.unread.is_some());
+        if r.users.is_empty() && !unread {
+            out.push("    no node in the tree claims it".fg(colors.muted).into());
+        }
+        // On a live tree, what the kernel says: its pinmux line and GPIO line, marked where it
+        // tells otherwise, and why.
+        if self.p.live.is_none() {
+            return out;
+        }
+        out.push(super::dim(colors, "kernel"));
+        if let Some(on) = report::no_debugfs(&self.p) {
+            out.push(format!("    /sys/kernel/debug cannot be read{on}").into());
+        }
+        let Some(k) = &r.kernel else {
+            return out;
+        };
+        let mark = match k.differs {
+            Some(d) => format!("  {} ", d.mark()).fg(colors.warning),
+            None => "    ".into(),
+        };
+        let line = k.held.mux.as_ref().map(|m| m.line.clone());
+        let free = k.held.gpio.is_none() && k.held.unread.is_none();
+        let line = line.or_else(|| free.then(|| "nothing holds it".into()));
+        let first = line.or_else(|| k.held.gpio.as_ref().map(|g| g.line.clone()));
+        out.extend(first.map(|f| Line::from(vec![mark, f.into()])));
+        if let Some(g) = k.held.gpio.as_ref().filter(|_| k.held.mux.is_some()) {
+            out.push(format!("     {}", g.line).fg(colors.muted).into());
+        }
+        out.extend(k.why.iter().map(|w| Line::from(format!("    {w}"))));
         out
     }
 
@@ -931,7 +973,12 @@ pub(super) fn board_rows(
     // pins; then the conflicts.
     let family = |n: &str| kinds.get(n).map(|k| k.family);
     let w = pins.iter().map(|r| r.pin.len()).max().unwrap_or(0);
-    let pin = |r: &PinRow| row(pin_line(c, r, w, &family, false), To::Pin(r.pin.clone()));
+    let pin = |r: &PinRow| {
+        row(
+            pin_line(c, r, w, &family, false, true),
+            To::Pin(r.pin.clone()),
+        )
+    };
     let mut grid: Vec<(String, Vec<(u64, &PinRow)>)> = Vec::new();
     for r in pins {
         let (port, i) = split_pin(&r.pin);
@@ -945,13 +992,16 @@ pub(super) fn board_rows(
             None => grid.push((label, vec![(i % 16, r)])),
         }
     }
-    // A used cell in its owner's colour, dim when no user holds it while running.
+    // A used cell in its owner's colour, dim when no user holds it while running; on a live tree
+    // the kernel's mark where it tells otherwise.
     let cell = |r: &PinRow| {
         let live = r.users.iter().find(|u| u.enabled && u.runtime);
         let owner =
             Style::new().fg(c.family(live.or(r.users.first()).and_then(|u| family(&u.node))));
+        let differs = r.kernel.as_ref().and_then(|k| k.differs);
         match (r.conflict, live) {
             (true, _) => "✗".fg(c.error),
+            _ if differs.is_some() => differs.unwrap().mark().fg(c.warning),
             (false, Some(_)) => Span::styled("●", owner),
             (false, None) => Span::styled("●", owner).dim(),
         }
@@ -988,13 +1038,32 @@ pub(super) fn board_rows(
         .collect();
     let bad: Vec<_> = pins.iter().filter(|r| r.conflict).collect();
     kids.extend(bad.iter().map(|r| pin(r)));
+    // What a tree that is not Zephyr's leaves out of its pins, one line each, first; with no
+    // pins, as the text board gives none, there is no Pins part.
+    let blind = report::no_debugfs(p).map(|on| format!("tree only: no debugfs{on}"));
+    let notes = (blind.into_iter().chain(report::pin_notes(p))).filter(|_| !pins.is_empty());
+    kids.splice(0..0, notes.map(|n| row(n.fg(c.muted).into(), To::None)));
+    let used = pins.iter().filter(|r| !r.users.is_empty()).count();
     let mut line = vec![
         "Pins".fg(c.gpio).bold(),
-        format!(" · {} used", pins.len()).fg(c.muted),
+        format!(" · {used} used").fg(c.muted),
     ];
     if !bad.is_empty() {
         let s = if bad.len() == 1 { "" } else { "s" };
         line.push(format!(" · {} conflict{s}", bad.len()).fg(c.error));
+    }
+    let differ = pins
+        .iter()
+        .filter(|r| r.kernel.as_ref().is_some_and(|k| k.differs.is_some()));
+    match differ.count() {
+        0 => {}
+        n => line.push(
+            format!(
+                " · {n} differ{} from the kernel",
+                if n == 1 { "s" } else { "" }
+            )
+            .fg(c.warning),
+        ),
     }
     out.push(Row {
         line: Line::from(line),
@@ -1111,17 +1180,25 @@ fn dimmed(c: &Colors, spans: Vec<Span<'static>>) -> impl Iterator<Item = Span<'s
 /// A pin row: the pin in a column `w` wide, then its users, each name in the colour of its
 /// `family`; a user that does not hold the pin while running dim, `free` first when none does. A conflict has
 /// the pin in the error colour with ✗ before the users, so a narrow block keeps it. With `words` a
-/// disabled user also says so, for text without the dim style.
+/// disabled user also says so, for text without the dim style. With `live`, where the kernel
+/// tells otherwise its mark goes before the users and what it says after them, as on a conflict.
 pub(super) fn pin_line(
     colors: &Colors,
     r: &PinRow,
     w: usize,
     family: &dyn Fn(&str) -> Option<Family>,
     words: bool,
+    live: bool,
 ) -> Line<'static> {
-    let mark = if r.conflict { "✗" } else { " " };
-    let mut sp = vec![Span::raw(format!("{:<w$} {mark} ", r.pin))];
-    if !r.users.iter().any(|c| c.runtime) {
+    let kernel = r.kernel.as_ref().filter(|_| live);
+    let differs = kernel.and_then(|k| k.differs);
+    let mark = match (r.conflict, differs) {
+        (true, _) => "✗".into(),
+        (_, Some(d)) => d.mark().fg(colors.warning),
+        _ => " ".into(),
+    };
+    let mut sp = vec![Span::raw(format!("{:<w$} ", r.pin)), mark, " ".into()];
+    if !r.users.is_empty() && !r.users.iter().any(|c| c.runtime) {
         sp.push("free · ".fg(colors.muted));
     }
     // A node once, by its first claim that holds the pin while running if it has one; Context
@@ -1133,9 +1210,9 @@ pub(super) fn pin_line(
         if i > 0 {
             sp.push(" · ".fg(colors.muted));
         }
-        // A GPIO LED or key goes without the word gpios.
+        // A GPIO LED or key goes without the word gpios, a kernel regulator without gpio.
         let mut s = String::new();
-        if c.what != "gpios" {
+        if !matches!(c.what.as_str(), "gpios" | "gpio") {
             s = format!(" {}", c.what);
         }
         if let Some(st) = c.state.as_deref().filter(|s| *s != "default") {
@@ -1149,6 +1226,13 @@ pub(super) fn pin_line(
             true => [who, s.into()],
             false => [who.dim(), s.dim()],
         });
+    }
+    let gap = if r.users.is_empty() { "" } else { " · " };
+    if let Some(k) = kernel.filter(|_| differs.is_some() || r.conflict) {
+        sp.extend([
+            format!("{gap}kernel: ").fg(colors.muted),
+            k.held.short().fg(colors.warning),
+        ]);
     }
     match r.conflict {
         true => Line::from(sp).fg(colors.error),

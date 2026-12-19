@@ -10,10 +10,12 @@ mod files;
 mod gallery;
 mod kconfig;
 mod link;
+mod live;
 mod nodes;
 mod palette;
 mod problems;
 pub mod text;
+mod used_by;
 mod viewer;
 
 use std::cell::RefCell;
@@ -42,7 +44,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::layout::{Constraint as C, Layout, Margin, Position, Rect};
-use ratatui::style::{Color, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
@@ -110,6 +112,8 @@ pub struct App {
     nodes: nodes::State,
     /// The links drawn in the last frame: where, and what a click on each does.
     links: Vec<(Rect, link::Target)>,
+    /// Where the mouse pointer is; the link under it shows as one.
+    pointer: Option<Position>,
     /// The views left by each jump, the last one last, and the views back left.
     history: Vec<link::View>,
     /// The last event moved the Nodes selection with a key, and the one before it did not: a run
@@ -147,6 +151,11 @@ impl App {
     /// log to explain, else the build directory's `build.log` when there is one.
     pub fn open(arg: &Path, log: Option<PathBuf>, cfg: Config) -> Result<Self> {
         let p = Project::open(arg, log, &cfg.zephyr)?;
+        Ok(Self::with(p, cfg))
+    }
+
+    /// The explorer on project `p`.
+    pub fn with(p: Project, cfg: Config) -> Self {
         let mut app = App {
             p,
             nodes: nodes::State::default(),
@@ -175,6 +184,7 @@ impl App {
             popup_max: Default::default(),
             status: String::new(),
             links: Vec::new(),
+            pointer: None,
             history: Vec::new(),
             moving: false,
             was_moving: false,
@@ -188,10 +198,11 @@ impl App {
         app.tree.select(vec![0]);
         let l = &app.cfg.layout;
         (app.nodes.view, app.nodes.filters) = (l.nodes, l.filters());
-        app.goto_selected();
+        // Checked first, so the text does not wait for the kernel bindings check() scans.
         app.scan();
         app.check();
-        Ok(app)
+        app.goto_selected();
+        app
     }
 
     /// Scan the build's sources and Kconfig files in the background, once the scans running are
@@ -212,7 +223,7 @@ impl App {
     /// Take what the background scans and checks have done, and start the scans a reload asked
     /// for; true when anything came.
     fn landed(&mut self) -> bool {
-        let checked = |p: &Project| (p.dtc.is_some(), p.explained.is_some());
+        let checked = |p: &Project| (p.dtc.is_some(), p.explained.is_some(), p.drivers.is_some());
         let before = checked(&self.p);
         self.poll_checks();
         let mut new = checked(&self.p) != before;
@@ -220,6 +231,10 @@ impl App {
         let kconfig = joined(&mut self.kloading).map(Done::Kconfig);
         for d in index.into_iter().chain(kconfig) {
             self.p.take(d);
+            self.refresh();
+            new = true;
+        }
+        if dtective::linux_used::landed(&self.p) {
             self.refresh();
             new = true;
         }
@@ -258,7 +273,7 @@ impl App {
         }
         match (self.origin(), &self.p.root) {
             (Some(o), Some(root)) => Ok((root.join(&o.file), o.line.max(1))),
-            _ if self.p.build.is_none() => {
+            _ if self.p.build().is_none() => {
                 let line = at.map(|a| a.line);
                 let line = line.or(self.selected().map(|n| n.row + 1));
                 Ok((self.p.dts.clone(), line.unwrap_or(1)))
@@ -451,10 +466,7 @@ impl App {
         }
         self.scan();
         self.files = files::State::default();
-        let (row, top) = (self.txt.row(), self.txt.top);
-        self.goto_selected();
-        self.txt.jump(row);
-        self.txt.top = top;
+        self.retext();
         self.nodes.synced.clear();
         self.check();
         if let Some((q, sel)) = palette {
@@ -490,6 +502,14 @@ impl App {
             self.scroll = [0; 6];
         }
         self.txt = txt;
+    }
+
+    /// The selected node's text made again, the cursor and scroll kept.
+    fn retext(&mut self) {
+        let (row, top) = (self.txt.row(), self.txt.top);
+        self.goto_selected();
+        self.txt.jump(row);
+        self.txt.top = top;
     }
 
     /// The selected node in the Sources block, and the Files block's first row picked.
@@ -733,7 +753,10 @@ impl App {
             Layout::vertical([C::Length(1), C::Fill(1), C::Length(1), C::Length(1)])
                 .areas(f.area());
 
-        let file = (self.p.dts.file_name()).map_or(String::new(), |n| n.to_string_lossy().into());
+        let file = match &self.p.live {
+            Some(_) => dtective::live::FDT.into(),
+            None => (self.p.dts.file_name()).map_or(String::new(), |n| n.to_string_lossy().into()),
+        };
         let head = Line::from(vec![
             format!(" {} ", dtective::NAME).bold(),
             format!(" {file}  ").into(),
@@ -748,7 +771,7 @@ impl App {
             let parts: Vec<_> = p.iter().map(|c| c.to_string_lossy()).collect();
             parts[parts.len().saturating_sub(n)..].join("/")
         };
-        let what = match &self.p.build {
+        let what = match self.p.build() {
             Some(b) => Line::from(vec![
                 last(&b.app_dir, 1).into(),
                 " · ".fg(c.muted),
@@ -756,7 +779,23 @@ impl App {
                 " · ".fg(c.muted),
                 format!("{} ", last(Path::new(&self.p.rel(&b.dir)), 2)).into(),
             ]),
-            None => Line::default(),
+            None if self.p.live.is_some() => self.live_title(),
+            // The dtb's name, the kernel release and the build dir.
+            None => match &self.p.context {
+                dtective::project::Context::Kernel(k) => Line::from(vec![
+                    self.p
+                        .dts
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .bold(),
+                    " · ".fg(c.muted),
+                    dtective::linux_used::release(k).into(),
+                    " · ".fg(c.muted),
+                    format!("{} ", last(&k.dir, 1)).into(),
+                ]),
+                _ => Line::default(),
+            },
         };
         let fits = what.width() <= usize::from(right.width);
         f.render_widget(if fits { what.right_aligned() } else { what }, right);
@@ -764,7 +803,7 @@ impl App {
         let errors = &self.p.merged.errors;
         // The problem on the cursor's line, and the key that fixes it.
         let problem = self.cursor_problem(false).map(|p| {
-            let fix = (p.edit.is_some() && self.p.build.is_some())
+            let fix = (p.edit.is_some() && self.p.build().is_some())
                 .then_some("  f fixes it in the overlay");
             Line::from(vec![
                 problems::mark(&c, p.severity),
@@ -776,7 +815,9 @@ impl App {
             (Some(q), ..) => format!("find: {q}▏ (Enter next, Esc close)").into(),
             _ if !self.status.is_empty() => Line::from(self.status.clone()),
             (_, Some(p), _) => p,
-            (.., None) => "no syntax errors".into(),
+            (.., None) => (self.live_note())
+                .unwrap_or("no syntax errors".into())
+                .into(),
             (.., Some((r, m))) => format!(
                 "{} syntax errors, first at line {}: {m}",
                 errors.len(),
@@ -859,6 +900,16 @@ impl App {
                 Err(e) => format!("cannot save {}.{}: {e}", dtective::slashed(&stem), to.ext()),
             };
         }
+        // The word under the pointer that a click acts on, drawn as a link while the pointer is on it.
+        if let Some(r) = self.hovered() {
+            let buf = f.buffer_mut();
+            for x in r.left()..r.right() {
+                let cell = &mut buf[(x, r.y)];
+                if !cell.modifier.contains(Modifier::UNDERLINED) {
+                    cell.set_style(Style::new().fg(c.reference).underlined());
+                }
+            }
+        }
     }
 
     /// The screen as the next frame draws it, into `NAME-<the selected node's label or name>`
@@ -905,9 +956,13 @@ impl App {
                         self.files_drawn(&mut lines, inner);
                         None
                     }
-                    _ => self.link_pick(b, &lines, opens).map(|(i, t)| t[i].0),
+                    // On a line with more than one link, the picked one alone.
+                    _ => self.link_pick(b, &lines, opens).map(|(i, t)| {
+                        let alone = t.iter().filter(|x| x.0 == t[i].0).count() > 1;
+                        (t[i].0, alone.then_some(t[i].2))
+                    }),
                 };
-                if let (true, Some(i)) = (self.focus == b, picked) {
+                if let (true, Some((i, None))) = (self.focus == b, picked) {
                     let l = &mut lines[i];
                     *l = std::mem::take(l).reversed();
                 }
@@ -931,6 +986,16 @@ impl App {
                 let s = &mut self.scroll[b as usize];
                 *s = (*s).min(max);
                 f.render_widget(p.scroll((*s, 0)), inner);
+                let (top, bar) = (
+                    usize::from(*s),
+                    if self.tab_other(b).is_some() { 2 } else { 0 },
+                );
+                let row = picked.and_then(|(i, r)| Some(((i + bar).checked_sub(top)?, r?)));
+                if let (true, Some((y, r))) = (self.focus == b, row) {
+                    let r = Rect::new(inner.x + r.x, inner.y + y as u16, r.width, 1);
+                    f.buffer_mut()
+                        .set_style(r.intersection(inner), Style::new().reversed());
+                }
             }
         }
     }
@@ -985,7 +1050,8 @@ impl App {
         } else if !matches!(self.popup, Popup::None) {
             vec![("Esc".into(), "close")]
         } else {
-            let all = self.cfg.keys.footer(self.focus == B::Nodes).into_iter();
+            let (nodes, live) = (self.focus == B::Nodes, self.p.live.is_some());
+            let all = self.cfg.keys.footer(nodes, live).into_iter();
             return all.map(|(k, w)| (k.into(), w)).collect();
         };
         own.into_iter().map(|(k, w)| (k, w.into())).collect()
@@ -996,7 +1062,7 @@ impl App {
     /// Popups first, then text being typed, then the keys the focused block owns, then the
     /// action table. Blocks own plain keys only: Ctrl and Alt keys are actions everywhere.
     pub fn handle(&mut self, ev: Event) {
-        use palette::Scope::{Always, Any, Nodes};
+        use palette::Scope::{Always, Any, Live, Nodes};
         let key = match &ev {
             Event::Key(k) if k.kind == KeyEventKind::Press => *k,
             Event::Mouse(m) => return self.mouse(&ev, *m),
@@ -1035,7 +1101,9 @@ impl App {
         } else {
             &[Any, Always]
         };
-        if let Some(run) = self.cfg.keys.action_for(key, scopes) {
+        let live = self.p.live.as_ref().map(|_| Live);
+        let scopes = [scopes, live.as_slice()].concat();
+        if let Some(run) = self.cfg.keys.action_for(key, &scopes) {
             return run(self);
         }
         let text = self.focus == B::Sources && !self.problems.open;
@@ -1207,7 +1275,14 @@ impl App {
         true
     }
 
+    /// Where the link under the pointer is drawn, from the last frame.
+    fn hovered(&self) -> Option<Rect> {
+        let p = self.pointer?;
+        self.links.iter().find(|(r, _)| r.contains(p)).map(|l| l.0)
+    }
+
     fn mouse(&mut self, ev: &Event, m: MouseEvent) {
+        self.pointer = Some(Position::new(m.column, m.row));
         if let Popup::Palette(..) = self.popup {
             return self.palette_mouse(m);
         }
@@ -1318,12 +1393,17 @@ impl App {
                 self.changed.0.clear();
                 stale = true;
             }
-            if event::poll(Duration::from_millis(200))? {
-                stale = true;
-                self.handle(event::read()?);
-                while !self.quit && event::poll(Duration::ZERO)? {
-                    self.handle(event::read()?);
-                }
+            let mut wait = Duration::from_millis(200);
+            while !self.quit && event::poll(wait)? {
+                wait = Duration::ZERO;
+                let ev = event::read()?;
+                // A pointer move that keeps the same link under it, or none, needs no frame.
+                let (moved, was) = (
+                    matches!(ev, Event::Mouse(m) if m.kind == Mk::Moved),
+                    self.hovered(),
+                );
+                self.handle(ev);
+                stale |= !moved || self.hovered() != was;
             }
         }
         Ok(())
@@ -1718,6 +1798,82 @@ mod tests {
     }
 
     /// Wait for dtc and the build log, which run in the background.
+    /// On a kernel build, the explorer redraws when the compiled drivers land and again when the
+    /// search for the selected node lands, with no key pressed.
+    #[test]
+    fn kernel_scans_land_without_a_key() {
+        let dtb = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/used-by/build/arch/arm/boot/dts/acme.dtb"
+        );
+        let mut app = App::open(Path::new(dtb), None, Config::default()).unwrap();
+        let row = app.p.find("/card@3000").unwrap().row;
+        app.focus = B::Sources;
+        app.goto_row(row);
+        let shown = |app: &App| {
+            let x = app.context_report(app.selected().unwrap());
+            let items = x
+                .sections
+                .iter()
+                .flat_map(|s| &s.groups)
+                .flat_map(|g| &g.items);
+            let notes = x.notes.iter().map(|n| n.text.clone());
+            notes
+                .chain(items.map(|i| i.what.clone()))
+                .collect::<Vec<_>>()
+        };
+        let (start, mut seen) = (std::time::Instant::now(), vec![shown(&app)]);
+        while seen.len() < 3 && start.elapsed() < Duration::from_secs(60) {
+            let new = app.landed();
+            let now = shown(&app);
+            if Some(&now) != seen.last() {
+                assert!(new, "no redraw for {now:?}");
+                seen.push(now);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let want = [
+            vec!["scanning the build…"],
+            vec!["searching the kernel tree…"],
+            vec!["mmc-core.c:23"],
+        ];
+        assert_eq!(seen, want);
+    }
+
+    /// On a kernel tree the kinds wait for the bindings scan, which a second check replaces; the
+    /// Sources text takes the kinds of the scan that lands, with no key pressed.
+    #[test]
+    fn kernel_bindings_colour_the_text_when_they_land() {
+        use dtective::project::{Context, Tree};
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
+        let dtb = fixtures.join("live/board.dtb");
+        let mut p = Project::open(&dtb, None, &Default::default()).unwrap();
+        p.merged_text = "/ {\n\tserial@1000 { compatible = \"st,stm32h7-uart\"; };\n};\n".into();
+        p.merged = dtective::source::parse(&p.merged_text);
+        let (dir, source) = (fixtures.clone(), fixtures.join("linux_binding"));
+        let arch = "arm".into();
+        let kernel = dtective::kernel::Kernel { dir, source, arch };
+        (p.tree, p.context) = (Tree::Annotated, Context::Kernel(kernel));
+        let mut app = App::with(p, Config::default());
+        app.goto_row(app.p.find("/serial@1000").unwrap().row);
+        let colour = |app: &mut App| {
+            let buf = draw(app, 120, 30);
+            let r = area(app, B::Sources);
+            let lines = text(&buf, r);
+            let (y, line) = (lines.lines().enumerate())
+                .find(|(_, l)| l.contains("serial@1000"))
+                .unwrap();
+            let x = line.chars().position(|c| c == 's').unwrap();
+            buf[(r.x + x as u16, r.y + y as u16)].fg
+        };
+        let before = colour(&mut app);
+        assert!(app.p.kinds().get("/serial@1000").is_none());
+        app.check();
+        settle(&mut app);
+        assert_eq!(app.p.kinds()["/serial@1000"].word, "serial");
+        assert_ne!(colour(&mut app), before);
+    }
+
     pub(super) fn settle(app: &mut App) {
         let start = std::time::Instant::now();
         while app.problems.running.is_some() && start.elapsed() < Duration::from_secs(60) {

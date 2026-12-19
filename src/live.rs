@@ -719,7 +719,7 @@ impl Live {
             .as_ref()
             .map(|_| "; values from /proc/config.gz");
         format!(
-            "which symbol builds this node needs --build <dtb>{}",
+            "which symbol builds this node needs --dtb <dtb>{}",
             values.unwrap_or_default()
         )
     }
@@ -1741,10 +1741,10 @@ mod tests {
         assert_eq!(local.host(), None);
         assert!(
             l.kconfig_note()
-                .ends_with("--build <dtb>; values from /proc/config.gz")
+                .ends_with("--dtb <dtb>; values from /proc/config.gz")
         );
         now.snap.config = None;
-        assert!(now.kconfig_note().ends_with("--build <dtb>"));
+        assert!(now.kconfig_note().ends_with("--dtb <dtb>"));
         let t = l.time();
         assert!(
             t.len() == 8 && t.chars().filter(|&c| c == ':').count() == 2,

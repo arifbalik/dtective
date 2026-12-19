@@ -333,9 +333,15 @@ pub(super) fn problem_list(
         // The node is in its own column.
         let who = format!("{} ", row.who);
         let message = row.message.strip_prefix(&who).unwrap_or(&row.message);
-        let room = match sel {
-            Some(_) => width.saturating_sub(nw + chars(&row.place) + 9),
-            None => chars(message),
+        let (room, place) = match sel {
+            Some(_) => {
+                let avail = width.saturating_sub(nw + 9);
+                let pmax = avail.saturating_sub(chars(message).min(avail / 2));
+                let place = fit_left(&row.place, pmax.max(avail.min(20)));
+                let room = avail.saturating_sub(chars(&place));
+                (room, place)
+            }
+            None => (chars(message), row.place.clone()),
         };
         let line = Line::from(vec![
             "  ".into(),
@@ -345,7 +351,7 @@ pub(super) fn problem_list(
                 .fg(c.family(row.family))
                 .bold(),
             format!("{:room$}  ", fit(message, room)).into(),
-            row.place.clone().fg(c.muted),
+            place.fg(c.muted),
         ]);
         match sel {
             Some(s) if s != i => {
@@ -362,6 +368,20 @@ pub(super) fn problem_list(
         at.1 = lines.len() - at.0;
     }
     (lines, at)
+}
+
+/// `s` trimmed from the left to at most `max` chars with a leading `…` so the file name and line
+/// stay visible.
+fn fit_left(s: &str, max: usize) -> String {
+    let len = chars(s);
+    if len <= max {
+        return s.to_string();
+    }
+    if max <= 1 {
+        return "…".into();
+    }
+    let skip = len - (max - 1);
+    format!("…{}", s.chars().skip(skip).collect::<String>())
 }
 
 /// Why, fix and the line to fix with a caret, below a row.
@@ -829,5 +849,37 @@ mod tests {
             got[3].starts_with("         │           ^ 4c000000.serial:"),
             "{got:?}"
         );
+    }
+
+    #[test]
+    fn problem_row_truncates_long_path_from_left() {
+        let c = Colors::default();
+        let long_place = "/home/arifb/.local/share/actions-runner/dtective/_work/dtective/dtective/tests/fixtures/linux/dmesg/boot.log:5";
+        let r = Problems {
+            rows: vec![ProblemRow {
+                group: Check::Boot,
+                severity: Severity::Warning,
+                family: None,
+                node: "/soc/usb@49000000".into(),
+                who: "usbotg".into(),
+                message:
+                    "49000000.usb: supply vusb_d not found, so the kernel gave it a dummy regulator"
+                        .into(),
+                why: String::new(),
+                fix: String::new(),
+                file: PathBuf::from("/tmp/boot.log"),
+                line: 5,
+                place: long_place.into(),
+                needle: String::new(),
+                build: None,
+                edit: None,
+            }],
+            checked: Vec::new(),
+        };
+        let (lines, _) = problem_list(&c, &r, 116, Some(0));
+        let row = lines[1].to_string();
+        assert!(row.contains("▲ usbotg  490"), "{row}");
+        assert!(row.contains("…") && row.ends_with("boot.log:5"), "{row}");
+        assert!(chars(&row) <= 116, "{row}");
     }
 }

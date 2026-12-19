@@ -148,7 +148,7 @@ fn live_tree_over_ssh() {
     assert_eq!(json["context"]["modules"], want, "{json}");
     assert_eq!(
         json["kconfig"]["note"]["text"],
-        "which symbol builds this node needs --build <dtb>"
+        "which symbol builds this node needs --dtb <dtb>"
     );
     let o = run(&dir, &["node", "/soc/serial@1000", "--build", "ssh:board"]);
     let text = String::from_utf8(o.stdout).unwrap();
@@ -327,11 +327,11 @@ fn diff_compares_live_numbers_by_node() {
             String::from_utf8_lossy(&o.stderr)
         );
     }
-    // A live tree with --build shows the build's file history, labelled as coming from --build.
-    let o = run(&dir, &["node", "/router@3000", "ssh:live", "--build", dtb]);
+    // A live tree with --dtb shows the build's file history, labelled with the .dtb file name.
+    let o = run(&dir, &["node", "/router@3000", "ssh:live", "--dtb", dtb]);
     let text = String::from_utf8(o.stdout).unwrap();
     assert!(
-        text.contains("from --build") && text.contains("dma-masters"),
+        text.contains("from board.dtb") && text.contains("dma-masters"),
         "{text}"
     );
     fs::remove_dir_all(&dir).unwrap();

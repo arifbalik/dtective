@@ -539,7 +539,7 @@ pub(super) mod tests {
                 "driver",
                 "  ◐ 0-005d deferred",
                 "    acme-touch: waiting for regulator",
-                "which symbol builds this node needs --build",
+                "which symbol builds this node needs --dtb",
                 " no syntax errors",
                 "o okay only  r re-read  ? help",
             ],

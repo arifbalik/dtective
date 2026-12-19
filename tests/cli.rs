@@ -95,7 +95,7 @@ fn help_and_usage_errors() {
         "--color",
         "ssh:HOST",
         "/sys/firmware/fdt",
-        "[--build DTB]",
+        "[--dtb DTB]",
     ] {
         assert!(help.contains(word), "{word} missing in\n{help}");
     }

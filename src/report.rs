@@ -449,7 +449,16 @@ pub fn sources(p: &Project, n: &Node) -> Files {
         file: p.dts.clone(),
         line: n.row + 1,
     });
-    let from = (from_build && !out.is_empty()).then(|| "from --build".into());
+    let from = (from_build && !out.is_empty()).then(|| {
+        let name = p
+            .live
+            .as_ref()
+            .and_then(|l| l.build.as_deref())
+            .and_then(|b| b.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "build".into());
+        format!("from {name}")
+    });
     Files {
         layers: out,
         merged,

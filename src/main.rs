@@ -19,14 +19,14 @@ use tui::text::Ink;
 fn help() -> String {
     format!(
         "{{{{●}}}} {NAME} {}\n\nusage: {NAME} [--log LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-FILE | DTB]
-       {NAME} [--log LOG] [--build DTB] ssh:HOST|/sys/firmware/fdt
-       {NAME} node LABEL|PATH|--all [--prop NAME] [--log LOG] [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
-       {NAME} problems [--log LOG] [--build DIR | [--build DTB] ssh:HOST] [--json | --format github|html|svg]
-       {NAME} pins [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
-       {NAME} board [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
-       {NAME} find TEXT [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg]
+       {NAME} [--log LOG] [--dtb DTB] ssh:HOST|/sys/firmware/fdt
+       {NAME} node LABEL|PATH|--all [--prop NAME] [--log LOG] [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg]
+       {NAME} problems [--log LOG] [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format github|html|svg]
+       {NAME} pins [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg]
+       {NAME} board [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg]
+       {NAME} find TEXT [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg]
        {NAME} diff BUILD-A BUILD-B [--json | --format html|svg]
-       {NAME} explain [--build DIR | [--build DTB] ssh:HOST] [--json | --format html|svg] [LOG | -]
+       {NAME} explain [--build DIR | [--dtb DTB] ssh:HOST] [--json | --format html|svg] [LOG | -]
        {NAME} lsp
        {NAME} help
 
@@ -53,8 +53,9 @@ commands:
 
 options:
   --build DIR    the build, application directory, .dtb, devicetree file or live tree to read
-                 (default: .); beside a live tree, the .dtb of its kernel build, for its bindings
-                 and drivers
+                 (default: .)
+  --dtb DTB      alias for --build; beside a live tree, the .dtb of its kernel build, for its
+                 files, bindings and drivers
   --log FILE     a build log or kernel log for node, problems and the Problems panel (default:
                  the build's build.log; in the explorer, a live tree's kernel log)
   --at FILE:LINE open on the node, and the property, that this line of a source file writes
@@ -123,7 +124,7 @@ fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
                 a.version = true;
                 return Ok(Some(a));
             }
-            "--build" => a.build = Some(value()?.into()),
+            "--build" | "--dtb" => a.build = Some(value()?.into()),
             "--log" => a.log = Some(value()?.into()),
             "--at" => {
                 let v = value()?.to_string_lossy().into_owned();
@@ -158,7 +159,7 @@ fn parse(raw: Vec<OsString>) -> anyhow::Result<Option<Args>> {
             }
             _ => bail!("unknown option {flag}"),
         }
-        given.push(flag.to_string());
+        given.push(if flag == "--dtb" { "--build" } else { flag }.to_string());
     }
     let (takes, words): (&[&str], _) = match a.cmd.as_str() {
         "" => (&["--log", "--at", "--build"], 0..=1),

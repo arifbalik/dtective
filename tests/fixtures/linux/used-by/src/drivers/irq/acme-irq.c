@@ -16,3 +16,5 @@ static const struct of_device_id acme_transport_match[] = {
 
 DEFINE_ACME_TRANSPORT_DRIVER(acme_transport, acme_transport_driver,
 			     acme_transport_match, core);
+
+TIMER_OF_DECLARE(acme_timer, "acme,timer", acme_timer_init);

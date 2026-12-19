@@ -3,7 +3,8 @@
 dtective installs five ways: from crates.io, from PyPI, as a prebuilt binary, from source, or as a module of a Zephyr
 workspace. The editor extensions for VS Code and Zed are described in [editors.md](editors.md).
 
-The `dtc` rows of the Problems panel also need `dtc` on the `PATH`.
+The `dtc` rows of the Problems panel also need `dtc` on the `PATH`. A kernel build's own `scripts/dtc/dtc` comes
+first when there is one.
 
 | Way | Needs | Gives you |
 |-----|-------|-----------|

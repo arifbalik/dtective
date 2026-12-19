@@ -1,7 +1,7 @@
 //! A live tree in the explorer: the snapshot's time in the title, `r` reading it again, the
 //! state mark after each node's name and the `driver` section of Context.
 
-use dtective::live::{self, Mark, Seen};
+use dtective::live::{self, Mark, Module, Seen};
 use dtective::project::Tree;
 use dtective::source::Node;
 use ratatui::style::Stylize;
@@ -13,7 +13,7 @@ use crate::tui::config::Colors;
 /// The mark of a state and its colour.
 fn mark(c: &Colors, m: Mark) -> Span<'static> {
     match m {
-        Mark::Bound => "●".fg(c.ok),
+        Mark::Bound | Mark::SetUpAtBoot => "●".fg(c.ok),
         Mark::NoDriver => "○".fg(c.warning),
         Mark::Deferred => "◐".fg(c.warning),
         Mark::NoDevice => "·".fg(c.muted),
@@ -21,21 +21,15 @@ fn mark(c: &Colors, m: Mark) -> Span<'static> {
     }
 }
 
-/// The `driver` section's lines, under its title.
-pub(super) fn driver_lines(c: &Colors, seen: &[Seen]) -> Vec<Line<'static>> {
+/// The `driver` section's lines, under its title, then the modules that would drive the node.
+pub(super) fn driver_lines(c: &Colors, seen: &[Seen], modules: &[Module]) -> Vec<Line<'static>> {
     let mut out = vec![super::dim(c, "driver")];
     for s in seen {
-        let device = s.device.clone().unwrap_or_default();
-        let what = match s.state {
-            Mark::Bound => format!("{} bound to {device}", s.driver.as_deref().unwrap_or("")),
-            Mark::NoDriver => format!("{device} has no driver"),
-            Mark::Deferred => format!("{device} deferred"),
-            Mark::NoDevice => {
-                out.push(super::dim(c, "  · no device"));
-                continue;
-            }
-            Mark::Unknown => format!("{device} has no driver; deferred or not is unknown"),
-        };
+        if s.state == Mark::NoDevice {
+            out.push(super::dim(c, "  · no device"));
+            continue;
+        }
+        let what = s.words("");
         out.push(Line::from(vec![
             "  ".into(),
             mark(c, s.state),
@@ -45,6 +39,11 @@ pub(super) fn driver_lines(c: &Colors, seen: &[Seen]) -> Vec<Line<'static>> {
             out.push(Line::from(format!("    {r}").fg(c.warning)));
         }
     }
+    out.extend(
+        modules
+            .iter()
+            .map(|m| super::dim(c, format!("    {}", m.words))),
+    );
     out
 }
 
@@ -73,13 +72,14 @@ impl App {
         Line::from(sp)
     }
 
-    /// The status line's own line on a live tree whose deferred probes cannot be told.
+    /// The status line's own line on a live tree whose debugfs or module files cannot be read.
     pub(super) fn live_note(&self) -> Option<String> {
-        let l = self.p.live.as_ref().filter(|l| l.snap.deferred.is_none())?;
-        let on = l.host().map(|h| format!(" on {h}")).unwrap_or_default();
-        Some(format!(
-            "/sys/kernel/debug/devices_deferred cannot be read{on}: deferred probes show as ?"
-        ))
+        let debugfs = dtective::report::no_debugfs(&self.p).map(|on| {
+            format!("/sys/kernel/debug cannot be read{on}: deferred probes show as ?, pins as the tree claims them")
+        });
+        let modules = self.p.live.as_ref().and_then(|l| l.modules_note());
+        let notes: Vec<String> = debugfs.into_iter().chain(modules).collect();
+        (!notes.is_empty()).then(|| notes.join(" · "))
     }
 
     /// The Sources banner of a tree read from a blob, which has no origins: the blob and where it
@@ -131,7 +131,7 @@ pub(super) mod tests {
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
-    use dtective::live::{Deferred, Device, Live, Snapshot};
+    use dtective::live::{Deferred, Device, Live, Modules, Snapshot};
     use dtective::project::Project;
     use ratatui::crossterm::event::KeyCode as K;
 
@@ -173,6 +173,8 @@ pub(super) mod tests {
                 }]
             }),
             config: Some("CONFIG_ACME_UART=y\n".into()),
+            pins: Default::default(),
+            modules: modules(debugfs),
         };
         let source = "ssh:root@board".into();
         p.live = Some(Live {
@@ -180,12 +182,336 @@ pub(super) mod tests {
             snap,
             labels: Default::default(),
             build: None,
+            boot: Default::default(),
         });
         let mut app = App::with(p, Config::default());
         let n = app.p.merged.find_path("/soc/i2c@2000/touch@5d").unwrap();
         let at = app.p.merged.path_at(n.row);
         app.reveal(at);
         app
+    }
+
+    /// The board's module files: the uart's driver built in, the touch controller's module
+    /// loaded, the connector's not; unreadable when not `read`.
+    fn modules(read: bool) -> Modules {
+        let alias = |a: &str, m: &str| (format!("of:N*T*C{a}"), m.to_string());
+        Modules {
+            release: "7.2.13".into(),
+            aliases: read.then(|| {
+                vec![
+                    alias("acme,uart", "acme_uart"),
+                    alias("acme,touchC*", "acme_touch"),
+                    alias("usb-c-connector", "tcpm"),
+                ]
+            }),
+            builtin: [(
+                "acme_uart".into(),
+                Some("drivers/tty/serial/acme-uart".into()),
+            )]
+            .into(),
+            loaded: vec!["acme_touch".into()],
+        }
+    }
+
+    /// The pins fixture as the live tree of `ssh:root@board`, in the Board view with every row
+    /// open: the uart's PD6 as the tree says, the camera's PD0 free for want of a driver, PA9
+    /// held by the disabled usart1, PD3 by a program, the LED's PA13 requested; without
+    /// `debugfs` no pin read.
+    pub(in crate::tui) fn pins(debugfs: bool) -> App {
+        let dtb = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/live/pins.dtb"
+        );
+        let mut p = Project::open(Path::new(dtb), None, &Default::default()).unwrap();
+        let debug = "@deferred\n\
+            @pinmux soc:pinctrl@50002000\n\
+            Pinmux settings per pin\n\
+            Format: pin (name): mux_owner|gpio_owner (strict) hog?\n\
+            pin 0 (PA0): UNCLAIMED\n\
+            pin 9 (PA9): device 4c000000.serial function af7 group PA9\n\
+            pin 13 (PA13): GPIO GPIOA:525\n\
+            pin 48 (PD0): UNCLAIMED\n\
+            pin 51 (PD3): GPIO GPIOD:563\n\
+            pin 54 (PD6): device 40010000.serial function af8 group PD6\n\
+            @gpio\n\
+            gpiochip0: 16 GPIOs, parent: platform/soc:pinctrl@50002000, GPIOA:\n \
+            gpio-0   (PA0                 )\n \
+            gpio-13  (PA13                |red:status          ) out hi ACTIVE LOW\n\n\
+            gpiochip3: GPIOs 560-575, parent: platform/soc:pinctrl@50002000, GPIOD:\n \
+            gpio-563 (PD3                 |gpioset             ) out hi \n";
+        let debug = if debugfs {
+            debug
+        } else {
+            "@deferred unreadable\n"
+        };
+        let fdt = std::fs::read(dtb).unwrap();
+        let out = [
+            b"@devices\n",
+            debug.as_bytes(),
+            b"@config absent\n@fdt\n",
+            &fdt,
+        ]
+        .concat();
+        let mut snap = dtective::live::parse(&out, SystemTime::UNIX_EPOCH).unwrap();
+        let device = |node: &str, name: &str, driver: Option<&str>| Device {
+            node: node.into(),
+            name: name.into(),
+            driver: driver.map(String::from),
+        };
+        snap.devices = vec![
+            device("/leds", "leds", Some("leds-gpio")),
+            device("/soc/dcmipp@5a000000", "5a000000.dcmipp", None),
+            device(
+                "/soc/pinctrl@50002000",
+                "soc:pinctrl@50002000",
+                Some("stm32mp135-pinctrl"),
+            ),
+            device(
+                "/soc/pinctrl@50002000/gpio@50002000",
+                "gpiochip0",
+                Some("gpio_stub_drv"),
+            ),
+            device(
+                "/soc/pinctrl@50002000/gpio@50005000",
+                "gpiochip3",
+                Some("gpio_stub_drv"),
+            ),
+            device(
+                "/soc/serial@40010000",
+                "40010000.serial",
+                Some("stm32-usart"),
+            ),
+            device(
+                "/soc/serial@4c000000",
+                "4c000000.serial",
+                Some("stm32-usart"),
+            ),
+        ];
+        let source = "ssh:root@board".into();
+        p.live = Some(Live {
+            source,
+            snap,
+            labels: Default::default(),
+            build: None,
+            boot: Default::default(),
+        });
+        let mut app = App::with(p, Config::default());
+        app.focus = crate::tui::config::Block::Nodes;
+        app.set_view(crate::tui::config::NodeView::Board);
+        draw(&mut app, 220, 55);
+        app.fold_outline(true);
+        app
+    }
+
+    /// Moves the Board view's selection to pin `pin`.
+    pub(in crate::tui) fn pick(app: &mut App, pin: &str) {
+        press(app, K::Home);
+        for _ in 0..40 {
+            draw(app, 220, 55);
+            if matches!(app.outline_to(), Some((crate::tui::nodes::To::Pin(p), _)) if p == pin) {
+                return;
+            }
+            press(app, K::Down);
+        }
+        panic!("no row for {pin}");
+    }
+
+    /// The live pin map: a mark where the kernel tells otherwise, in the grid and on the row
+    /// with what it says, Context with the kernel's lines and why, and `pins` as text; without
+    /// debugfs the tree's pins and a line that says so.
+    #[test]
+    fn live_pins() {
+        let mut app = pins(true);
+        let screen = |app: &mut App| {
+            text(
+                &draw(app, 220, 55),
+                ratatui::layout::Rect::new(0, 0, 220, 55),
+            )
+        };
+        let all = screen(&mut app);
+        has(
+            &all,
+            &[
+                "Pins · 4 used · 1 conflict · 3 differ from the kernel",
+                "PA ········ ·▲···✗··",
+                "PD ○··▲··●· ········",
+                "PA9  ▲ dcmipp@5a000000 AF13 · serial@4c000000 AF7│",
+                "PA13 ✗ led-red · button-user · kernel: red:status",
+                "PD0  ○ dcmipp@5a000000 AF13 · kernel: UNCLAIMED",
+                "PD3  ▲ kernel: gpioset out hi",
+                "PD6    serial@40010000 AF8",
+            ],
+        );
+        let c = app.cfg.colors;
+        let buf = draw(&mut app, 220, 55);
+        let (y, line) = (all.lines().enumerate())
+            .find(|(_, l)| l.contains("PD0  ○"))
+            .unwrap();
+        let x = line[..line.find("○").unwrap()].chars().count();
+        assert_eq!(buf[(x as u16, y as u16)].fg, c.warning);
+        let cases = [
+            (
+                "PA9",
+                &[
+                    "kernel",
+                    "  ▲ pin 9 (PA9): device 4c000000.serial function af7 group PA9",
+                    "4c000000.serial is serial@4c000000, which the tree connects to PA9 and has disabled",
+                ][..],
+            ),
+            (
+                "PA13",
+                &[
+                    "    pin 13 (PA13): GPIO GPIOA:525",
+                    "     gpio-13  (PA13                |red:status          ) out hi ACTIVE LOW",
+                ],
+            ),
+            (
+                "PD0",
+                &[
+                    "  ○ pin 48 (PD0): UNCLAIMED",
+                    "    no driver bound to 5a000000.dcmipp",
+                ],
+            ),
+            (
+                "PD3",
+                &[
+                    "    no node in the tree claims it",
+                    "  ▲ pin 51 (PD3): GPIO GPIOD:563",
+                    "    no node in the tree names the consumer gpioset",
+                ],
+            ),
+        ];
+        for (pin, want) in cases {
+            pick(&mut app, pin);
+            let lines: Vec<String> = (app.pin_context().iter()).map(|l| l.to_string()).collect();
+            has(&lines.join("\n"), want);
+        }
+        let rows = dtective::report::pins(&app.p, &|_| true);
+        let json = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(json["kernel"]["differs"], "other", "{json}");
+        assert_eq!(json["kernel"]["mux"]["device"], "4c000000.serial", "{json}");
+        let text = crate::tui::text::pins(Default::default(), &app.p, &rows);
+        assert_eq!(
+            text,
+            "4 pins used · 1 conflict · 3 differ from the kernel\n\
+             \n\
+             Conflicts: two enabled nodes request the same pin, the second request fails\n  \
+             PA13\n    \
+             ✗ led-red      gpios\n    \
+             ✗ button-user  gpios\n      \
+             kernel pin 13 (PA13): GPIO GPIOA:525 · red:status out hi ACTIVE LOW\n\
+             \n\
+             Kernel differs: what /sys/kernel/debug on board says holds the pin\n  \
+             ○ dcmipp@5a000000  1 pin UNCLAIMED  PD0  no driver bound to 5a000000.dcmipp\n  \
+             ▲ PA9  tree dcmipp@5a000000 AF13 · kernel device 4c000000.serial function af7  \
+             4c000000.serial is serial@4c000000, which the tree connects to PA9 and has disabled\n  \
+             ▲ PD3  tree nothing · kernel GPIO GPIOD:563 · gpioset out hi  \
+             no node in the tree names the consumer gpioset\n\
+             \n\
+             All pins\n  \
+             PIN    USED BY                                                KERNEL\n  \
+             PA9    dcmipp@5a000000 AF13 · serial@4c000000 AF7 (disabled)  4c000000.serial af7\n  \
+             PA13 ✗ led-red · button-user                                  red:status out hi ACTIVE LOW\n  \
+             PD0    dcmipp@5a000000 AF13                                   UNCLAIMED\n  \
+             PD3                                                           gpioset out hi\n  \
+             PD6    serial@40010000 AF8                                    40010000.serial af8\n"
+        );
+
+        let mut blind = pins(false);
+        has(
+            &screen(&mut blind),
+            &[
+                "Pins · 4 used ",
+                "tree only: no debugfs on board",
+                "PD0    dcmipp@5a000000 AF13 ",
+            ],
+        );
+        pick(&mut blind, "PD0");
+        let lines: Vec<String> = (blind.pin_context().iter())
+            .map(|l| l.to_string())
+            .collect();
+        has(
+            &lines.join("\n"),
+            &["kernel", "    /sys/kernel/debug cannot be read on board"],
+        );
+        let rows = dtective::report::pins(&blind.p, &|_| true);
+        let text = crate::tui::text::pins(Default::default(), &blind.p, &rows);
+        assert!(
+            text.starts_with(
+                "4 pins used · 1 conflict\n\
+                 /sys/kernel/debug cannot be read on board: pins show as the tree claims them\n\
+                 \nConflicts"
+            ),
+            "{text}"
+        );
+    }
+
+    /// What cannot be told is not marked: with GPIOD's chip listing its lines its own way, the
+    /// camera's PD0 and the program's PD3 are not known, and a pin of a controller the tree does
+    /// not decode shows by the kernel's name alone; a decoded controller's pin that no GPIO line
+    /// names shows by the kernel's name too, and is marked.
+    #[test]
+    fn live_pins_unread() {
+        let mut app = pins(true);
+        let dtb = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/linux/live/pins.dtb"
+        );
+        let debug = "@devices\n@deferred\n\
+            @pinmux other\n\
+            pin 1 (X1): device leds function led group x1\n\
+            @pinmux soc:pinctrl@50002000\n\
+            pin 400 (PZ0): device 40010000.serial function af8 group PZ0\n\
+            @gpio\n\
+            gpiochip3: GPIOs 560-575, parent: platform/soc:pinctrl@50002000, GPIOD:\n \
+            gpio48  : in  low func0 2mA no pull\n\
+            @config absent\n@fdt\n";
+        let out = [debug.as_bytes(), &std::fs::read(dtb).unwrap()].concat();
+        let more = dtective::live::parse(&out, SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .pins;
+        assert_eq!(more.unread[0].lines, 16);
+        let live = app.p.live.as_mut().unwrap();
+        live.snap.pins.mux.extend(more.mux);
+        live.snap.pins.gpio.retain(|g| g.chip != "gpiochip3");
+        live.snap.pins.unread = more.unread;
+        let rows = dtective::report::pins(&app.p, &|_| true);
+        let text = crate::tui::text::pins(Default::default(), &app.p, &rows);
+        has(
+            &text,
+            &[
+                "4 pins used · 1 conflict · 2 differ from the kernel\n",
+                "  ▲ PZ0  tree nothing · kernel device 40010000.serial function af8  \
+                 40010000.serial is serial@40010000, which the tree connects to PD6\n",
+                "  PD0    dcmipp@5a000000 AF13                                   not known\n",
+                "  PD3                                                           GPIO GPIOD:563\n",
+                "  X1                                                            leds led\n",
+            ],
+        );
+        assert!(!text.contains("○"), "{text}");
+        app.nodes.forget();
+        draw(&mut app, 220, 55);
+        app.fold_outline(true);
+        for (pin, want) in [
+            (
+                "PD0",
+                &[
+                    "    pin 48 (PD0): UNCLAIMED",
+                    "    gpiochip3 lists its lines its own way: what holds them is not known",
+                ][..],
+            ),
+            (
+                "X1",
+                &[
+                    "X1\nkernel\n    pin 1 (X1): device leds function led group x1",
+                    "    other not decoded yet: the tree's claims are not known",
+                ],
+            ),
+        ] {
+            pick(&mut app, pin);
+            let lines: Vec<String> = (app.pin_context().iter()).map(|l| l.to_string()).collect();
+            has(&lines.join("\n"), want);
+        }
     }
 
     /// The live screen: the read time in the title, the banner, a mark after each name, the
@@ -239,8 +565,8 @@ pub(super) mod tests {
             &all,
             &[
                 "touch@5d ?  acme,touch",
-                "? 0-005d has no driver; deferred or not is",
-                " /sys/kernel/debug/devices_deferred cannot be read on board: deferred probes show as ?",
+                "? no driver bound to 0-005d; deferred or not",
+                " /sys/kernel/debug cannot be read on board: deferred probes show as ?, pins as the tree claims them",
             ],
         );
 

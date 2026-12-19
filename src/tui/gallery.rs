@@ -365,6 +365,7 @@ fn kernel_files(g: &mut Gallery, w: u16) {
             format!("no {}", dtb.display()),
         );
     };
+    settle(&mut app);
     let cases = [
         ("one include", "ethernet1".into(), None),
         ("two includes", "sdmmc1".into(), None),
@@ -813,6 +814,39 @@ fn live(g: &mut Gallery) {
         &[("no --build", "/soc/serial@1000".into(), None)],
         73,
     );
+
+    g.section("Live pins · the pins fixture over ssh");
+    for (debugfs, pins) in [
+        (true, &["PA9", "PA13", "PD0", "PD3"][..]),
+        (false, &["PD0"]),
+    ] {
+        let mut app = super::live::tests::pins(debugfs);
+        let what = if debugfs {
+            "debugfs read"
+        } else {
+            "no debugfs"
+        };
+        for pin in pins {
+            super::live::tests::pick(&mut app, pin);
+            g.tile(
+                format!("Board view · {pin} · {what} · 220x55"),
+                draw(&mut app, 220, 55),
+            );
+        }
+        // `dtective pins ssh:board` as plain text.
+        let rows = report::pins(&app.p, &|_| true);
+        let out = text::pins(Ink::default(), &app.p, &rows);
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(
+            0,
+            0,
+            150,
+            out.lines().count() as u16,
+        ));
+        for (y, l) in out.lines().enumerate() {
+            buf.set_string(0, y as u16, l, ratatui::style::Style::new());
+        }
+        g.tile(format!("pins ssh:board · {what}"), buf);
+    }
 }
 
 /// The terminal size of the GIF and the screenshots of whole screens: small enough that the text

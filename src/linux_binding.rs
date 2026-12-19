@@ -54,6 +54,8 @@ pub struct Found {
 pub struct Bindings {
     /// The bindings directory, `Documentation/devicetree/bindings`.
     pub root: PathBuf,
+    /// The compatibles scanned for, sorted.
+    wanted: Vec<String>,
     yaml: HashMap<String, Vec<Found>>,
     legacy: HashMap<String, Vec<PathBuf>>,
 }
@@ -112,6 +114,14 @@ impl Bindings {
         self.legacy.get(compatible).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether these are the bindings of every one of `compatibles` too, so a tree read again
+    /// with no new compatible needs no new scan.
+    pub fn covers(&self, compatibles: &[&str]) -> bool {
+        let scanned =
+            |c: &&str| c.is_empty() || self.wanted.binary_search_by(|w| w.as_str().cmp(c)).is_ok();
+        !self.root.as_os_str().is_empty() && compatibles.iter().all(scanned)
+    }
+
     /// The binding to show for `node` below the nodes `above`, nearest last: for its first
     /// compatible that has one, the [`Bindings::best`] schema under its parent, else under the
     /// nearest node above with compatibles (an emc-table sits in a plain emc-tables node), else
@@ -165,6 +175,7 @@ pub fn scan(kernel: &Path, compatibles: &[&str]) -> Bindings {
     wanted.dedup();
     let mut out = Bindings {
         root: root.clone(),
+        wanted: wanted.iter().map(|c| c.to_string()).collect(),
         ..Bindings::default()
     };
     if wanted.is_empty() {

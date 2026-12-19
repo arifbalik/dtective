@@ -1,5 +1,6 @@
 //! The live tree of a running Linux system: its flattened devicetree, the device the kernel made
-//! for each node and the driver bound to it, what waits in deferred probe, and the kernel config.
+//! for each node and the driver bound to it, what waits in deferred probe, what holds each pin,
+//! and the kernel config.
 //!
 //! One walk prints all of it as text with the blob last. Over ssh it is the POSIX sh script
 //! [`SCRIPT`]; on the board itself it is [`walk`], which prints the same bytes; [`parse`] reads
@@ -12,10 +13,12 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::ptr;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::blob::{self, Blob};
+use crate::pin::{self, Pin, Port};
 use crate::source::{Doc, Node};
 
 /// The live tree of the system dtective runs on, which also names it on the command line.
@@ -113,6 +116,110 @@ pub struct Snapshot {
     pub deferred: Option<Vec<Deferred>>,
     /// `/proc/config.gz` as text; `None` when the kernel does not provide it.
     pub config: Option<String>,
+    /// What debugfs says holds each pin; empty when it could not be read.
+    pub pins: Pins,
+    /// The running kernel's module files.
+    pub modules: Modules,
+}
+
+/// The running kernel's module files in `/lib/modules/<release>` and the loaded modules.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Modules {
+    /// The kernel release; empty when the walk did not say.
+    pub release: String,
+    /// Each `of:` alias of modules.alias and modules.builtin.modinfo with its module; `None`
+    /// when modules.alias could not be read.
+    pub aliases: Option<Vec<(String, String)>>,
+    /// The built-in modules, each with its source file when modinfo gives it.
+    pub builtin: HashMap<String, Option<String>>,
+    pub loaded: Vec<String>,
+}
+
+/// A module that would drive a node, as the system's module files say.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Module {
+    pub state: ModState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The source file of a built-in module.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The line in words: `module stm32_dcmipp, not loaded`.
+    #[serde(skip)]
+    pub words: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModState {
+    Loaded,
+    NotLoaded,
+    BuiltIn,
+    /// No module on the system matches the node's compatibles.
+    NoMatch,
+}
+
+/// Whether `text` matches the glob `pat` of `*` and `?`, as modprobe matches an alias.
+fn glob(pat: &[u8], text: &[u8]) -> bool {
+    match pat.split_first() {
+        None => text.is_empty(),
+        Some((b'*', rest)) => (0..=text.len()).any(|i| glob(rest, &text[i..])),
+        Some((&c, rest)) => text
+            .split_first()
+            .is_some_and(|(&t, more)| (c == b'?' || c == t) && glob(rest, more)),
+    }
+}
+
+/// The pins of every pin controller and the requested GPIO lines, as debugfs gives them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pins {
+    pub mux: Vec<Muxed>,
+    pub gpio: Vec<Requested>,
+    /// The GPIO chips that print their lines in a format of their own.
+    pub unread: Vec<Chip>,
+}
+
+/// One pin of a pin controller's `pinmux-pins`, as pinmux.c prints it:
+/// `pin 9 (PA9): device 4c000000.serial function af7 group PA9`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Muxed {
+    /// The controller's debugfs directory: its device name, then `-` and the pin controller's
+    /// own name when that differs.
+    #[serde(skip)]
+    pub ctl: String,
+    #[serde(skip)]
+    pub number: u64,
+    /// The pin's name as the kernel gives it.
+    #[serde(skip)]
+    pub name: String,
+    /// The line as the kernel wrote it.
+    pub line: String,
+    /// The device whose pinctrl state muxed the pin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// The GPIO range and number that requested it as a GPIO: `GPIOA:525`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpio: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function: Option<String>,
+}
+
+/// A GPIO line a consumer requested, from debugfs `gpio`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Requested {
+    /// The GPIO chip's device, `gpiochip0`, and the device it belongs to, `0-0021`.
+    #[serde(skip)]
+    pub chip: String,
+    #[serde(skip)]
+    pub parent: Option<String>,
+    /// The line's offset in its chip.
+    #[serde(skip)]
+    pub offset: u64,
+    /// The line as the kernel wrote it.
+    pub line: String,
+    pub consumer: String,
+    /// Direction and value, then IRQ and ACTIVE LOW when they hold: `out hi ACTIVE LOW`.
+    pub state: String,
 }
 
 /// What the kernel made of one node.
@@ -162,6 +269,9 @@ impl Snapshot {
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
     Bound,
+    /// No driver holds the device, as a timer's, because code of the `--build` kernel set the
+    /// node up at boot: a `*_OF_DECLARE` table, or syscon for a `syscon` node.
+    SetUpAtBoot,
     NoDriver,
     Deferred,
     NoDevice,
@@ -173,6 +283,7 @@ impl Mark {
     pub fn word(self) -> &'static str {
         match self {
             Mark::Bound => "bound",
+            Mark::SetUpAtBoot => "set up at boot",
             Mark::NoDriver => "no driver",
             Mark::Deferred => "deferred",
             Mark::NoDevice => "no device",
@@ -200,10 +311,79 @@ pub struct Seen {
     pub state: Mark,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// The bound driver, or the `*_OF_DECLARE` macro or syscon that set the node up at boot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub driver: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// A kernel build gives the tree its drivers. Without one, a device no driver holds may
+    /// still be set up by code: it only has no driver bound.
+    #[serde(skip)]
+    pub build: bool,
+}
+
+impl Seen {
+    /// The line in words, with `who` naming a node without a device: `5a000000.dcmipp has no
+    /// driver`, or without a kernel build `no driver bound to 5a000000.dcmipp`.
+    pub fn words(&self, who: &str) -> String {
+        let device = self.device.as_deref().unwrap_or(who);
+        let (driver, none) = (
+            self.driver.as_deref().unwrap_or(""),
+            match self.build {
+                true => format!("{device} has no driver"),
+                false => format!("no driver bound to {device}"),
+            },
+        );
+        match self.state {
+            Mark::Bound => format!("{driver} bound to {device}"),
+            Mark::SetUpAtBoot => format!("{device} set up at boot by {driver}"),
+            Mark::NoDriver => none,
+            Mark::Deferred => format!("{device} deferred"),
+            Mark::NoDevice => format!("{who} has no device"),
+            Mark::Unknown => format!("{none}; deferred or not is unknown"),
+        }
+    }
+}
+
+/// What debugfs says holds one pin: its line in `pinmux-pins` and its requested GPIO line.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Held {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mux: Option<Muxed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpio: Option<Requested>,
+    /// Why what holds the pin cannot be told from the tree's side or the kernel's.
+    #[serde(skip)]
+    pub unread: Option<String>,
+}
+
+impl Held {
+    /// The device whose pinctrl state muxed the pin.
+    pub fn device(&self) -> Option<&str> {
+        self.mux.as_ref()?.device.as_deref()
+    }
+
+    /// Whether a GPIO consumer holds the pin.
+    pub fn requested(&self) -> bool {
+        self.gpio.is_some() || self.mux.as_ref().is_some_and(|m| m.gpio.is_some())
+    }
+
+    /// The holder in a few words: `4c000000.serial af7`, `red:status out hi` or `UNCLAIMED`.
+    pub fn short(&self) -> String {
+        let m = self.mux.as_ref();
+        let (device, function) = (self.device(), m.and_then(|m| m.function.as_deref()));
+        match (device, &self.gpio, m.and_then(|m| m.gpio.as_deref())) {
+            (Some(d), ..) => [Some(d), function]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
+            (_, Some(g), _) => format!("{} {}", g.consumer, g.state),
+            (_, _, Some(g)) => format!("GPIO {g}"),
+            _ if self.unread.is_some() => "not known".into(),
+            _ => "UNCLAIMED".into(),
+        }
+    }
 }
 
 /// A live tree: where it was read, as the command line names it, its snapshot, and the labels a
@@ -215,6 +395,9 @@ pub struct Live {
     pub labels: HashMap<String, Vec<String>>,
     /// The dtb `--build` named, whose kernel build gives the tree its context.
     pub build: Option<PathBuf>,
+    /// The nodes the build's code sets up at boot, by path, each with what sets it up; filled
+    /// once the build's drivers are read.
+    pub boot: HashMap<String, String>,
 }
 
 impl Live {
@@ -227,6 +410,7 @@ impl Live {
             snap,
             labels,
             build: None,
+            boot: HashMap::new(),
         })
     }
 
@@ -267,7 +451,10 @@ impl Live {
     /// The node's state when the tree marks it: an okay node with a compatible, but the root.
     pub fn mark(&self, n: &Node) -> Option<Mark> {
         let shown = n.path != "/" && n.okay() && n.compatibles().next().is_some();
-        shown.then(|| self.snap.state(&n.path).mark())
+        shown.then(|| match self.snap.state(&n.path).mark() {
+            Mark::NoDriver | Mark::Unknown if self.boot.contains_key(&n.path) => Mark::SetUpAtBoot,
+            m => m,
+        })
     }
 
     /// The `driver` lines of node `n`: one per driver bound to a device of it, else one for the
@@ -283,6 +470,7 @@ impl Live {
             device: device.map(|d| d.name.clone()),
             driver,
             reason,
+            build: self.build.is_some(),
         };
         match state {
             Mark::Bound => {
@@ -301,8 +489,94 @@ impl Live {
                     .unzip();
                 vec![line(d, None, w.and_then(|w| w.reason.clone()))]
             }
+            Mark::SetUpAtBoot => vec![line(
+                devices.first().copied(),
+                self.boot.get(&n.path).cloned(),
+                None,
+            )],
             _ => vec![line(devices.first().copied(), None, None)],
         }
+    }
+
+    /// The modules that would drive node `n`, as the system's module files say, without a kernel
+    /// build beside the tree: those whose `of:` alias matches the first compatible any matches,
+    /// the way modprobe matches the kernel's modalias for the node; for a device without a driver
+    /// and no match, one line that says so when modinfo gives built-in code `of:` aliases.
+    pub fn modules(&self, n: &Node) -> Vec<Module> {
+        let (Some(state), None, m) = (self.mark(n), &self.build, &self.snap.modules) else {
+            return Vec::new();
+        };
+        let Some(aliases) = &m.aliases else {
+            return Vec::new();
+        };
+        // `of:N<name>T<type>C<compatible>`, spaces made `_`, as of_modalias() writes it with one
+        // compatible; the `C` after it is for the aliases that end in `C*`.
+        let name = n.name.split('@').next().unwrap_or_default();
+        let kind = n.prop("device_type").and_then(|p| p.strs().next());
+        let head = format!("of:N{name}T{}", kind.unwrap_or("(null)"));
+        let mut out: Vec<Module> = Vec::new();
+        for c in n.compatibles() {
+            let alias = format!("{head}C{}", c.replace(' ', "_"));
+            let more = format!("{alias}C");
+            let hits = aliases.iter().filter(|(a, _)| {
+                glob(a.as_bytes(), alias.as_bytes()) || glob(a.as_bytes(), more.as_bytes())
+            });
+            for (_, name) in hits {
+                if out.iter().any(|o| o.name.as_ref() == Some(name)) {
+                    continue;
+                }
+                let (state, file) = match m.builtin.get(name) {
+                    Some(file) => (ModState::BuiltIn, file.clone()),
+                    None if m.loaded.contains(name) => (ModState::Loaded, None),
+                    None => (ModState::NotLoaded, None),
+                };
+                let words = match (state, &file) {
+                    (ModState::BuiltIn, f) => format!("built in, {}", f.as_ref().unwrap_or(name)),
+                    (ModState::Loaded, _) => format!("module {name}, loaded"),
+                    _ => format!("module {name}, not loaded"),
+                };
+                let name = Some(name.clone());
+                out.push(Module {
+                    state,
+                    name,
+                    file,
+                    words,
+                });
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        // Kernels whose modinfo gives built-in code no `of:` alias could drive the node unseen.
+        let builtin_aliases = aliases.iter().any(|(_, name)| m.builtin.contains_key(name));
+        if builtin_aliases && matches!(state, Mark::NoDriver | Mark::Unknown) {
+            let on = self.host().unwrap_or("this system");
+            let words = format!(
+                "no module on {on} matches {}",
+                n.compatibles().collect::<Vec<_>>().join(" or ")
+            );
+            out.push(Module {
+                state: ModState::NoMatch,
+                name: None,
+                file: None,
+                words,
+            });
+        }
+        out
+    }
+
+    /// The status line's own line on a live tree whose module files cannot be read, without a
+    /// kernel build beside it.
+    pub fn modules_note(&self) -> Option<String> {
+        let m = &self.snap.modules;
+        if self.build.is_some() || m.aliases.is_some() || m.release.is_empty() {
+            return None;
+        }
+        let on = self.host().map(|h| format!(" on {h}")).unwrap_or_default();
+        Some(format!(
+            "/lib/modules/{} cannot be read{on}: drivers are named only when bound",
+            m.release
+        ))
     }
 
     /// The nodes whose state the snapshot `was` gave otherwise, by name, each with the state
@@ -317,6 +591,83 @@ impl Live {
             .filter_map(pair)
             .filter(|(_, a, b)| a != b)
             .collect()
+    }
+
+    /// The node of the device named `name`.
+    pub fn node_of(&self, name: &str) -> Option<&str> {
+        let d = self.snap.devices.iter().find(|d| d.name == name)?;
+        Some(&d.node)
+    }
+
+    /// What debugfs says holds each pin of `doc`, by the pin as the kernel tree's pin map names
+    /// it: the pins of every pin controller, by the kernel's name of the pin when a GPIO line has
+    /// that name too and else by the kernel's name alone, and each requested GPIO line by its
+    /// controller's node and line. The pins of a controller in `undecoded`, whose claims the tree
+    /// does not give, and the lines of a chip that prints its own format, are unread. `None`
+    /// when debugfs could not be read.
+    pub fn held(&self, doc: &Doc, undecoded: &[&Node]) -> Option<Vec<(Pin, Held)>> {
+        self.snap.deferred.as_ref()?;
+        let map = pin::Map::new(doc, true);
+        let node = |dev: &str| doc.find_path(self.node_of(dev)?);
+        let mut named: HashMap<String, Pin> = HashMap::new();
+        for n in doc.walk().filter(|n| n.prop("gpio-controller").is_some()) {
+            let lines = crate::binding::num(n, "ngpios").unwrap_or(32);
+            for p in (0..lines).filter_map(|i| map.gpio(n, i)) {
+                named.entry(p.to_string()).or_insert(p);
+            }
+        }
+        let mut out: Vec<(Pin, Held)> = Vec::new();
+        fn at(out: &mut Vec<(Pin, Held)>, pin: Pin) -> &mut Held {
+            let i = out.iter().position(|(p, _)| *p == pin).unwrap_or_else(|| {
+                out.push((pin, Held::default()));
+                out.len() - 1
+            });
+            &mut out[i].1
+        }
+        for m in &self.snap.pins.mux {
+            // The controller's directory is its device's name, maybe with `-` and more after it.
+            let ctl = (self.snap.devices.iter())
+                .filter(|d| {
+                    m.ctl
+                        .strip_prefix(&d.name)
+                        .is_some_and(|r| r.is_empty() || r.starts_with('-'))
+                })
+                .max_by_key(|d| d.name.len());
+            let name = Pin {
+                port: Port::Pad(m.name.clone()),
+                pin: m.number,
+            };
+            let h = at(&mut out, named.get(&m.name).cloned().unwrap_or(name));
+            h.mux = Some(m.clone());
+            match ctl.and_then(|c| doc.find_path(&c.node)) {
+                Some(n) if !undecoded.iter().any(|u| ptr::eq(*u, n)) => {}
+                n => {
+                    let who = n.map_or(&*m.ctl, crate::check::who);
+                    h.unread = Some(format!(
+                        "{who} not decoded yet: the tree's claims are not known"
+                    ));
+                }
+            }
+        }
+        for g in &self.snap.pins.gpio {
+            let ctl = node(&g.chip).or_else(|| node(g.parent.as_deref()?));
+            if let Some(pin) = ctl.and_then(|n| map.gpio(n, g.offset)) {
+                at(&mut out, pin).gpio = Some(g.clone());
+            }
+        }
+        for c in &self.snap.pins.unread {
+            let Some(n) = node(&c.name).or_else(|| node(c.parent.as_deref()?)) else {
+                continue;
+            };
+            let why = format!(
+                "{} lists its lines its own way: what holds them is not known",
+                c.name
+            );
+            for p in (0..c.lines).filter_map(|i| map.gpio(n, i)) {
+                at(&mut out, p).unread.get_or_insert_with(|| why.clone());
+            }
+        }
+        Some(out)
     }
 
     /// The Kconfig block's line on a tree without a kernel build to read the symbols from.
@@ -447,6 +798,13 @@ pub fn walk(root: &Path) -> Vec<u8> {
             {
                 return None;
             }
+            // Neither is a class device, such as an MDIO bus or a regulator, nor a cpu: no
+            // driver binds them.
+            if let Some(s) = link(&dir.join("subsystem"))
+                && (!dir.join("subsystem/drivers").is_dir() || s.ends_with("/bus/cpu"))
+            {
+                return None;
+            }
             let driver = link(&dir.join("driver")).and_then(|t| name(Path::new(&t)));
             Some(format!(
                 "{node}\t{}\t{}\n",
@@ -469,11 +827,55 @@ pub fn walk(root: &Path) -> Vec<u8> {
     };
     let deferred = fs::read(root.join("sys/kernel/debug/devices_deferred")).ok();
     section("@deferred", deferred, "@deferred unreadable");
+    let dirs = fs::read_dir(root.join("sys/kernel/debug/pinctrl")).into_iter();
+    let mut muxes: Vec<PathBuf> = (dirs.flatten().flatten())
+        .map(|e| e.path().join("pinmux-pins"))
+        .filter(|f| f.exists())
+        .collect();
+    // As `LC_ALL=C sort` orders the paths.
+    muxes.sort_by(|a, b| {
+        a.as_os_str()
+            .as_encoded_bytes()
+            .cmp(b.as_os_str().as_encoded_bytes())
+    });
+    for f in muxes {
+        let dir = f.parent().and_then(name).unwrap_or_default();
+        section(
+            &format!("@pinmux {dir}"),
+            Some(fs::read(&f).unwrap_or_default()),
+            "",
+        );
+    }
+    let gpio = fs::read(root.join("sys/kernel/debug/gpio")).ok();
+    if gpio.is_some() {
+        section("@gpio", gpio, "");
+    }
     section(
         "@config",
         gunzip(&root.join("proc/config.gz")),
         "@config absent",
     );
+    let v = fs::read_to_string(root.join("proc/sys/kernel/osrelease")).unwrap_or_default();
+    let v = v.trim_end_matches('\n');
+    let d = root.join("lib/modules").join(v);
+    match fs::read(d.join("modules.alias")) {
+        Ok(alias) => {
+            let read = |f: PathBuf| fs::read(f).unwrap_or_default();
+            out.extend(format!("@modules {v}\n").bytes().chain(alias));
+            out.extend(
+                b"\n@builtin\n"
+                    .iter()
+                    .chain(&read(d.join("modules.builtin.modinfo"))),
+            );
+            out.extend(b"\n@loaded\n");
+            let loaded = String::from_utf8_lossy(&read(root.join("proc/modules"))).into_owned();
+            for l in loaded.lines() {
+                out.extend(l.split_whitespace().next().unwrap_or_default().bytes());
+                out.push(b'\n');
+            }
+        }
+        Err(_) => out.extend(format!("@modules {v} unreadable\n").bytes()),
+    }
     match fs::read(root.join("sys/firmware/fdt")) {
         Ok(fdt) => out.extend([b"@fdt\n".as_slice(), &fdt].concat()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => out.extend(b"@fdt absent\n"),
@@ -513,13 +915,23 @@ pub fn parse(out: &[u8], read_at: SystemTime) -> Result<Snapshot> {
         devices: Vec::new(),
         deferred: None,
         config: None,
+        pins: Pins::default(),
+        modules: Modules::default(),
     };
-    let mut section = "";
+    let (mut section, mut chip) = ("", Chip::default());
     for line in String::from_utf8_lossy(text).lines() {
         if let Some(head) = line.strip_prefix('@') {
             match head {
                 "deferred" => snap.deferred = Some(Vec::new()),
                 "config" => snap.config = Some(String::new()),
+                h if h.starts_with("modules ") => {
+                    let v = &h["modules ".len()..];
+                    let (v, read) = v
+                        .strip_suffix(" unreadable")
+                        .map_or((v, true), |v| (v, false));
+                    snap.modules.release = v.into();
+                    snap.modules.aliases = read.then(Vec::new);
+                }
                 "fdt denied" => bail!(DENIED),
                 "fdt absent" => bail!(
                     "the target has no /sys/firmware/fdt: its kernel did not boot from a devicetree"
@@ -528,6 +940,55 @@ pub fn parse(out: &[u8], read_at: SystemTime) -> Result<Snapshot> {
             }
             section = head;
             continue;
+        }
+        if let Some(ctl) = section.strip_prefix("pinmux ") {
+            snap.pins.mux.extend(muxed(ctl, line));
+            continue;
+        }
+        if section == "gpio" {
+            // A chip's header, a line in gpiolib's format, or one in the chip's own.
+            if line.starts_with("gpiochip") {
+                chip = Chip::new(line);
+            } else if let Some(r) = requested(&chip, line) {
+                snap.pins.gpio.push(r);
+            } else if !line.is_empty() && !free(line) && !snap.pins.unread.contains(&chip) {
+                snap.pins.unread.push(chip.clone());
+            }
+            continue;
+        }
+        let m = &mut snap.modules;
+        match (section, &mut m.aliases) {
+            // `alias of:N*T*Cst,stm32-uart stm32_usart`
+            (s, Some(list)) if s.starts_with("modules ") => {
+                let alias = line
+                    .strip_prefix("alias of:")
+                    .and_then(|l| l.rsplit_once(' '));
+                list.extend(alias.map(|(a, m)| (format!("of:{a}"), m.to_string())));
+            }
+            // NUL-separated `stm32_usart.alias=of:N*T*Cst,stm32-uart`, `stm32_usart.file=...`
+            ("builtin", Some(list)) => {
+                for entry in line.split('\0') {
+                    let Some((name, (key, value))) = entry
+                        .split_once('.')
+                        .and_then(|(n, kv)| Some((n.to_string(), kv.split_once('=')?)))
+                    else {
+                        continue;
+                    };
+                    let file = m.builtin.entry(name.clone()).or_default();
+                    match key {
+                        "file" => *file = Some(value.into()),
+                        "alias" if value.starts_with("of:") => list.push((value.into(), name)),
+                        _ => {}
+                    }
+                }
+            }
+            ("loaded", _) => m.loaded.extend(
+                line.split(' ')
+                    .next()
+                    .filter(|n| !n.is_empty())
+                    .map(String::from),
+            ),
+            _ => {}
         }
         let mut fields = line.splitn(3, '\t').map(str::to_owned);
         let given = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
@@ -553,6 +1014,103 @@ pub fn parse(out: &[u8], read_at: SystemTime) -> Result<Snapshot> {
         .context("the walk printed no devicetree")?
         .to_vec();
     Ok(snap)
+}
+
+/// A line of `pinmux-pins`, strict (`device D`, `GPIO G`, `UNCLAIMED`) or not (`D G`, each
+/// `(MUX UNCLAIMED)` or `(GPIO UNCLAIMED)` when free), a hog marked ` (HOG)`, then the function and
+/// group when a mux setting holds; `None` for the lines above the pins.
+fn muxed(ctl: &str, line: &str) -> Option<Muxed> {
+    let rest = line.strip_prefix("pin ")?;
+    let (number, rest) = rest.split_once(" (")?;
+    let (name, rest) = rest.split_once("): ")?;
+    let (owners, function) = match rest.split_once(" function ") {
+        Some((o, f)) => (o, f.split_once(" group ").map_or(f, |(f, _)| f).into()),
+        None => (rest, None),
+    };
+    let owners = owners.strip_suffix(" (HOG)").unwrap_or(owners);
+    let some = |s: &str| Some(s.to_string());
+    let (device, gpio) = if let Some(d) = owners.strip_prefix("device ") {
+        (some(d), None)
+    } else if let Some(g) = owners.strip_prefix("GPIO ") {
+        (None, some(g))
+    } else if owners == "UNCLAIMED" {
+        (None, None)
+    } else {
+        let (mux, gpio) = match owners.strip_prefix("(MUX UNCLAIMED)") {
+            Some(g) => (None, g.trim_start()),
+            None => owners
+                .split_once(' ')
+                .map_or((some(owners), ""), |(m, g)| (some(m), g)),
+        };
+        (
+            mux,
+            some(gpio).filter(|g| !g.is_empty() && g != "(GPIO UNCLAIMED)"),
+        )
+    };
+    Some(Muxed {
+        ctl: ctl.into(),
+        number: number.parse().ok()?,
+        name: name.into(),
+        line: line.into(),
+        device,
+        gpio,
+        function: function.map(String::from),
+    })
+}
+
+/// The header of one GPIO chip in debugfs `gpio`: `gpiochip0: 16 GPIOs, parent:
+/// platform/soc:pinctrl@50002000, GPIOA:`, before 6.5 `gpiochip0: GPIOs 0-15, ...`, whose lines
+/// count from the first number rather than 0.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Chip {
+    pub name: String,
+    pub parent: Option<String>,
+    base: u64,
+    pub lines: u64,
+}
+
+impl Chip {
+    fn new(line: &str) -> Chip {
+        let line = line.strip_suffix(':').unwrap_or(line);
+        let (name, rest) = line.split_once(": ").unwrap_or((line, ""));
+        let num = |s: &str| s.parse::<u64>().ok();
+        let span = rest.strip_prefix("GPIOs ").and_then(|r| r.split_once('-'));
+        let span = span.and_then(|(b, e)| Some((num(b)?, num(e.split(',').next()?)?)));
+        let lines = rest.split_once(" GPIOs").and_then(|(n, _)| num(n));
+        let parent = rest.split_once(", parent: ").map(|(_, p)| p);
+        let parent = parent.map(|p| p.split(", ").next().unwrap_or(p));
+        Chip {
+            name: name.into(),
+            parent: parent.map(|p| p.rsplit_once('/').map_or(p, |(_, d)| d).into()),
+            base: span.map_or(0, |s| s.0),
+            lines: lines.or(span.map(|(b, e)| e + 1 - b)).unwrap_or(0),
+        }
+    }
+}
+
+/// A requested line of `chip`, as gpiolib prints it: ` gpio-13  (PA13 |red:status) out hi ACTIVE
+/// LOW`; `None` for a line no consumer holds, which has no `|`, or a chip's own format.
+fn requested(chip: &Chip, line: &str) -> Option<Requested> {
+    let rest = line.trim_start().strip_prefix("gpio-")?;
+    let (n, rest) = rest.split_once(' ')?;
+    let (inside, state) = rest.trim_start().strip_prefix('(')?.rsplit_once(')')?;
+    let (_, consumer) = inside.split_once('|')?;
+    Some(Requested {
+        chip: chip.name.clone(),
+        parent: chip.parent.clone(),
+        offset: n.parse::<u64>().ok()?.checked_sub(chip.base)?,
+        line: line.trim().into(),
+        consumer: consumer.trim().into(),
+        state: state.split_whitespace().collect::<Vec<_>>().join(" "),
+    })
+}
+
+/// Whether `line` is gpiolib's line for a named line no consumer holds: ` gpio-0   (PA0   )`.
+fn free(line: &str) -> bool {
+    let rest = line.trim_start().strip_prefix("gpio-").unwrap_or("");
+    rest.split_once(" (")
+        .and_then(|(_, r)| r.strip_suffix(')'))
+        .is_some_and(|r| !r.contains([')', '|']))
 }
 
 #[cfg(all(test, unix))]
@@ -628,6 +1186,37 @@ mod tests {
                 .unwrap();
             }
         }
+        // A class device and a cpu are left out; one on a bus stays, even with none of the
+        // bus's drivers loaded.
+        for (dir, node, subsystem) in [
+            (
+                "platform/soc/1000.serial/mdio_bus/stmmac-0",
+                "/soc/Serial@1000/mdio",
+                "class/mdio_bus",
+            ),
+            ("system/cpu/cpu0", "/cpus/cpu@0", "bus/cpu"),
+            (
+                "platform/soc/50000000.usb",
+                "/soc/usb@50000000",
+                "bus/platform",
+            ),
+            (
+                "platform/soc/1000.serial/serial0/serial0-0",
+                "/soc/Serial@1000/bt",
+                "bus/serial",
+            ),
+        ] {
+            let dir = root.join("sys/devices").join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::create_dir_all(root.join(format!("sys/{base}{node}"))).unwrap();
+            fs::create_dir_all(root.join("sys").join(subsystem)).unwrap();
+            let up = "../".repeat(dir.strip_prefix(root.join("sys")).unwrap().iter().count());
+            symlink(format!("{up}{base}{node}"), dir.join("of_node")).ok();
+            symlink(format!("{up}{subsystem}"), dir.join("subsystem")).unwrap();
+        }
+        for bus in ["cpu", "serial"] {
+            fs::create_dir_all(root.join(format!("sys/bus/{bus}/drivers"))).unwrap();
+        }
         // A device without of_node and one whose of_node is not a link are left out.
         fs::create_dir_all(root.join("sys/devices/virtual/misc/nodt")).unwrap();
         fs::write(root.join("sys/devices/virtual/misc/nodt/of_node"), "").unwrap();
@@ -637,6 +1226,25 @@ mod tests {
             "44000000.spi\tspi: wait for dma\n",
         )
         .unwrap();
+        // Two pin controllers whose directories `/` and `-` sort apart in C, and one without
+        // pinmux; then the GPIO lines.
+        let pinctrl = root.join("sys/kernel/debug/pinctrl");
+        for (dir, pins) in [
+            (
+                "soc:pinctrl",
+                "Pinmux settings per pin\npin 9 (PA9): device 1000.serial function af7 group PA9\n",
+            ),
+            ("soc:pinctrl-z", "pin 400 (PZ0): UNCLAIMED\n"),
+            ("confonly", ""),
+        ] {
+            fs::create_dir_all(pinctrl.join(dir)).unwrap();
+            if !pins.is_empty() {
+                fs::write(pinctrl.join(dir).join("pinmux-pins"), pins).unwrap();
+            }
+        }
+        let gpio = "gpiochip0: 16 GPIOs, parent: platform/soc:pinctrl, GPIOA:\n \
+                    gpio-13  (PA13                |red:status          ) out hi ACTIVE LOW\n\n";
+        fs::write(root.join("sys/kernel/debug/gpio"), gpio).unwrap();
         fs::write(root.join("sys/firmware/fdt"), FDT).unwrap();
         fs::create_dir_all(root.join("proc")).unwrap();
         let gz = Command::new("sh")
@@ -647,6 +1255,23 @@ mod tests {
             .output()
             .unwrap();
         fs::write(root.join("proc/config.gz"), gz.stdout).unwrap();
+        // The module files of release 6.1.0-acme: an alias file with other buses' lines, the
+        // built-in modules' modinfo, NUL-separated with no newline at its end, and one loaded.
+        fs::create_dir_all(root.join("proc/sys/kernel")).unwrap();
+        fs::write(root.join("proc/sys/kernel/osrelease"), "6.1.0-acme\n").unwrap();
+        fs::write(
+            root.join("proc/modules"),
+            "acme_spi 16384 0 - Live 0xbf000000\n",
+        )
+        .unwrap();
+        let lib = root.join("lib/modules/6.1.0-acme");
+        fs::create_dir_all(&lib).unwrap();
+        let alias = "# Aliases extracted from modules themselves.\nalias of:N*T*Cacme,spi acme_spi\n\
+                     alias of:N*T*Cacme,spiC* acme_spi\nalias platform:acme-spi acme_spi\n";
+        fs::write(lib.join("modules.alias"), alias).unwrap();
+        let builtin = "uart.file=drivers/tty/serial/uart\0uart.license=GPL\0\
+                       uart.alias=of:N*T*Cacme,uart\0uart.alias=platform:uart";
+        fs::write(lib.join("modules.builtin.modinfo"), builtin).unwrap();
         root
     }
 
@@ -695,7 +1320,7 @@ mod tests {
         let snap = parse(&out, at).unwrap();
         assert_eq!(snap.read_at, at);
         assert_eq!(snap.fdt, FDT);
-        assert_eq!(snap.devices.len(), 7, "{:?}", snap.devices);
+        assert_eq!(snap.devices.len(), 8, "{:?}", snap.devices);
         assert_eq!(
             snap.config.as_deref(),
             Some("CONFIG_I2C_STM32F7=y\n\n# CONFIG_FOO is not set\n")
@@ -713,10 +1338,39 @@ mod tests {
         );
         assert_eq!(snap.state("/soc/usb@50000000"), State::NoDriver);
         assert_eq!(snap.state("/soc/timer"), State::NoDevice);
+        assert_eq!(snap.state("/cpus/cpu@0"), State::NoDevice);
+        assert_eq!(snap.state("/soc/Serial@1000/mdio"), State::NoDevice);
+        assert_eq!(snap.state("/soc/Serial@1000/bt"), State::NoDriver);
+        let ctls: Vec<&str> = snap.pins.mux.iter().map(|m| m.ctl.as_str()).collect();
+        assert_eq!(ctls, ["soc:pinctrl-z", "soc:pinctrl"]);
+        assert_eq!(snap.pins.gpio[0].consumer, "red:status");
+        let m = &snap.modules;
+        assert_eq!(m.release, "6.1.0-acme");
+        let aliases: Vec<(&str, &str)> = (m.aliases.iter().flatten())
+            .map(|(a, m)| (a.as_str(), m.as_str()))
+            .collect();
+        assert_eq!(
+            aliases,
+            [
+                ("of:N*T*Cacme,spi", "acme_spi"),
+                ("of:N*T*Cacme,spiC*", "acme_spi"),
+                ("of:N*T*Cacme,uart", "uart")
+            ]
+        );
+        let file = m.builtin.get("uart").cloned().flatten();
+        assert_eq!(file.as_deref(), Some("drivers/tty/serial/uart"));
+        assert_eq!(
+            (m.builtin.len(), &*m.loaded),
+            (1, &["acme_spi".to_string()][..])
+        );
 
         // Without debugfs or config.gz, and with a blob only root may read.
+        fs::remove_dir_all(root.join("sys/kernel/debug/pinctrl")).unwrap();
+        fs::remove_file(root.join("sys/kernel/debug/gpio")).unwrap();
+
         fs::remove_file(root.join("sys/kernel/debug/devices_deferred")).unwrap();
         fs::remove_file(root.join("proc/config.gz")).unwrap();
+        fs::remove_file(root.join("lib/modules/6.1.0-acme/modules.alias")).unwrap();
         let out = walk(&root);
         for shell in shells() {
             assert_eq!(run_sh(shell, &root), out, "{shell:?}");
@@ -729,6 +1383,10 @@ mod tests {
             State::Bound(vec!["stm32f7-i2c"])
         );
         assert_eq!(snap.config, None);
+        assert_eq!(
+            (&*snap.modules.release, &snap.modules.aliases),
+            ("6.1.0-acme", &None)
+        );
         let fdt = root.join("sys/firmware/fdt");
         fs::set_permissions(&fdt, fs::Permissions::from_mode(0o000)).unwrap();
         // Root reads the file whatever its mode; the check only holds for other users.
@@ -800,6 +1458,89 @@ mod tests {
         assert!(parse(b"@devices\n@fdt\n", at).is_err());
     }
 
+    /// The pin lines of pinmux.c, strict or not, with a hog, and the GPIO lines of gpiolib before
+    /// and after 6.5, whose numbers count from the chip's first or from 0.
+    #[test]
+    fn debugfs_pins() {
+        let m = |line: &str| muxed("c", line).unwrap();
+        let held = m("pin 9 (PA9): device 4c000000.serial function af7 group PA9");
+        assert_eq!(
+            (
+                held.number,
+                held.name.as_str(),
+                held.device.as_deref(),
+                held.function.as_deref()
+            ),
+            (9, "PA9", Some("4c000000.serial"), Some("af7"))
+        );
+        assert_eq!(
+            m("pin 13 (PA13): GPIO GPIOA:525").gpio.as_deref(),
+            Some("GPIOA:525")
+        );
+        let free = m("pin 0 (PA0): UNCLAIMED");
+        assert_eq!((free.device, free.gpio, free.function), (None, None, None));
+        let hog = m("pin 5 (PA5): device soc:pinctrl (HOG) function gpio group PA5");
+        assert_eq!(hog.device.as_deref(), Some("soc:pinctrl"));
+        let loose = m("pin 3 (GPIO3): (MUX UNCLAIMED) gpio-pinctrl:3");
+        assert_eq!(
+            (loose.device, loose.gpio.as_deref()),
+            (None, Some("gpio-pinctrl:3"))
+        );
+        let both = m("pin 4 (GPIO4): fe201000.serial (GPIO UNCLAIMED) function alt0 group gpio4");
+        assert_eq!(
+            (both.device.as_deref(), both.gpio),
+            (Some("fe201000.serial"), None)
+        );
+        assert_eq!(muxed("c", "Pinmux settings per pin"), None);
+
+        let new = Chip::new("gpiochip9: 16 GPIOs, parent: i2c/0-0021, mcp23017, can sleep:");
+        assert_eq!((new.parent.as_deref(), new.base), (Some("0-0021"), 0));
+        let r = requested(
+            &new,
+            " gpio-2   (                    |reset               ) out hi ACTIVE LOW",
+        );
+        let r = r.unwrap();
+        assert_eq!(
+            (r.offset, r.consumer.as_str(), r.state.as_str()),
+            (2, "reset", "out hi ACTIVE LOW")
+        );
+        assert_eq!(requested(&new, " gpio-0   (PA0                 )"), None);
+        let old = Chip::new(
+            "gpiochip3: GPIOs 48-63, parent: platform/soc:pin-controller@50002000, GPIOD:",
+        );
+        assert_eq!(
+            (old.parent.as_deref(), old.base),
+            (Some("soc:pin-controller@50002000"), 48)
+        );
+        let r = requested(
+            &old,
+            " gpio-51  (PD3                 |gpioset             ) out hi ",
+        );
+        assert_eq!(r.map(|r| (r.offset, r.state)), Some((3, "out hi".into())));
+        assert_eq!((new.lines, old.lines), (16, 16));
+
+        // gpiolib's line for a named free line, and the lines of chips that print their own:
+        // Qualcomm's TLMM and Marvell's mvebu.
+        assert!(super::free(" gpio-0   (PA0                 )"));
+        let tlmm = " gpio0   : out high func0 2mA no pull";
+        let mvebu = " gpio-5   (reset               ) out hi ";
+        assert!(!super::free(tlmm) && !super::free(mvebu) && !super::free(" gpio-0 ("));
+        let out = format!(
+            "@devices\n@gpio\n\
+             gpiochip0: 181 GPIOs, parent: platform/f100000.pinctrl, f100000.pinctrl:\n{tlmm}\n\n\
+             gpiochip1: 32 GPIOs, parent: platform/d0018100.gpio, d0018100.gpio:\n{mvebu}\n\n\
+             gpiochip2: 16 GPIOs, parent: platform/soc:pinctrl, GPIOA:\n \
+             gpio-0   (PA0                 )\n@fdt\n"
+        );
+        let mut fdt = out.into_bytes();
+        fdt.extend_from_slice(FDT);
+        let pins = parse(&fdt, SystemTime::UNIX_EPOCH).unwrap().pins;
+        let unread: Vec<(&str, u64)> = (pins.unread.iter())
+            .map(|c| (c.name.as_str(), c.lines))
+            .collect();
+        assert_eq!(unread, [("gpiochip0", 181), ("gpiochip1", 32)]);
+    }
+
     /// The board fixture as a live tree: the uart bound, the touch controller deferred, the crc
     /// with a device and no driver, the connector with none; debugfs read when `debugfs`.
     fn board(debugfs: bool) -> Live {
@@ -824,6 +1565,8 @@ mod tests {
                 vec![Deferred { name, reason }]
             }),
             config: Some("CONFIG_ACME_UART=y\n".into()),
+            pins: Default::default(),
+            modules: Default::default(),
         };
         let (source, labels) = ("ssh:root@board".into(), HashMap::new());
         Live {
@@ -831,6 +1574,7 @@ mod tests {
             snap,
             labels,
             build: None,
+            boot: HashMap::new(),
         }
     }
 
@@ -851,6 +1595,7 @@ mod tests {
             device: device.map(String::from),
             driver: driver.map(String::from),
             reason: reason.map(String::from),
+            build: false,
         };
         let touch = "/soc/i2c@2000/touch@5d";
         let why = "acme-touch: waiting for regulator";
@@ -870,6 +1615,11 @@ mod tests {
             assert_eq!(mark(p), Some(want.state), "{p}");
             assert_eq!(l.seen(node(p)), [want], "{p}");
         }
+        // Without a kernel build, code may set the node up: no driver is bound, as far as known.
+        let crc = &mut l.seen(node("/soc/crc@3000"))[0];
+        assert_eq!(crc.words(""), "no driver bound to 3000.crc");
+        crc.build = true;
+        assert_eq!(crc.words(""), "3000.crc has no driver");
         let blind = board(false);
         let unknown = seen(Mark::Unknown, Some("0-005d"), None, None);
         assert_eq!(blind.seen(node(touch)), [unknown]);
@@ -902,6 +1652,88 @@ mod tests {
         );
     }
 
+    /// The modules each node's compatibles match by alias, the way modprobe matches them: built
+    /// in, loaded, not loaded, or none for a device without a driver; nothing beside a build,
+    /// and one status line when the files cannot be read.
+    #[test]
+    fn modules_by_alias() {
+        let mut l = board(true);
+        let alias = |a: &str, m: &str| (a.to_string(), m.to_string());
+        l.snap.modules = Modules {
+            release: "6.1.0".into(),
+            aliases: Some(vec![
+                alias("of:N*T*Cacme,uart", "uart"),
+                alias("of:N*T*Cacme,uar", "not_this"),
+                alias("of:N*T*Cacme,touchC*", "touch"),
+                alias("of:N*T*Cacme,tou?h", "other"),
+                alias("of:N*Tmemory*Cacme,i2c", "not_this"),
+                alias("of:NconnectorT*", "by_name"),
+                alias("of:NconT*", "not_this"),
+                alias("of:N*T*Cusb-c-connector", "tcpm"),
+            ]),
+            builtin: [("uart".into(), Some("drivers/tty/acme".into()))].into(),
+            loaded: vec!["touch".into()],
+        };
+        let doc = l.blob().unwrap().doc;
+        let words = |l: &Live, p: &str| -> Vec<String> {
+            let m = l.modules(doc.find_path(p).unwrap());
+            m.into_iter().map(|m| m.words).collect()
+        };
+        let cases: [(&str, &[&str]); 5] = [
+            // `of:N*T*Cacme,uar` is no prefix match.
+            ("/soc/serial@1000", &["built in, drivers/tty/acme"]),
+            (
+                "/soc/i2c@2000/touch@5d",
+                &["module touch, loaded", "module other, not loaded"],
+            ),
+            ("/soc/i2c@2000", &[]),
+            ("/soc/crc@3000", &["no module on board matches acme,crc"]),
+            (
+                "/soc/connector",
+                &["module by_name, not loaded", "module tcpm, not loaded"],
+            ),
+        ];
+        for (p, want) in cases {
+            assert_eq!(words(&l, p), want, "{p}");
+        }
+        // The first compatible with a match wins: the crc with a fallback, then before it.
+        let crc_as = |compatibles: &[&str]| -> Vec<String> {
+            let mut crc = doc.find_path("/soc/crc@3000").unwrap().clone();
+            let p = crc.props.iter_mut().find(|p| p.name == "compatible");
+            p.unwrap().value = (compatibles.iter())
+                .map(|s| crate::source::Piece::Str(s.to_string()))
+                .collect();
+            l.modules(&crc).into_iter().map(|m| m.words).collect()
+        };
+        assert_eq!(
+            crc_as(&["acme,crc", "acme,uart"]),
+            ["built in, drivers/tty/acme"]
+        );
+        assert_eq!(
+            crc_as(&["acme,uart", "acme,touch"]),
+            ["built in, drivers/tty/acme"]
+        );
+        assert_eq!(l.modules_note(), None);
+        let json = serde_json::to_string(&l.modules(doc.find_path("/soc/crc@3000").unwrap()));
+        assert_eq!(json.unwrap(), r#"[{"state":"no_match"}]"#);
+        let json = serde_json::to_string(&l.modules(doc.find_path("/soc/serial@1000").unwrap()));
+        let want = r#"[{"state":"built_in","name":"uart","file":"drivers/tty/acme"}]"#;
+        assert_eq!(json.unwrap(), want);
+        l.snap.modules.aliases = None;
+        assert_eq!(words(&l, "/soc/crc@3000"), Vec::<String>::new());
+        let note = "/lib/modules/6.1.0 cannot be read on board: drivers are named only when bound";
+        assert_eq!(l.modules_note().as_deref(), Some(note));
+        l.build = Some("board.dtb".into());
+        assert_eq!(l.modules_note(), None);
+        l.snap.modules.aliases = Some(vec![alias("of:N*T*Cacme,uart", "uart")]);
+        assert_eq!(words(&l, "/soc/serial@1000"), Vec::<String>::new());
+        // Without a build but with no built-in `of:` alias, as on older kernels, no line says that
+        // nothing matches: built-in code may drive the crc.
+        (l.build, l.snap.modules.builtin) = (None, HashMap::new());
+        assert_eq!(words(&l, "/soc/crc@3000"), Vec::<String>::new());
+        assert!(!glob(b"of:N*T*Ca", b"of:NxT(null)Cab") && glob(b"*", b""));
+    }
+
     /// `--build` beside a live tree: the tree is the board's blob, with the build's labels on
     /// it and the build's kernel around it; a blob alone is no build.
     #[test]
@@ -912,7 +1744,7 @@ mod tests {
         fs::create_dir_all(out.join("scripts/dtc")).unwrap();
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
         symlink(fixtures.join("dtc"), out.join("scripts/dtc/dtc")).unwrap();
-        let config = "#\n# Linux/arm 6.12.0 Kernel Configuration\n#\n";
+        let config = "#\n# Linux/arm 6.12.0 Kernel Configuration\n#\nCONFIG_GPIO_SHARED=y\n";
         fs::write(out.join(".config"), config).unwrap();
         let dtb = st.join("board.dtb");
         fs::copy(fixtures.join("live/board.dtb"), &dtb).unwrap();
@@ -922,7 +1754,14 @@ mod tests {
         let cfg = crate::config::Zephyr::default();
         let p = Project::with_live(board(true), &dtb, &cfg).unwrap();
         let alone = Project::with_live(board(true), &fixtures.join("live/board.dtb"), &cfg);
+        let mut silent = board(true);
+        silent.snap.config = None;
+        let built = Project::with_live(silent, &dtb, &cfg).unwrap();
+        let blob = Project::open(&fixtures.join("live/board.dtb"), None, &cfg).unwrap();
+        // CONFIG_GPIO_SHARED by the running kernel's configuration, else the build's.
+        let shared = [&p, &built, &blob].map(Project::gpio_shared);
         fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(shared, [Some(false), Some(true), None]);
         assert!(matches!(p.context, crate::project::Context::Kernel(_)));
         assert_eq!(
             (p.tree, p.dts.as_path()),

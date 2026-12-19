@@ -16,7 +16,7 @@ use crate::kernel::Kernel;
 use crate::linux_drivers::{Cond, Driver, Index, Match, Named, Symbol as Gated, winner};
 use crate::project::{Context as Tree, Done, Note, Project};
 use crate::report::{self, Attr, FullEntry, Group, Item, Mark, Section};
-use crate::source::Node;
+use crate::source::{Doc, Node};
 use crate::usage::{How, Use};
 
 /// A kernel build's compiled drivers, and what the whole-tree search found so far.
@@ -109,6 +109,29 @@ pub fn landed(p: &Project) -> bool {
 }
 
 impl Drivers {
+    /// The nodes of `doc` that the build's code sets up at boot, by path, each with what sets it
+    /// up: a compiled `*_OF_DECLARE` table, as for a timer, when no other compiled driver matches
+    /// the node (earlycon and `CLK_OF_DECLARE_DRIVER` expect one), or syscon, through which
+    /// other drivers reach a `syscon` node no driver matches.
+    pub fn set_up_at_boot(&self, doc: &Doc) -> HashMap<String, String> {
+        let boot = |d: &Driver| d.via.ends_with("_DECLARE") && d.via != "OF_EARLYCON_DECLARE";
+        (doc.walk())
+            .filter_map(|n| {
+                let c: Vec<_> = n.compatibles().collect();
+                let m = self.index.used_by(&c);
+                let via = match winner(&m) {
+                    Some(w) => {
+                        let mut d = m[w].drivers.iter().filter(|d| d.compiled);
+                        let first = d.next().filter(|d| boot(d))?;
+                        d.all(boot).then(|| first.via.clone())?
+                    }
+                    None => c.contains(&"syscon").then(|| "syscon".to_owned())?,
+                };
+                Some((n.path.clone(), via))
+            })
+            .collect()
+    }
+
     /// The whole tree's drivers and mentions of `compatibles`, and its drivers of AMBA `ids`;
     /// `None` while the search runs on another thread.
     fn searched(
@@ -542,11 +565,13 @@ pub fn context(p: &Project, n: &Node, uses: &[Use], c: &mut report::Context) -> 
     }
     let graph = |u: &Use| matches!(u.how, How::Requires(_) | How::RequiredBy(_));
     // A node the live kernel made no device for, such as one its parent's driver reads, has
-    // only its driver section.
-    let no_device = c
-        .driver
-        .iter()
-        .any(|s| s.state == crate::live::Mark::NoDevice);
+    // only its driver section, as has one that code set up at boot: its driver line says by what.
+    let no_device = (c.driver.iter()).any(|s| {
+        matches!(
+            s.state,
+            crate::live::Mark::NoDevice | crate::live::Mark::SetUpAtBoot
+        )
+    });
     c.summary = match (&u.amba, drivers.is_empty() && u.searched) {
         _ if compatibles.is_empty() => uses
             .iter()
@@ -615,8 +640,9 @@ mod tests {
 
     /// A live tree with the fixture build beside it: the driver the kernel bound first, then the
     /// build's driver without what the build compiled or its module, and the symbols' values
-    /// from the live tree's /proc/config.gz in place of the build's .config. A node with no
-    /// device has only its driver section.
+    /// from the live tree's /proc/config.gz in place of the build's .config. A node that code
+    /// sets up at boot is not one without a driver, in its driver line or in a sentence. A node
+    /// with no device has only its driver section.
     #[test]
     fn live_tree_with_its_build() {
         let dtb = concat!(
@@ -628,18 +654,33 @@ mod tests {
             name: "1000.serial".into(),
             driver: Some("acme-uart".into()),
         };
+        let idle = |node: &str, name: &str| crate::live::Device {
+            node: node.into(),
+            name: name.into(),
+            driver: None,
+        };
         let snap = crate::live::Snapshot {
             read_at: std::time::SystemTime::UNIX_EPOCH,
             fdt: fs::read(dtb).unwrap(),
-            devices: vec![serial],
+            // Devices no driver holds: code sets up the timer and the syscon at boot, while the
+            // clock controller's code expects a driver too.
+            devices: vec![
+                serial,
+                idle("/timer", "timer"),
+                idle("/syscon@6000", "6000.syscon"),
+                idle("/clock-controller@5000", "5000.clock-controller"),
+            ],
             deferred: Some(Vec::new()),
             config: Some("CONFIG_ACME_UART=m\n".into()),
+            pins: Default::default(),
+            modules: Default::default(),
         };
         let l = crate::live::Live {
             source: "ssh:board".into(),
             snap,
             labels: Default::default(),
             build: None,
+            boot: Default::default(),
         };
         let mut p = Project::with_live(l, Path::new(dtb), &Default::default()).unwrap();
         load(&mut p);
@@ -652,6 +693,20 @@ mod tests {
         assert_eq!(c.driver[0].driver.as_deref(), Some("acme-uart"));
         let item = &c.sections[0].groups[0].items[0];
         assert_eq!((item.parts.len(), item.note.as_str()), (0, ""));
+        let words = |key| report::context(&p, p.find(key).unwrap(), &[]).driver[0].words("");
+        assert_eq!(words("/timer"), "timer set up at boot by TIMER_OF_DECLARE");
+        assert_eq!(
+            words("/syscon@6000"),
+            "6000.syscon set up at boot by syscon"
+        );
+        let clk = "5000.clock-controller has no driver";
+        assert_eq!(words("/clock-controller@5000"), clk);
+        // A syscon set up at boot has no driver to miss; with nothing to set it up, it has.
+        let syscon = |p: &Project| report::context(p, p.find("/syscon@6000").unwrap(), &[]).summary;
+        assert_eq!(syscon(&p), None);
+        p.live.as_mut().unwrap().boot.remove("/syscon@6000");
+        let none = "No driver in the kernel tree matches acme,syscfg or syscon.";
+        assert_eq!(syscon(&p).as_deref(), Some(none));
         let card = report::context(&p, p.find("/card@3000").unwrap(), &[]);
         assert_eq!(card.driver[0].state, crate::live::Mark::NoDevice);
         assert_eq!(card.summary, None);

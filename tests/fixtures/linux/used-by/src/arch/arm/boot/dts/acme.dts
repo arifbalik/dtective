@@ -22,6 +22,20 @@
 		reg = <0x4000 0x1000>;
 	};
 
+	clock-controller@5000 {
+		compatible = "acme,clk";
+		reg = <0x5000 0x100>;
+	};
+
+	timer {
+		compatible = "acme,timer";
+	};
+
+	syscon@6000 {
+		compatible = "acme,syscfg", "syscon";
+		reg = <0x6000 0x100>;
+	};
+
 	card@3000 {
 		compatible = "acme,mmc-legacy";
 		reg = <0x3000 0x100>;

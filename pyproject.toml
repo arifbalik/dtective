@@ -6,7 +6,7 @@ build-backend = "maturin"
 
 [project]
 name = "dtective"
-description = "Zephyr devicetree explorer, checks and language server"
+description = "Devicetree explorer for Zephyr and Linux, with checks and a Zephyr language server"
 license = "Apache-2.0"
 requires-python = ">=3.8"
 dynamic = ["version"]
@@ -26,7 +26,8 @@ Get insight into cryptic compiler, linker and dtc error messages, down to the no
 
 dtective reads a Zephyr build and shows what it made of your devicetree: every node with its files, binding, driver,
 Kconfig symbols and users, the pins, the memory map, and the problems the checks find, each with its reason and fix.
-It also explains the devicetree errors in a `west build` log.
+It also explains the devicetree errors in a `west build` log. It opens a Linux kernel's `.dtb` too, in its build, on
+its own or live over ssh.
 
 ```sh
 pip install dtective

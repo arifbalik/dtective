@@ -15,6 +15,7 @@ use crate::explain::{self, Explained};
 use crate::kconfig::{self, Value, Why};
 use crate::kind::{self, Family};
 use crate::linux_binding::Shown;
+use crate::live;
 use crate::project::{Note, Project, Tree};
 use crate::source::{Node, Origin, Property, squash};
 use crate::tooling::Run;
@@ -749,6 +750,9 @@ pub struct Context {
     /// On a live tree, what the kernel made of the node: its first section.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub driver: Vec<crate::live::Seen>,
+    /// On a live tree without a kernel build, the modules that would drive the node.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<crate::live::Module>,
 }
 
 /// A dependency chain that keeps the node from being ready at boot, and its fix.
@@ -838,6 +842,7 @@ pub fn context(p: &Project, n: &Node, uses: &[Use]) -> Context {
         sections: Vec::new(),
         kernel: false,
         driver: p.live.as_ref().map(|l| l.seen(n)).unwrap_or_default(),
+        modules: p.live.as_ref().map(|l| l.modules(n)).unwrap_or_default(),
     };
     // A live tree without a kernel build says what the kernel made of the node, and only that.
     if p.live_alone().is_some() {
@@ -1327,6 +1332,40 @@ pub struct PinRow {
     /// Why the board shares the pin on purpose, when it does.
     #[serde(skip)]
     pub shared: Option<&'static str>,
+    /// What a live tree's kernel says holds the pin, when debugfs could be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<Kernel>,
+}
+
+/// What the kernel says holds a pin, and how that differs from the tree.
+#[derive(Serialize)]
+pub struct Kernel {
+    #[serde(flatten)]
+    pub held: live::Held,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub differs: Option<Differs>,
+    /// Why, a line each, as Context shows it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub why: Vec<String>,
+}
+
+/// How the kernel and the tree disagree on a pin.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Differs {
+    /// The tree gives the pin to an enabled node and nothing holds it.
+    Unclaimed,
+    /// The kernel holds the pin for something the tree does not give it to.
+    Other,
+}
+
+impl Differs {
+    pub fn mark(self) -> &'static str {
+        match self {
+            Differs::Unclaimed => "○",
+            Differs::Other => "▲",
+        }
+    }
 }
 
 /// One node's hold on a pin.
@@ -1356,13 +1395,10 @@ pub struct PinUser {
     pub conflict: bool,
 }
 
-/// The lines under the Pins heading of a tree that is not Zephyr's: that a live tree's pins are
-/// the tree's, its kernel's pin map not read yet, and each pin controller whose cells are not.
+/// The lines under the Pins heading of a tree that is not Zephyr's: each pin controller whose
+/// cells are not read.
 pub fn pin_notes(p: &Project) -> Vec<String> {
     let mut out = Vec::new();
-    if p.live.is_some() {
-        out.push("live pins not read yet: tree only".to_string());
-    }
     if !p.zephyr() {
         out.extend(
             crate::pin::undecoded(&p.merged)
@@ -1373,16 +1409,29 @@ pub fn pin_notes(p: &Project) -> Vec<String> {
     out
 }
 
-/// The pins in port order with the claims `keep` keeps; the conflicts are among all claims.
+/// The live tree whose debugfs could not be read, where it was read: ` on mp135`, or nothing for
+/// this system.
+pub fn no_debugfs(p: &Project) -> Option<String> {
+    let l = p.live.as_ref().filter(|l| l.snap.deferred.is_none())?;
+    Some(l.host().map(|h| format!(" on {h}")).unwrap_or_default())
+}
+
+/// The pins in port order with the claims `keep` keeps; the conflicts are among all claims. On a
+/// live tree whose debugfs was read, each pin has what the kernel says holds it, and a pin the
+/// kernel holds and the tree does not claim has a row of its own.
 pub fn pins(p: &Project, keep: &dyn Fn(&Claim) -> bool) -> Vec<PinRow> {
     let claims = p.claims();
+    let held = (p.live.as_ref()).and_then(|l| {
+        let undecoded = crate::pin::undecoded(&p.merged);
+        Some((l, l.held(&p.merged, &undecoded)?))
+    });
     let shared = conflict::shared(&p.merged, &claims);
     let bad = |c: &Claim| {
         let mine = |s: &&(&Claim, &Claim, _)| ptr::eq(s.0, c) || ptr::eq(s.1, c);
         shared.iter().filter(mine).any(|s| s.2.is_none())
     };
     let why = |c: &Claim| shared.iter().find_map(|s| s.2.filter(|_| s.0.pin == c.pin));
-    let mut rows: Vec<PinRow> = Vec::new();
+    let mut rows: Vec<(crate::pin::Pin, PinRow)> = Vec::new();
     for c in claims.iter().filter(|c| keep(c)) {
         let pin = c.pin.to_string();
         let user = PinUser {
@@ -1400,16 +1449,106 @@ pub fn pins(p: &Project, keep: &dyn Fn(&Claim) -> bool) -> Vec<PinRow> {
             conflict: bad(c),
         };
         match rows.last_mut() {
-            Some(r) if r.pin == pin => r.users.push(user),
-            _ => rows.push(PinRow {
-                conflict: shared.iter().any(|s| s.2.is_none() && s.0.pin == c.pin),
-                shared: why(c),
-                pin,
-                users: vec![user],
-            }),
+            Some((_, r)) if r.pin == pin => r.users.push(user),
+            _ => rows.push((
+                c.pin.clone(),
+                PinRow {
+                    conflict: shared.iter().any(|s| s.2.is_none() && s.0.pin == c.pin),
+                    shared: why(c),
+                    pin,
+                    users: vec![user],
+                    kernel: None,
+                },
+            )),
         }
     }
-    rows
+    let Some((l, mut held)) = held else {
+        return rows.into_iter().map(|(_, r)| r).collect();
+    };
+    // A pin the kernel holds and no node claims.
+    for (pin, h) in &held {
+        if !rows.iter().any(|(p, _)| p == pin) && (h.device().is_some() || h.requested()) {
+            let row = PinRow {
+                pin: pin.to_string(),
+                conflict: false,
+                users: Vec::new(),
+                shared: None,
+                kernel: None,
+            };
+            rows.push((pin.clone(), row));
+        }
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    for (pin, r) in &mut rows {
+        let h = held.iter().position(|(p, _)| p == pin);
+        let h = h.map(|i| held.swap_remove(i).1).unwrap_or_default();
+        r.kernel = Some(kernel(p, l, &claims, pin, h));
+    }
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+/// What the kernel holds pin `pin` with, against the enabled claims among `claims` that hold it
+/// while running: free when the tree gives it out, or held by a device whose node's pinctrl does
+/// not set it or by a GPIO consumer when no node claims it; neither when either side is unread.
+fn kernel(
+    p: &Project,
+    l: &live::Live,
+    claims: &[Claim],
+    pin: &crate::pin::Pin,
+    held: live::Held,
+) -> Kernel {
+    let on: Vec<&Claim> = (claims.iter())
+        .filter(|c| c.pin == *pin && c.enabled && c.runtime())
+        .collect();
+    let mut why = Vec::new();
+    let muxes = |d: &str| {
+        on.iter()
+            .any(|c| c.prop.name.starts_with("pinctrl-") && l.node_of(d) == Some(&c.node.path))
+    };
+    let differs = match held.device() {
+        _ if held.unread.is_some() => {
+            why.extend(held.unread.clone());
+            None
+        }
+        None if !on.is_empty() && !held.requested() => {
+            let mut nodes: Vec<&Node> = on.iter().map(|c| c.node).collect();
+            nodes.dedup_by_key(|n| n.row);
+            for n in nodes {
+                why.extend(l.seen(n).iter().map(|s| s.words(crate::check::who(n))));
+            }
+            Some(Differs::Unclaimed)
+        }
+        Some(d) if !muxes(d) => {
+            let n = l.node_of(d).and_then(|n| p.merged.find_path(n));
+            why.push(match n {
+                Some(n) => {
+                    let mine = claims.iter().filter(|c| ptr::eq(c.node, n) && c.runtime());
+                    let mut pins: Vec<String> = mine.map(|c| c.pin.to_string()).collect();
+                    pins.dedup();
+                    let off = claims.iter().any(|c| ptr::eq(c.node, n) && !c.enabled);
+                    let to = if pins.is_empty() {
+                        "no pin".into()
+                    } else {
+                        pins.join(" ")
+                    };
+                    let off = if off { " and has disabled" } else { "" };
+                    format!(
+                        "{d} is {}, which the tree connects to {to}{off}",
+                        crate::check::who(n)
+                    )
+                }
+                None => format!("no node of the tree has the device {d}"),
+            });
+            Some(Differs::Other)
+        }
+        _ if on.is_empty() && held.requested() => {
+            let consumer = held.gpio.as_ref().map(|g| g.consumer.as_str());
+            why.extend(consumer.map(|c| format!("no node in the tree names the consumer {c}")));
+            Some(Differs::Other)
+        }
+        _ => None,
+    };
+    Kernel { held, differs, why }
 }
 
 // ---- find ----

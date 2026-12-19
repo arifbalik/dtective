@@ -195,9 +195,10 @@ impl App {
         app.tree.select(vec![0]);
         let l = &app.cfg.layout;
         (app.nodes.view, app.nodes.filters) = (l.nodes, l.filters());
-        app.goto_selected();
+        // Checked first, so the text does not wait for the kernel bindings check() scans.
         app.scan();
         app.check();
+        app.goto_selected();
         app
     }
 
@@ -462,10 +463,7 @@ impl App {
         }
         self.scan();
         self.files = files::State::default();
-        let (row, top) = (self.txt.row(), self.txt.top);
-        self.goto_selected();
-        self.txt.jump(row);
-        self.txt.top = top;
+        self.retext();
         self.nodes.synced.clear();
         self.check();
         if let Some((q, sel)) = palette {
@@ -501,6 +499,14 @@ impl App {
             self.scroll = [0; 6];
         }
         self.txt = txt;
+    }
+
+    /// The selected node's text made again, the cursor and scroll kept.
+    fn retext(&mut self) {
+        let (row, top) = (self.txt.row(), self.txt.top);
+        self.goto_selected();
+        self.txt.jump(row);
+        self.txt.top = top;
     }
 
     /// The selected node in the Sources block, and the Files block's first row picked.
@@ -1793,6 +1799,40 @@ mod tests {
             vec!["mmc-core.c:23"],
         ];
         assert_eq!(seen, want);
+    }
+
+    /// On a kernel tree the kinds wait for the bindings scan, which a second check replaces; the
+    /// Sources text takes the kinds of the scan that lands, with no key pressed.
+    #[test]
+    fn kernel_bindings_colour_the_text_when_they_land() {
+        use dtective::project::{Context, Tree};
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
+        let dtb = fixtures.join("live/board.dtb");
+        let mut p = Project::open(&dtb, None, &Default::default()).unwrap();
+        p.merged_text = "/ {\n\tserial@1000 { compatible = \"st,stm32h7-uart\"; };\n};\n".into();
+        p.merged = dtective::source::parse(&p.merged_text);
+        let (dir, source) = (fixtures.clone(), fixtures.join("linux_binding"));
+        let arch = "arm".into();
+        let kernel = dtective::kernel::Kernel { dir, source, arch };
+        (p.tree, p.context) = (Tree::Annotated, Context::Kernel(kernel));
+        let mut app = App::with(p, Config::default());
+        app.goto_row(app.p.find("/serial@1000").unwrap().row);
+        let colour = |app: &mut App| {
+            let buf = draw(app, 120, 30);
+            let r = area(app, B::Sources);
+            let lines = text(&buf, r);
+            let (y, line) = (lines.lines().enumerate())
+                .find(|(_, l)| l.contains("serial@1000"))
+                .unwrap();
+            let x = line.chars().position(|c| c == 's').unwrap();
+            buf[(r.x + x as u16, r.y + y as u16)].fg
+        };
+        let before = colour(&mut app);
+        assert!(app.p.kinds().get("/serial@1000").is_none());
+        app.check();
+        settle(&mut app);
+        assert_eq!(app.p.kinds()["/serial@1000"].word, "serial");
+        assert_ne!(colour(&mut app), before);
     }
 
     pub(super) fn settle(app: &mut App) {

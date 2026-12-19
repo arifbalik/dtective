@@ -79,8 +79,11 @@ pub struct Project {
     cmake: OnceCell<BTreeMap<String, String>>,
     /// Source files read for their blocks and values as written; `None` when one does not read.
     written: RefCell<HashMap<PathBuf, Option<(String, Doc)>>>,
-    /// The kernel bindings of the tree's compatibles, read when first asked for.
+    /// The kernel bindings of the tree's compatibles, read when first asked for, or after
+    /// [`Project::binding_scan`] when they land.
     linux: OnceCell<linux_binding::Bindings>,
+    /// Whether the kernel bindings are scanned on another thread: none until they land.
+    later: bool,
     /// A kernel build's compiled drivers: `None` until scanned.
     pub drivers: Option<Result<std::sync::Arc<crate::linux_used::Drivers>, String>>,
     /// The live tree the tree is a snapshot of: read over ssh or from this system.
@@ -163,7 +166,7 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
     let shown = || crate::slashed(path);
     let blob = || {
         let b = blob::read(&fs::read(path).with_context(shown)?).with_context(shown)?;
-        anyhow::Ok(refer(b, context))
+        anyhow::Ok(refer(b, context, None))
     };
     let text = |doc: Doc, text: String| Blob {
         text,
@@ -188,7 +191,7 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
                 b.phandles = (b.doc.walk())
                     .filter_map(|n| Some((u32::try_from(phandle(n)?).ok()?, n.path.clone())))
                     .collect();
-                let (mut b, bindings) = refer(b, context);
+                let (mut b, bindings) = refer(b, context, None);
                 b.doc = dtc::read(&b.text, &k.dir);
                 (Tree::Annotated, b, None, bindings)
             }
@@ -206,11 +209,17 @@ fn read(tree: Tree, path: &Path, context: &Context) -> Result<Read> {
 
 /// Blob `b` with its phandles written as references, typed by the kernel bindings of its
 /// compatibles when `context` is a kernel build's; also those bindings, so a tree scans them once.
-fn refer(mut b: Blob, context: &Context) -> (Blob, Option<linux_binding::Bindings>) {
+/// The bindings `old` of the tree read before are kept when they cover its compatibles.
+fn refer(
+    mut b: Blob,
+    context: &Context,
+    old: Option<linux_binding::Bindings>,
+) -> (Blob, Option<linux_binding::Bindings>) {
     let bindings = match context {
         Context::Kernel(k) => {
             let all: Vec<&str> = b.doc.walk().flat_map(Node::compatibles).collect();
-            Some(linux_binding::scan(&k.source, &all))
+            let old = old.filter(|o| o.covers(&all));
+            Some(old.unwrap_or_else(|| linux_binding::scan(&k.source, &all)))
         }
         _ => None,
     };
@@ -222,7 +231,7 @@ fn refer(mut b: Blob, context: &Context) -> (Blob, Option<linux_binding::Binding
 /// bindings; the root, which the board's schema names, has none.
 fn kernel_kinds(doc: &Doc, b: Option<&linux_binding::Bindings>) -> HashMap<String, kind::Kind> {
     let binding = |c: &str| Some(b?.own(c)?.binding.clone());
-    let mut kinds = kind::kinds(doc, &|c| b?.folder(c), &binding, None);
+    let mut kinds = kind::kinds(doc, &|c| b?.folder(c), &binding, None, true);
     kinds.remove("/");
     kinds
 }
@@ -256,6 +265,7 @@ pub enum Done {
     Index(Result<Index, String>),
     Kconfig(Result<kconfig::Index, String>),
     Drivers(Result<std::sync::Arc<crate::linux_used::Drivers>, String>),
+    Bindings(linux_binding::Bindings),
 }
 
 /// What the build scans need, owned, so that they can run on other threads.
@@ -296,7 +306,7 @@ impl Project {
             None => locate(&arg)?,
         };
         let (tree, b, no_origins, linux) = match &live {
-            Some(l) => (Tree::Blob, refer(l.blob()?, &context).0, None, None),
+            Some(l) => (Tree::Blob, refer(l.blob()?, &context, None).0, None, None),
             None => read(tree, &dts, &context)?,
         };
         let build = match &context {
@@ -348,6 +358,7 @@ impl Project {
             cmake: OnceCell::new(),
             written: RefCell::default(),
             linux: linux.map_or_else(OnceCell::new, OnceCell::from),
+            later: false,
             drivers: None,
             live,
         };
@@ -372,7 +383,7 @@ impl Project {
             .map(|n| (n.path.clone(), n.labels.clone()))
             .collect();
         l.build = Some(p.dts.clone());
-        let (b, linux) = refer(l.blob()?, &p.context);
+        let (b, linux) = refer(l.blob()?, &p.context, None);
         (p.merged, p.merged_text, p.phandles, p.symbols) = (b.doc, b.text, b.phandles, b.symbols);
         (p.tree, p.no_origins, p.dts, p.live) = (Tree::Blob, None, live::FDT.into(), Some(l));
         (p.bindings, p.kinds, p.cmake) = (OnceCell::new(), OnceCell::new(), OnceCell::new());
@@ -380,21 +391,6 @@ impl Project {
         p.watch = Watch::default();
         p.read_built();
         Ok(p)
-    }
-
-    /// The tree read from its blob, as a live tree is: values compare with a live tree's then.
-    pub fn read_blob(&mut self) -> Result<()> {
-        if self.tree == Tree::Blob {
-            return Ok(());
-        }
-        let shown = || crate::slashed(&self.dts);
-        if !kernel::is_blob(&self.dts) {
-            bail!("diff with a live tree takes a .dtb: {} is not one", shown());
-        }
-        let b = blob::read(&fs::read(&self.dts).with_context(shown)?).with_context(shown)?;
-        (self.merged, self.merged_text) = (b.doc, b.text);
-        (self.phandles, self.symbols, self.tree) = (b.phandles, b.symbols, Tree::Blob);
-        Ok(())
     }
 
     /// The live tree, when no kernel build gives it context.
@@ -469,7 +465,7 @@ impl Project {
         };
         let again = match &mut self.live {
             Some(l) => (l.reread().and_then(|_| l.blob())).map(|b| {
-                let (b, linux) = refer(b, &self.context);
+                let (b, linux) = refer(b, &self.context, self.linux.take());
                 (Tree::Blob, b, None, linux)
             }),
             None => read(tree, &self.dts, &self.context),
@@ -482,6 +478,7 @@ impl Project {
             self.merged.changed(&old)
         });
         (self.kinds, self.cmake) = (OnceCell::new(), OnceCell::new());
+        self.boot();
         self.binding_index = binding::Index::new(&self.binding_dirs);
         self.bindings = OnceCell::new();
         self.read_built();
@@ -654,7 +651,18 @@ impl Project {
                 self.recheck_ready();
                 self.explain_log();
             }
-            Done::Drivers(r) => self.drivers = Some(r),
+            Done::Drivers(r) => {
+                self.drivers = Some(r);
+                self.boot();
+            }
+            Done::Bindings(b) => (self.linux, self.kinds) = (OnceCell::from(b), OnceCell::new()),
+        }
+    }
+
+    /// Mark the live tree's nodes that its kernel build's code sets up at boot.
+    fn boot(&mut self) {
+        if let (Some(Ok(d)), Some(l)) = (&self.drivers, &mut self.live) {
+            l.boot = d.set_up_at_boot(&self.merged);
         }
     }
 
@@ -788,11 +796,35 @@ impl Project {
         let Context::Kernel(k) = &self.context else {
             return None;
         };
-        let b = self.linux.get_or_init(|| {
-            let all: Vec<&str> = self.merged.walk().flat_map(Node::compatibles).collect();
-            linux_binding::scan(&k.source, &all)
-        });
+        let b = match self.later {
+            true => self.linux.get()?,
+            false => self.linux.get_or_init(|| {
+                let all: Vec<&str> = self.merged.walk().flat_map(Node::compatibles).collect();
+                linux_binding::scan(&k.source, &all)
+            }),
+        };
         (!b.root.as_os_str().is_empty()).then_some(b)
+    }
+
+    /// The scan of the kernel bindings to run on another thread, for [`Done::Bindings`], when
+    /// the tree has a kernel build and they are not read yet. From the first call on,
+    /// [`Project::linux_bindings`] gives none until they land, so the explorer's first frame
+    /// does not wait for them.
+    pub fn binding_scan(&mut self) -> Option<impl FnOnce() -> Done + Send + 'static> {
+        let Context::Kernel(k) = &self.context else {
+            return None;
+        };
+        self.later = true;
+        if self.linux.get().is_some() {
+            return None;
+        }
+        let source = k.source.clone();
+        let all = self.merged.walk().flat_map(Node::compatibles);
+        let all: Vec<String> = all.map(String::from).collect();
+        Some(move || {
+            let all: Vec<&str> = all.iter().map(String::as_str).collect();
+            Done::Bindings(linux_binding::scan(&source, &all))
+        })
     }
 
     /// Every node's kind, by path.
@@ -803,13 +835,31 @@ impl Project {
             }
             let folder = |c: &str| self.binding_index.folder(c);
             let app = self.build().map(|b| b.app_dir.as_path());
-            kind::kinds(&self.merged, &folder, &|c| self.binding_of(c), app)
+            kind::kinds(
+                &self.merged,
+                &folder,
+                &|c| self.binding_of(c),
+                app,
+                !self.zephyr(),
+            )
         })
+    }
+
+    /// Whether the kernel has CONFIG_GPIO_SHARED, by the running kernel's configuration, else the
+    /// build's; `None` without either.
+    pub fn gpio_shared(&self) -> Option<bool> {
+        let live = (self.live.as_ref()).and_then(|l| l.snap.config.clone());
+        let config = live.or_else(|| match &self.context {
+            Context::Kernel(k) => fs::read_to_string(k.dir.join(".config")).ok(),
+            _ => None,
+        })?;
+        Some(config.lines().any(|l| l == "CONFIG_GPIO_SHARED=y"))
     }
 
     /// Every pin claim, the Nordic functions read once, other functions from the macros the
     /// pinctrl files write.
     pub fn claims(&self) -> Vec<Claim<'_>> {
+        let shares = self.gpio_shared();
         let functions = self.functions.get_or_init(|| match self.build() {
             Some(b) => crate::pin::nrf_functions(&b.zephyr_base),
             None => HashMap::new(),
@@ -818,7 +868,7 @@ impl Project {
             let o = p.origin.as_ref()?;
             self.as_written(&self.full(&o.file), o.line, &p.name)
         };
-        conflict::claims(&self.merged, functions, &written, !self.zephyr())
+        conflict::claims(&self.merged, functions, &written, !self.zephyr(), shares)
     }
 
     /// The roles `/chosen` gives nodes, such as `console`, with the node's path.
@@ -1494,5 +1544,87 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         let role = ("stdout-path".to_string(), "/soc/serial@1".to_string());
         assert_eq!(p.roles(), [role]);
+    }
+
+    /// The explorer's kernel bindings come from [`Project::binding_scan`]: none until they land,
+    /// then the kinds they give. A tree read again keeps the bindings that cover its
+    /// compatibles and scans for new ones.
+    #[test]
+    fn kernel_bindings_land_later() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux");
+        let dtb = fixtures.join("live/board.dtb");
+        let mut p = Project::open(&dtb, None, &config::Zephyr::default()).unwrap();
+        let kernel = |source: &Path| {
+            let (dir, source, arch) = (fixtures.clone(), source.into(), "arm".into());
+            Context::Kernel(Kernel { dir, source, arch })
+        };
+        let source = fixtures.join("linux_binding");
+        p.merged = source::parse("/ {\n\tserial@1000 { compatible = \"st,stm32h7-uart\"; };\n};\n");
+        (p.tree, p.context) = (Tree::Annotated, kernel(&source));
+        let scan = p.binding_scan().unwrap();
+        assert!(p.linux_bindings().is_none());
+        assert_eq!(p.kinds().get("/serial@1000"), None);
+        p.take(scan());
+        assert!(p.linux_bindings().is_some() && p.binding_scan().is_none());
+        assert_eq!(p.kinds()["/serial@1000"].word, "serial");
+
+        // A source tree without bindings scans to none: what refer gives back tells a kept
+        // scan from a new one.
+        let b = || blob::read(&fs::read(&dtb).unwrap()).unwrap();
+        let all: Vec<String> = b()
+            .doc
+            .walk()
+            .flat_map(Node::compatibles)
+            .map(String::from)
+            .collect();
+        let all: Vec<&str> = all.iter().map(String::as_str).collect();
+        let none = kernel(&fixtures.join("no-such-tree"));
+        let (_, kept) = refer(b(), &none, Some(linux_binding::scan(&source, &all)));
+        assert_eq!(
+            kept.unwrap().root,
+            source.join("Documentation/devicetree/bindings")
+        );
+        let (_, new) = refer(b(), &none, Some(linux_binding::scan(&source, &all[1..])));
+        assert_eq!(new.unwrap().root, PathBuf::new());
+    }
+
+    /// A child of `/reserved-memory` with an address is a memory region on a blob alone and on
+    /// a kernel tree, one with only a size is not, and a Zephyr tree leaves both alone.
+    #[test]
+    fn reserved_memory_is_memory_off_zephyr() {
+        let dts = "/dts-v1/;\n/ { #address-cells = <1>; #size-cells = <1>;\n\
+                   reserved-memory { #address-cells = <1>; #size-cells = <1>; ranges;\n\
+                   optee@dd000000 { reg = <0xdd000000 0x2000000>; no-map; };\n\
+                   linux,cma { size = <0x800000>; reusable; }; }; };\n";
+        let (dir, mut p) = alone("reserved-memory", dts, &[]);
+        let (source, arch) = (dir.clone(), "arm".into());
+        let kernel = Context::Kernel(Kernel {
+            dir: dir.clone(),
+            source,
+            arch,
+        });
+        let mut seen = vec![];
+        for (tree, context) in [
+            (Tree::Dts, Context::Alone),
+            (Tree::Blob, Context::Alone),
+            (Tree::Annotated, kernel),
+        ] {
+            (p.tree, p.context, p.kinds) = (tree, context, OnceCell::new());
+            let k = |path: &str| {
+                let k = p.kinds().get(path)?;
+                Some((k.word.clone(), k.region, k.fact.clone()))
+            };
+            seen.push((
+                k("/reserved-memory/optee@dd000000"),
+                k("/reserved-memory/linux,cma"),
+            ));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        let optee = Some((
+            "memory".into(),
+            Some((0xdd000000, 0x2000000)),
+            Some("32 MiB".into()),
+        ));
+        assert_eq!(seen, [(None, None), (optee.clone(), None), (optee, None)]);
     }
 }

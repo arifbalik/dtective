@@ -344,9 +344,10 @@ Enter on a tooling line, or a click on a file name in Context, opens your editor
 | boot | Devices that cannot be ready at boot because their driver uses a device that is not ready. On a kernel tree with a log, the lines of the kernel log that name a node. |
 | build | Devicetree errors in the build log, when there is one. |
 
-On a kernel tree dtc and dt-validate run with four checks: references to disabled nodes that a driver needs, pin
-conflicts, overlapping registers, and writes in the board's `.dts` into nodes that stay disabled. A `.dtb` alone and a
-live tree have no sources, so they skip the last one. The kernel log is read when there is one. See
+On a kernel build dtective runs dtc, dt-validate and four checks of its own: references to disabled nodes that a
+driver needs, pin conflicts, overlapping registers, and writes in the board's `.dts` into nodes that stay disabled. A
+`.dtb` alone and a live tree have no sources and no schema, so they skip dt-validate and the last check. With a log,
+its lines that name a node join the boot group, and the messages dt-validate printed in it join the schema group. See
 [Zephyr only](#zephyr-only).
 
 Each row shows the node, a message and the line to fix, from the origin comments in `zephyr.dts`. The selected row also
@@ -407,6 +408,8 @@ purpose:
 - A node never conflicts with a node above it.
 - A register range, interrupt or DMA channel that only `.dtsi` files give both nodes is the SoC's design, as when
   Nordic's CLOCK and POWER share an address.
+- A kernel tree gives many ranges twice by design, so there a range inside another, the registers of a `syscon` or
+  `simple-mfd` node, and on a tree without sources two nodes of one compatible do not count.
 
 ## Build errors
 
@@ -440,6 +443,10 @@ for, a failed probe with its error named, a supply the kernel replaced with a du
 the kernel refused, a failed clock, reset or phy lookup, or a device link that fw_devlink could not make. When the
 tree already shows a refused pin as a conflict, the conflict's row says so. The lines form the boot group of the
 Problems panel. Lines of these kinds that name no node of the tree are only counted.
+
+A log of `make CHECK_DTBS=y` goes the same way. dtective reads the messages dt-validate printed for this `.dtb`, leaves
+out those of other blobs, and shows each on its node with the line to change. In Problems they form the schema group,
+unless dt-validate runs on the build itself and gives them again.
 
 ## Editing and live reload
 
@@ -611,7 +618,7 @@ usage: dtective [--log LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-F
 | `board` | The memory map, the buses with their devices by address, and the roles that `/chosen` gives nodes. |
 | `find TEXT` | Each node that `/` finds in Tree, see [Find](#find), in tree order: its label or name, its path and the reason. The words after `find` are joined with spaces, so `find irq 53` needs no quotes. When it finds nothing, it prints nothing, or `[]` with `--json`, and exits with status 1. |
 | `diff A B` | What changed from build A to build B: nodes only one has, status changes, property values that differ, and the problems B adds or no longer has. |
-| `explain` | The devicetree errors in a build log, see [Build errors](#build-errors). On a kernel tree, a `.dtb` or a live tree, the lines of a kernel log that name its nodes. |
+| `explain` | The devicetree errors in a build log, see [Build errors](#build-errors). On a kernel tree, a `.dtb` or a live tree, the lines of a kernel log that name its nodes, and the messages dt-validate printed for its `.dtb` in a build log. |
 | `lsp` | Nothing: it runs the language server over standard input and output, see [editors.md](editors.md). |
 | `help` | Every command and option. |
 
@@ -620,7 +627,7 @@ usage: dtective [--log LOG] [--at FILE:LINE] [BUILD-DIR | APP-DIR | DEVICETREE-F
 | Option | Meaning |
 |--------|---------|
 | `--build DIR` | The build, application directory, devicetree file, `.dtb` or `ssh:HOST` to read. The default is the current directory. Beside a live tree, it takes the `.dtb` of the kernel build the system runs. |
-| `--log FILE` | A build log for `node`, `problems` and the Problems panel, or a kernel log on a kernel tree. The default is the build's `build.log`. On a live tree the terminal interface reads the system's kernel log instead. |
+| `--log FILE` | A build log for `node`, `problems` and the Problems panel, or on a kernel tree a kernel log or a `make CHECK_DTBS=y` log. The default is the build's `build.log`. On a live tree the terminal interface reads the system's kernel log instead. |
 | `--at FILE:LINE` | Opens the terminal interface on the node this line of an overlay, `.dts` or `.dtsi` writes, with the Sources cursor on the line. When the line writes no node, dtective opens as usual and says so. |
 | `--prop NAME` | With `node`: also the property's binding, the file whose value takes effect, and its C macros and CMake calls with their values, such as `DT_PROP(node, current_speed) = 115200`. |
 | `--all` | With `node`, in place of the name: every node in file order, after one scan of the build, as one JSON array with `--json`. |
@@ -699,7 +706,8 @@ under the cursor and the first sentence of its description. dtective looks for t
 and keeps no cache. dtschema's `dt-validate` checks the tree against the bindings when it is on the `PATH` and the
 build has `Documentation/devicetree/bindings/processed-schema.json`, and each of its messages shows as a warning in the
 schema group of Problems. When either is missing, the checked line at the top of Problems names what is missing and
-the command that provides it.
+the command that provides it. A `make CHECK_DTBS=y` log given with `--log` brings the same messages, see
+[Build errors](#build-errors).
 
 ### Used by
 
@@ -765,12 +773,13 @@ dtective ssh:root@mp135 --build arch/arm/boot/dts/st/stm32mp135f-dk.dtb
 dtective diff arch/arm/boot/dts/st/stm32mp135f-dk.dtb ssh:root@mp135
 ```
 
-### Building a kernel for the live tree
+### Building a kernel for dtective
 
-How much the live tree shows depends on how the kernel and the image on the system were built:
+How much dtective shows depends on how the kernel and the image on the system were built:
 
 | Build with | With it | Without it |
 |------|------|------|
+| dtschema's `dt-validate` on the `PATH`, and `Documentation/devicetree/bindings/processed-schema.json` in the build, which `make dt_binding_schemas` writes on Linux 6.11 and later and `dt-mk-schema` on older kernels | Problems shows dt-validate's messages on the build's `.dtb` in the schema group. | The checked line names what is missing and the command that provides it. |
 | `CONFIG_IKCONFIG` and `CONFIG_IKCONFIG_PROC`, for `/proc/config.gz` | With `--build`, Kconfig gives each symbol's value in the running kernel. | Kconfig gives the values in the build's `.config`. |
 | The dtb built with symbols: `DTC_FLAGS=-@ make dtbs`, or `KERNEL_DTC_FLAGS = "-@"` in Yocto | Nodes go by the labels in the blob's `__symbols__`. | Nodes go by path, unless `--build` gives the labels. |
 | `CONFIG_DEBUG_FS`, with debugfs mounted on `/sys/kernel/debug` | Deferred probes show with the kernel's reason, and pins with what holds them, from `devices_deferred`, `pinctrl/*/pinmux-pins` and `gpio`. | A device without a driver is `?`, and pins show as the tree claims them. |
@@ -779,9 +788,11 @@ How much the live tree shows depends on how the kernel and the image on the syst
 
 ### Zephyr only
 
-On a kernel tree, `problems` runs dtc with the flags Kbuild gave it and checks pins, and says that the other checks,
-such as the one for writes with no effect, are Zephyr only. `f`, `explain`, `--log` and the language server say they
-are Zephyr only, and Sources has no macro rows.
+On a kernel tree dtective writes no fixes: `f` says that fixes are Zephyr only, and the language server offers no
+quick fix. Sources has no macro rows, and the conflict checks leave out interrupts and DMA channels, which the kernel
+lets devices share. The checks against Zephyr's bindings need a Zephyr build too, as the checked line of `problems` says. On a kernel
+tree, the override check runs when sources are present and the boot group fills from a kernel log. The `west dtective`
+command and the build target belong to a west workspace.
 
 ## West
 

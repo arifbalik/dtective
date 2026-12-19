@@ -9,28 +9,33 @@ command runs
 facts, as count and key, by category
 
 pins
-    166  none used
+    143  none used
 
 problem
+    647  reference note
+    120  override note
+     56  reference warning
+     31  conflict error
      17  dtc warning
+      5  conflict warning
 
 read
    1595  with origins
     324  from the blob: fdtoverlay built it from … and overlays
 
 slowest dtbs, milliseconds for the three commands
-   5631  arm64:boot:dts:freescale:imx93-9x9-qsb-can1.dtb
-   5542  arm64:boot:dts:freescale:imx93-9x9-qsb-i3c.dtb
-   5523  arm64:boot:dts:freescale:imx93-9x9-qsb-ontat-kd50g21-40nt-a1.dtb
-   5148  arm64:boot:dts:freescale:imx93-9x9-qsb-tianma-tm050rdh03.dtb
-   5048  arm64:boot:dts:freescale:imx93-kontron-bl-osm-s.dtb
-   5000  arm64:boot:dts:freescale:imx93-9x9-qsb.dtb
-   4991  arm64:boot:dts:freescale:imx93-phyboard-nash.dtb
-   4755  arm64:boot:dts:qcom:x1p42100-asus-zenbook-a14.dtb
-   4727  arm64:boot:dts:qcom:purwa-iot-evk.dtb
-   4673  arm64:boot:dts:freescale:imx93-11x11-frdm-pixpaper.dtb
+   2740  arm64:boot:dts:qcom:mahua-crd.dtb
+   2685  arm64:boot:dts:qcom:hamoa-iot-evk.dtb
+   2682  arm64:boot:dts:qcom:purwa-iot-evk.dtb
+   2649  arm64:boot:dts:qcom:sc7280-herobrine-villager-r0.dtb
+   2626  arm64:boot:dts:qcom:sc7280-herobrine-evoker-lte.dtb
+   2622  arm64:boot:dts:qcom:sc7280-herobrine-villager-r1.dtb
+   2618  arm64:boot:dts:qcom:sc7280-herobrine-herobrine-r1.dtb
+   2618  arm64:boot:dts:qcom:sc7280-herobrine-crd-pro.dtb
+   2587  arm64:boot:dts:qcom:sc7280-herobrine-zombie.dtb
+   2582  arm64:boot:dts:qcom:sc7280-herobrine-evoker.dtb
 
-time: 3782.9 s in the commands, 247.9 s wall clock
+time: 2428.4 s in the commands, 251.4 s wall clock
 
 
 arm-multi_v7: 1455 dtbs, Linux 7.3.9, Version: DTC 1.7.2-g53373d13
@@ -44,10 +49,14 @@ command runs
 facts, as count and key, by category
 
 pins
-    157  none used
+     92  none used
 
 problem
-     43  conflict error
+     84  reference warning
+     76  override note
+     61  conflict error
+      5  conflict warning
+      4  reference note
       3  dtc warning
 
 read
@@ -55,18 +64,18 @@ read
      39  from the blob: fdtoverlay built it from … and overlays
 
 slowest dtbs, milliseconds for the three commands
-  27674  arm:boot:dts:nxp:imx:imx6q-phytec-mira-rdk-nand.dtb
-  27381  arm:boot:dts:nxp:imx:imx6q-pico-dwarf.dtb
-  27324  arm:boot:dts:nxp:imx:imx6q-phytec-pbab01.dtb
-  26909  arm:boot:dts:nxp:imx:imx6q-pico-nymph.dtb
-  26115  arm:boot:dts:nxp:imx:imx6q-pico-hobbit.dtb
-  24842  arm:boot:dts:nxp:imx:imx6q-pico-pi.dtb
-  22793  arm:boot:dts:nxp:imx:imx6q-phytec-mira-rdk-emmc.dtb
-  20332  arm:boot:dts:nxp:imx:imx6q-nitrogen6x.dtb
-  20221  arm:boot:dts:nxp:imx:imx6q-novena.dtb
-  19770  arm:boot:dts:nxp:imx:imx6q-mccmon6.dtb
+   3019  arm:boot:dts:aspeed:aspeed-bmc-ibm-sbp1.dtb
+   2967  arm:boot:dts:nvidia:tegra124-xiaomi-mocha.dtb
+   2942  arm:boot:dts:nxp:imx:imx6dl-b105pv2.dtb
+   2866  arm:boot:dts:nxp:imx:imx6dl-yapp4-draco.dtb
+   2853  arm:boot:dts:nxp:imx:imx6dl-colibri-v1.2-iris.dtb
+   2689  arm:boot:dts:ti:omap:am57xx-sbc-am57x.dtb
+   2688  arm:boot:dts:aspeed:aspeed-bmc-nvidia-gb200nvl-bmc.dtb
+   2663  arm:boot:dts:aspeed:aspeed-bmc-ibm-everest.dtb
+   2661  arm:boot:dts:nxp:imx:imx6q-apalis-eval.dtb
+   2649  arm:boot:dts:nxp:imx:imx6q-apalis-ixora.dtb
 
-time: 5292.9 s in the commands, 340.8 s wall clock
+time: 2471.2 s in the commands, 256.5 s wall clock
 
 
 arm-multi_v7-5.10: 1009 dtbs, Linux 5.10.276, Version: DTC 1.6.0-gcbca977e
@@ -80,27 +89,30 @@ command runs
 facts, as count and key, by category
 
 pins
-     97  none used
+     49  none used
 
 problem
-     32  conflict error
+     53  reference warning
+     50  override note
+     49  conflict error
      12  dtc warning
+      4  reference note
 
 read
    1009  with origins
 
 slowest dtbs, milliseconds for the three commands
-   5168  arm:boot:dts:am335x-boneblack-wireless.dtb
-   5150  arm:boot:dts:am335x-evm.dtb
-   5125  arm:boot:dts:am335x-evmsk.dtb
-   5120  arm:boot:dts:am335x-cm-t335.dtb
-   5120  arm:boot:dts:am335x-boneblack.dtb
-   5111  arm:boot:dts:am335x-guardian.dtb
-   5111  arm:boot:dts:am335x-baltos-ir5221.dtb
-   5111  arm:boot:dts:am335x-baltos-ir3220.dtb
-   5090  arm:boot:dts:am335x-bonegreen-wireless.dtb
-   5075  arm:boot:dts:am335x-boneblue.dtb
+   3505  arm:boot:dts:am335x-boneblack-wireless.dtb
+   3493  arm:boot:dts:am335x-baltos-ir5221.dtb
+   3491  arm:boot:dts:am335x-baltos-ir3220.dtb
+   3490  arm:boot:dts:am335x-boneblack.dtb
+   3484  arm:boot:dts:am335x-baltos-ir2110.dtb
+   3479  arm:boot:dts:am335x-boneblue.dtb
+   3477  arm:boot:dts:am335x-base0033.dtb
+   3475  arm:boot:dts:am335x-bone.dtb
+   3471  arm:boot:dts:am335x-bonegreen.dtb
+   3149  arm:boot:dts:alpine-db.dtb
 
-time: 1301.5 s in the commands, 87.1 s wall clock
+time: 850.6 s in the commands, 88.6 s wall clock
 
 

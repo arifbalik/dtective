@@ -330,7 +330,8 @@ A command that fails, for example on a build that cannot be found, exits with st
 
 dtective opens a Linux kernel's devicetree too. Give it a `.dtb` in a kernel build, and it reads the build's
 preprocessed source, `.config` and compiled objects: Sources and Files show the `.dtsi` and `.dts` lines that write
-each node, Files its binding's description, and Kconfig and Context the driver that takes it, built in or as a module.
+each node, Files its binding's description, and Kconfig and Context the driver that takes it, built in or as a module,
+or why the build left it out.
 
 ```sh
 dtective node uart4 --build arch/arm/boot/dts/st/stm32mp135f-dk.dtb
@@ -364,7 +365,9 @@ implemented by
 `dtective ssh:root@HOST` opens the live tree of a running system and marks each node with what the kernel made of it:
 a bound driver, a device without one, a deferred probe or no device. `node`, `find`, `board`, `pins`, `problems` and
 `diff` work on kernel trees too. There `problems` runs dtc and dt-validate and checks for references to disabled
-nodes, pin conflicts, overlapping registers and writes in the board's `.dts` that have no effect.
+nodes, pin conflicts, overlapping registers and writes in the board's `.dts` that have no effect. `explain` reads a
+kernel log or a `make CHECK_DTBS=y` log against the tree, and `dtective lsp` serves a kernel build's `.dtb` in your
+editor.
 [docs/usage.md](docs/usage.md#linux-kernel-trees) covers a `.dtb` alone, the live tree and what stays Zephyr only.
 
 ## Documentation

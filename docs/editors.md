@@ -14,7 +14,8 @@ runs next to dts-lsp, which handles syntax, completion and navigation.
 ### Problems
 
 The problems of the Problems panel, each with its reason and fix, appear on every devicetree file the build read,
-the SoC `.dtsi` files in the Zephyr tree too.
+the SoC `.dtsi` files in the Zephyr tree too. On a kernel build's `.dtb` they are dtc's messages, the kernel checks and
+dt-validate's messages, see [Problems](usage.md#problems), and none has a quick fix.
 
 ![VS Code with a pin conflict underlined in a board file and the Problems panel with one error and one warning](media/editor-problems.png)
 

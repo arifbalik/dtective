@@ -106,7 +106,7 @@ Samsung and pinctrl-single, `alt0` to `alt5` on BCM2835 and `A` to `G` on PIO4. 
 conflict check. As their drivers do, dtective finds a Rockchip bank by its `gpio` alias or else by its place among the
 banks, an AT91 bank by its alias, and a Samsung bank by its node's name. A BCM2835 or PIO4 controller is its own GPIO
 controller, and a GPIO controller whose `gpio-ranges` points at a pinctrl-single controller takes its pins from that
-range.
+range. On a `.dtb` alone or a live tree, where that reference is only a number, dtective does not follow it.
 
 Lines of other GPIO controllers keep the controller's name, such as `gpio1 5`. A controller with three GPIO cells names
 a line by every cell but the flags, so Allwinner's bank 1, pin 5 is `pio 1 5`. The kernel also reads the older `gpio`

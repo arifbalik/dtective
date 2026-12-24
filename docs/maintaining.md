@@ -44,7 +44,6 @@ one secret are needed. Set them on GitHub:
    | `VSCE_PAT` | VS Code Marketplace | An Azure DevOps token with Marketplace Manage. Without it, the run asks you to upload the vsix by hand |
    | `AUR_SSH_KEY` | AUR | The private SSH key of the AUR account that maintains `dtective` and `dtective-bin`, plus the variable `AUR_PUBLISH` |
    | `TAP_TOKEN` | Homebrew, Scoop | A fine-grained token with Contents read and write on `homebrew-tap` and `scoop-bucket` |
-   | `WINGET_TOKEN` | winget | A classic token with `public_repo`. GoReleaser pushes to your fork of `winget-pkgs` and opens the pull request |
 
    PyPI needs no secret: on pypi.org, add a trusted publisher for the project `dtective` with owner `arifbalik`,
    repository `dtective` and workflow `release-plz.yml`, whose `pypi` job uploads the wheels.
@@ -74,7 +73,7 @@ docs and README changes can land at any time.
 flowchart LR
     bump["version bump<br>merged to main"] --> tag["tag vX.Y.Z<br>crate on crates.io<br>draft release"]
     tag --> rel["release.yml, GoReleaser<br>binaries, .deb, .rpm, SHA256SUMS<br>release published"]
-    rel --> pm["Homebrew, Scoop,<br>winget, AUR"]
+    rel --> pm["Homebrew, Scoop, AUR"]
     rel --> vsix["VS Code extension<br>Open VSX, Marketplace"]
 ```
 

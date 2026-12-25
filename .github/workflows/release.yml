@@ -15,12 +15,12 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  # GoReleaser (.goreleaser.yaml) cross-builds every binary on the maintainer's runner, cargo-zigbuild for Linux
+  # GoReleaser (.goreleaser.yaml) cross-builds every binary with cargo-zigbuild for Linux
   # and macOS and cargo-xwin for Windows, puts them on the release with SHA256SUMS and the install scripts, and
   # updates the Homebrew tap, the Scoop bucket and the AUR. A channel whose secret is missing is skipped;
   # the AUR also waits for the repository variable AUR_PUBLISH to be true.
   release:
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     defaults:
@@ -50,7 +50,7 @@ jobs:
   # which VS Code picks by itself, and one without a binary for the other platforms, which runs dtective from the PATH.
   vsix:
     needs: release
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     defaults:
@@ -80,7 +80,7 @@ jobs:
   # The extension on Open VSX and the VS Code Marketplace, each once its secret is set.
   extensions:
     needs: vsix
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     defaults:
@@ -106,7 +106,7 @@ jobs:
   # docker run --rm -v "$PWD:$PWD" -w "$PWD" ghcr.io/OWNER/dtective problems --build build
   container:
     needs: release
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write

@@ -1,7 +1,8 @@
 name: ci
-# TEMPORARY: GitHub-hosted runners are blocked by the account's billing lock, so the checks
-# run on the maintainer's own machines. Push only: a pull request from a fork would run on them.
-on: [push]
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 # The checks of AGENTS.md. Without a Zephyr workspace the tests that need one skip.
 jobs:
@@ -9,12 +10,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [linux]
-    runs-on: [self-hosted, '${{ matrix.runner }}']
+        include:
+          - name: linux
+            os: ubuntu-24.04
+          - name: macos
+            os: macos-latest
+          - name: windows
+            os: windows-latest
+    name: check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     steps:
       # The fixtures keep their LF line ends on Windows.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
+      # ubuntu-24.04 ships dtc <1.8, which formats string lists and phandle arrays differently.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y bison flex
+          git clone --depth=1 --branch v1.8.1 https://git.kernel.org/pub/scm/utils/dtc/dtc.git /tmp/dtc
+          make -C /tmp/dtc NO_PYTHON=1 NO_YAML=1 -j"$(nproc)" dtc
+          sudo install -m 755 /tmp/dtc/dtc /usr/local/bin/dtc
+      - if: runner.os == 'macOS'
+        run: brew install dtc
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -25,7 +42,7 @@ jobs:
 
   # Licences, advisories, duplicate crates and sources, as deny.toml sets them.
   deny:
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2

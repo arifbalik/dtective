@@ -9,7 +9,7 @@ on:
 # calls it.
 jobs:
   release:
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       pull-requests: read
@@ -43,7 +43,7 @@ jobs:
   pypi:
     needs: [release, binaries]
     if: needs.release.outputs.tag != ''
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write

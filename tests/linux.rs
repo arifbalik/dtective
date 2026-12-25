@@ -209,8 +209,13 @@ fn kernel_log() {
     let o = run(&["problems", "--log", &log, "--build", &dtb]);
     let text = String::from_utf8(o.stdout).unwrap();
     assert_eq!(o.status.code(), Some(1));
+    let dtc = if Command::new("dtc").arg("--version").output().is_ok() {
+        "dtc"
+    } else {
+        "dtc failed: dtc not found in PATH"
+    };
     let checked = format!(
-        "checked: dtc · references · pin conflicts · the other checks are Zephyr only · {}",
+        "checked: {dtc} · references · pin conflicts · the other checks are Zephyr only · {}",
         log.replace('\\', "/")
     );
     // The line wraps at the width.

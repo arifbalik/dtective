@@ -866,7 +866,10 @@ mod tests {
             app.save = Some((dir.join(stem), to));
             draw(&mut app, 120, 40);
             let file = dir.join(format!("{}-{file}", dtective::NAME));
-            assert_eq!(app.status, format!("saved {}", file.display()));
+            assert_eq!(
+                app.status,
+                format!("saved {}", file.display().to_string().replace('\\', "/"))
+            );
             let text = std::fs::read_to_string(&file).unwrap();
             assert!(text.starts_with(["<svg", "<!DOCTYPE html>"][usize::from(to == Format::Html)]));
             has(&text, &["uart4", "current-speed"]);

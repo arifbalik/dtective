@@ -109,6 +109,8 @@ pub enum Tree {
 
 /// What surrounds a tree.
 #[derive(Debug, Clone)]
+// On Windows, Build is slightly over clippy's variant-size threshold compared to Kernel.
+#[allow(clippy::large_enum_variant)]
 pub enum Context {
     Zephyr(Build),
     Kernel(Kernel),

@@ -1,15 +1,13 @@
 builds by set and twister status
-      1 hello error
-      4 hello not run
-      1 shell error
-      4 shell not run
+      5 hello not run
+      5 shell not run
 
 command runs over 10 build images
      10 board ok
      10 node ok
      10 pins ok
      10 problems ok
-2210 nodes
+2212 nodes
 
 facts, as count and key, by category
 
@@ -36,8 +34,6 @@ problem dtc warning
 
 problem reference note
       2  … die-temp0 points to disabled …
-
-problem reference warning
       2  … zephyr,canbus points to disabled …
 
 unknown binding folder

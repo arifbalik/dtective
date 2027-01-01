@@ -163,7 +163,9 @@ impl Index {
                 continue;
             };
             if let Some(out) = entry["output"].as_str() {
-                index.partial |= !dir.join(out).is_file();
+                // Zephyr puts `misc/empty_file.c` into empty subsystem libraries that ninja skips.
+                let empty = file.file_name().is_some_and(|n| n == "empty_file.c");
+                index.partial |= !empty && !dir.join(out).is_file();
                 let (ords, lto) = device_ords(&dir.join(out));
                 index.lto |= lto;
                 for (ord, defined) in ords {

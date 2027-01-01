@@ -776,12 +776,15 @@ impl Project {
     /// so for a chosen entry or alias whose node no compiled code takes as a device.
     fn soften(&self, found: &mut [Problem]) {
         let Some(Ok(index)) = &self.index else { return };
+        if index.lto {
+            return;
+        }
         for p in found.iter_mut().filter(|p| p.kind == Check::Reference) {
             let Some(Edit::Enable(dep)) = &p.edit else {
                 continue;
             };
             let named = matches!(p.node.as_str(), "/chosen" | "/aliases");
-            let why = if named && !index.referenced(dep) {
+            let why = if named && !index.partial && !index.referenced(dep) {
                 "This build compiles no code that takes it as a device."
             } else if index.device(&p.node).is_some() && !index.takes(&p.node, dep) {
                 "The build's driver for this node does not use it as a device, so the node still \
@@ -1609,6 +1612,29 @@ mod tests {
         p.check();
         let crc = p.checks.iter().find(|q| q.message.contains("zephyr,crc"));
         assert_eq!(crc.map(|q| q.severity), Some(Severity::Note));
+    }
+
+    /// A partial or LTO build does not know every compiled object's device references, so a
+    /// disabled `/chosen` target stays a warning.
+    #[test]
+    fn partial_or_lto_build_keeps_chosen_warning() {
+        let dts = "/dts-v1/;\n/ {\n\tchosen { zephyr,canbus = &can0; };\n\t\
+                   can0: can@1 { status = \"disabled\"; };\n};\n";
+        let (dir, mut p) = alone("soften-partial", dts, &[]);
+        fs::remove_dir_all(&dir).unwrap();
+        let severity = |p: &mut Project, partial: bool, lto: bool| {
+            let mut idx = Index::default();
+            (idx.partial, idx.lto) = (partial, lto);
+            p.index = Some(Ok(idx));
+            p.check();
+            p.checks
+                .iter()
+                .find(|q| q.message.contains("zephyr,canbus"))
+                .map(|q| q.severity)
+        };
+        assert_eq!(severity(&mut p, true, false), Some(Severity::Warning));
+        assert_eq!(severity(&mut p, false, true), Some(Severity::Warning));
+        assert_eq!(severity(&mut p, false, false), Some(Severity::Note));
     }
 
     /// `/chosen` gives a role through an alias, with the options after its colon left out.

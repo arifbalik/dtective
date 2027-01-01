@@ -66,6 +66,7 @@ jobs:
             out/summary.txt
             out/revisions.txt
             out/logs
+            out/builds/**/build.log
       - if: steps.pinmaps.outcome == 'failure' || steps.summary.outcome == 'failure'
         env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
         run: |

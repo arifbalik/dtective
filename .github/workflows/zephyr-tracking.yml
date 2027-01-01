@@ -49,7 +49,8 @@ jobs:
               apt-get update -qq && apt-get install -qqy jq >/dev/null
               git config --global --add safe.directory "*"
               west init -l ws/zephyr
-              (cd ws && west config manifest.project-filter -- "$FILTER" && west update --narrow -o=--depth=1)
+              (cd ws && west config manifest.project-filter -- "$FILTER" && west update --narrow -o=--depth=1 \
+                && west packages pip --install --ignore-venv-check -- -q)
               tests/wide/run.sh build hello shell && tests/wide/run.sh scan'
           sudo chown -R "$(id -u):$(id -g)" ws out
       - id: pinmaps

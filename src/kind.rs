@@ -250,6 +250,7 @@ const MISC: [(Family, &[&str]); 6] = [
             "nxp,rt700-dsp-ctrl-hifi4",
             "nuvoton,npcx-soc-id",
             "raspberrypi,pico-powman",
+            "espressif,esp32-brownout",
             "gd,gd32-syscfg",
             "ene,kb1200-pmu",
             "ene,kb1200-gcfg",
